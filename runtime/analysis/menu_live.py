@@ -534,6 +534,7 @@ def _qmp_transaction(proc,stream,name,arguments=None,*,send=None):
     encoded=(json.dumps(message)+'\n').encode()
     proc._menu_qmp_request_id=request_id
     proc._menu_qmp_last_raw=None
+    proc._menu_qmp_quit_acknowledged=False
     proc._menu_qmp_desynchronized=True
     if isinstance(stream,QMPStrictStream):stream._check('send')
     if send is None:
@@ -553,6 +554,7 @@ def _qmp_transaction(proc,stream,name,arguments=None,*,send=None):
         if isinstance(stream,QMPStrictStream):stream._ack()
         else:proc._menu_qmp_desynchronized=False
         if 'error' in reply:raise RuntimeError(str(reply['error']))
+        proc._menu_qmp_quit_acknowledged=name=='quit'
         del reply['id']
         return reply
     raise RuntimeError('QMP event budget exceeded; no response received')
@@ -686,7 +688,20 @@ def _retain_running_owner(proc, run, cause=None, *, reason):
 def guard_live_owner(proc,run):
     try:yield
     except BaseException as error:
-        retain_running_owner(proc,run,error,reason='qmp-exit')
+        normal_quit = (isinstance(error, SystemExit) and error.code in (0, None)
+                       and getattr(proc, '_menu_qmp_quit_acknowledged', False) is True
+                       and not getattr(proc, '_menu_qmp_desynchronized', False)
+                       and not getattr(proc, '_menu_serial_desynchronized', False))
+        if normal_quit:
+            try:
+                rc = proc.wait(timeout=30)
+                if type(rc) is not int or rc != 0:
+                    raise RuntimeError('QMP quit acknowledged but owner exit was nonzero: ' + repr(rc))
+            except BaseException as wait_error:
+                retain_running_owner(proc,run,wait_error,reason='qmp-exit')
+                raise
+        else:
+            retain_running_owner(proc,run,error,reason='qmp-exit')
         raise
 
 
@@ -818,6 +833,7 @@ def run_live(proc, out, descriptor, display_capture=None, sd_export=None, networ
     late_passive = None
     still_entry_observed = False
     session_fault = None
+    shutdown_ready = sd_export is None and not os.environ.get('A7C2_STORAGE_PROFILE')
     def live_serial(command):
         nonlocal session_fault
         try:
@@ -913,8 +929,14 @@ def run_live(proc, out, descriptor, display_capture=None, sd_export=None, networ
                 (out/'ee-still-entry.json').write_text(json.dumps(observed,indent=2)+'\n')
             if not select.select([control], [], [], .5)[0]:
                 continue
-            request = receive_message(control, timeout=5)
+            try:
+                request = receive_message(control, timeout=5)
+            except RuntimeError as error:
+                # The cold-live caller's legacy EOF sentinel must not authorize an unknown disconnect.
+                raise RuntimeError('Live 控制通道异常结束；未收到显式正常关闭请求：' + str(error)) from error
             action = request.get('action')
+            if action != 'shutdown' and sd_export is not None:
+                shutdown_ready = False
             releasing = camera_input_module().is_release(request)
             if fault and action!='export_sd' and not releasing:
                 send_message(control,{'type':'error','error':fault});continue
@@ -924,7 +946,15 @@ def run_live(proc, out, descriptor, display_capture=None, sd_export=None, networ
                     and (input_session.held or input_session.uncertain or input_session.touch_contact is not None)):
                 send_message(control, {'type': 'error', 'error': 'Release held camera inputs before using the legacy tap route'})
                 continue
-            if action == 'camera_input':
+            if action == 'shutdown' and set(request) == {'action'}:
+                if not shutdown_ready:
+                    send_message(control, {'type': 'shutdown', 'accepted': False,
+                                           'error': 'Current SD save and storage shutdown are not verified'})
+                    continue
+                # Acceptance hands teardown to the existing guarded QMP/process owner.
+                send_message(control, {'type': 'shutdown', 'accepted': True})
+                return
+            elif action == 'camera_input':
                 if input_session is None:
                     raise ValueError('Legacy input mailbox does not support held contacts')
                 prev_vtoggle = video_recorder.toggle_seq() if video_recorder is not None else 0
@@ -1047,6 +1077,12 @@ def run_live(proc, out, descriptor, display_capture=None, sd_export=None, networ
                 except Exception as error:result={'type':'sd_export','ok':False,'error':f'{type(error).__name__}: {error}'}
                 if input_session is not None:result['input_state']=input_session.status()
                 if late_passive is not None:result['post_shutter_observation']=late_passive
+                frozen = result.get('internal_storage') or {}
+                shutdown_ready = result.get('ok') is True and (
+                    not os.environ.get('A7C2_STORAGE_PROFILE') or
+                    os.environ.get('A7C2_STORAGE_PROFILE') == 'product-single-disk-v1' and
+                    request.get('shutdown_storage') is True and frozen.get('frozen_verified') is True and
+                    frozen.get('frozen_partitions') == 19 and frozen.get('original_freeze_bdev_used') is True)
             elif action == 'snapshot' and set(request) == {'action'}:
                 try:
                     if display_capture is not None:

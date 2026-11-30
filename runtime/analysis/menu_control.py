@@ -54,7 +54,7 @@ def terminate_host_disk_owner(process):
 
 
 def wait_functional_camera_owner(process):
-    """Control-socket EOF enters the launcher's broker guard; never signal its VM group."""
+    """Wait for the launcher's guarded QMP shutdown; never signal its VM group."""
     process.wait(timeout=65)
     try:os.killpg(process.pid, 0)
     except ProcessLookupError:return
@@ -737,6 +737,7 @@ class VM:
         child.close()
         child = inherited
         log = None
+        shutdown_error = None
         try:
             import tempfile
             logs = BASE / 'ui-runs'
@@ -1072,7 +1073,17 @@ class VM:
                             self.event(self.error,kind='storage')
                             self.shutdown_done.set()
                     self.busy = ''
+            if not self.mock and self.cancel.is_set():
+                if process.poll() is None:
+                    send_message(parent, {'action': 'shutdown'})
+                    reply = receive_message(parent, timeout=5, cancelled=None)
+                    if (set(reply) != {'type', 'accepted'} or reply.get('type') != 'shutdown'
+                            or reply.get('accepted') is not True):
+                        raise RuntimeError('VM 正常关闭请求未获接受：' + str(reply))
+                    with self.lock:self.event('VM 正常关闭请求已接受；等待后端保存边界、QMP 与进程退出')
         except Exception as error:
+            if not self.mock and self.cancel.is_set():
+                shutdown_error = str(error)
             if monitor and not self.cancel.is_set():
                 try:
                     monitor.check()
@@ -1084,7 +1095,7 @@ class VM:
                     self.state = 'error'
                     self.event('VM 错误：' + self.error)
         finally:
-            cleanup_error = None
+            cleanup_error = shutdown_error
             if self.lcd_stream is not None:
                 try:
                     self.lcd_stream.stop()
@@ -1099,6 +1110,8 @@ class VM:
                     if self.host_sd_context is not None and process.poll() is None and not self.cancel.is_set():
                         raise RuntimeError('宿主磁盘未完成保存；错误退出时保留VM与租约，不发送TERM')
                     wait_functional_camera_owner(process)
+                    if not self.mock and self.cancel.is_set() and process.returncode != 0:
+                        raise RuntimeError('VM 正常关闭后端返回码 ' + str(process.returncode))
                     with self.lock:self._release_instance_lease(process)
                     with self.lock:self._release_host_sd_lease(process)
                     with self.lock:self._release_storage_lease(process)

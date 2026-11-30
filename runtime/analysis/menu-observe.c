@@ -1427,6 +1427,7 @@ static void record(const char *prefix, const char *name) {
         write(fd, "\n", 1); close(fd);
     }
 }
+#include "gpe-bind.h"
 void *dlopen(const char *name, int flags) {
     if (!real_dlopen) initialize();
     if (getenv("MENU_CRYPT_LIB")) {
@@ -1487,7 +1488,7 @@ void *dlopen(const char *name, int flags) {
         if (notify) real_kikilog_notify = notify;
     }
     if (handle && (same_name(name, "libgpe.so") || same_name(name, "/usr/lib/libgpe.so"))) {
-        real_gpe_fill = real_dlsym(handle, "_ZN5mpgpe13GpermFillRectENS_3GpeENS_7IntCoreEPjRKNS_13FillRectParamE");
+        real_gpe_fill = real_dlsym(handle, gpe_bind_anchor);
         real_gpe_blit = real_dlsym(handle, "_ZN5mpgpe12GpermBitBlitENS_3GpeENS_7IntCoreEPjRKNS_12BitBlitParamE");
         real_worker_fill = real_dlsym(handle, "_ZN5mpgpe8FillRectENS_3GpeENS_7IntCoreEjjRKNS_13FillRectParamE");
         real_worker_blit = real_dlsym(handle, "_ZN5mpgpe7BitBlitENS_3GpeENS_7IntCoreEjjRKNS_12BitBlitParamE");
@@ -1495,20 +1496,30 @@ void *dlopen(const char *name, int flags) {
         real_draw_complete = real_dlsym(handle, "_ZN5mpgpe7message12SendDrawCompEjPKvm");
         real_draw_initialize = real_dlsym(handle, "_ZN5mpgpe14InitializeDrawENS_3GpeE");
         real_gperm_initialize = real_dlsym(handle, "_ZNK5mpgpe5Gperm4InitEv");
-        if (software_gpe && real_gpe_fill) {
-            unsigned long base = (unsigned long)real_gpe_fill - 0xa758;
-            char text[180];
-            snprintf(text, sizeof text, "init=%#lx fill=%#lx blit=%#lx",
-                     *(unsigned long *)(base + 0x29670), *(unsigned long *)(base + 0x29680), *(unsigned long *)(base + 0x29160));
-            record("GPE_WORKER_BIND_BEFORE ", text);
-            if (mprotect((void *)(base + 0x29000), 4096, 3) == 0) {
-                *(unsigned long *)(base + 0x29670) = (unsigned long)software_draw_initialize;
-                *(unsigned long *)(base + 0x29680) = (unsigned long)software_fill_worker;
-                *(unsigned long *)(base + 0x29160) = (unsigned long)software_blit_worker;
-                *(unsigned long *)(base + 0x29540) = (unsigned long)software_gperm_initialize;
-                *(unsigned long *)(base + 0x29110) = (unsigned long)software_flush_worker;
-                record("GPE_WORKER_BIND ", "five verified PLT slots mapped to actual CPU raster backend; files unchanged");
-            } else record("GPE_WORKER_BIND_FAILED ", "GOT page cannot be made writable");
+        if (software_gpe) {
+            Dl_info info = {0};
+            const unsigned long replacements[5] = {
+                (unsigned long)software_draw_initialize, (unsigned long)software_fill_worker,
+                (unsigned long)software_blit_worker, (unsigned long)software_gperm_initialize,
+                (unsigned long)software_flush_worker
+            };
+            const char *family = 0;
+            const char *error = "GPE image anchor unavailable";
+            static unsigned long bind_mutex[6];
+            static int (*volatile bind_lock)(void *) = pthread_mutex_lock;
+            static int (*volatile bind_unlock)(void *) = pthread_mutex_unlock;
+            void *image_anchor = real_gpe_fill;
+            if (image_anchor && real_dladdr && real_dladdr(image_anchor, &info) && info.dli_fbase) {
+                if (bind_lock(bind_mutex)) error = "GPE bind mutex unavailable";
+                else {
+                    error = gpe_bind_workers((unsigned long)info.dli_fbase, image_anchor, replacements, &family);
+                    if (bind_unlock(bind_mutex)) error = "GPE bind mutex unlock failed";
+                }
+            }
+            record(error ? "GPE_WORKER_BIND_FAILED " : "GPE_WORKER_BIND ",
+                   error ? error : family);
+            if (!error) record("GPE_WORKER_BIND_READBACK ",
+                               "five public JUMP_SLOTs verified; original page permissions restored");
         }
     }
     return handle;

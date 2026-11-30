@@ -342,7 +342,7 @@ class FunctionalShutdown(unittest.TestCase):
                 process.terminate.assert_not_called()
                 process.kill.assert_not_called()
 
-    def test_actual_controller_eof_waits_for_broker_guard_before_owned_vm_quit(self):
+    def test_actual_controller_shutdown_waits_for_broker_guard_before_owned_vm_quit(self):
         # A Python signal recipient stands in for QEMU; the controller, socket loop and runner guard are real.
         script = r'''
 import ast, hashlib, json, os, signal, subprocess, sys
@@ -391,9 +391,6 @@ writer_observer = None
 functional_camera_profile = runner.FUNCTIONAL_CAMERA_PROFILE
 resize_mmio_watch = False
 probe = ast.parse((Path(sys.argv[1])/'qemu-menu-probe.py').read_text())
-term_guard = next(node for node in probe.body if isinstance(node, ast.If) and
-    any(isinstance(item, ast.FunctionDef) and item.name=='stop_live' for item in node.body))
-exec(compile(ast.Module(body=[term_guard], type_ignores=[]), '<actual-launcher-term>', 'exec'))
 finalbody = next(node.finalbody for node in ast.walk(probe) if isinstance(node, ast.Try) and node.finalbody and
     any(isinstance(call, ast.Call) and ast.unparse(call.func)=='functional_camera.guard_shutdown'
         for item in node.finalbody for call in ast.walk(item)) and
@@ -421,11 +418,8 @@ qmp_quit_attempted = [False]
 menu_live.serial_command = lambda *args, **kwargs: b''
 os.environ['MENU_LIVE_KEY_FILE'] = 'host-double'
 try:
-    try:
-        menu_live.run_live(child, run, int(os.environ['MENU_CONTROL_FD']), sd_export=export)
-    except RuntimeError as error:
-        assert str(error)=='VM 控制通道已关闭', str(error)
-        record('control-eof')
+    menu_live.run_live(child, run, int(os.environ['MENU_CONTROL_FD']), sd_export=export)
+    record('control-shutdown-accepted')
 finally:
     try:
         exec(compile(ast.Module(body=finalbody, type_ignores=[]), '<actual-launcher-finally>', 'exec'))
@@ -456,7 +450,9 @@ record('launcher-exited')
                 self.assertIsNone(vm.owned_process)
                 self.assertTrue(all(call.args[1] == 0 for call in group.call_args_list))
             self.assertEqual([json.loads(line) for line in (run/'order.jsonl').read_text().splitlines()],
-                             ['export-while-active', 'control-eof', 'broker-stop-alive', 'quit-after-cleanup', 'launcher-exited'])
+                             ['export-while-active', 'control-shutdown-accepted', 'broker-stop-alive', 'quit-after-cleanup', 'launcher-exited'])
+            for name in ('probe-run-live-original-error.json', 'probe-outer-original-error.json'):
+                self.assertFalse((run/name).exists(), name)
             final = json.loads((run/'functional-camera-runner.json').read_text())
             self.assertEqual(final['phase'], 'closed')
             self.assertTrue(final['cleanup']['mailbox_detached'])
