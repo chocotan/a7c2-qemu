@@ -12,6 +12,7 @@ import stat
 import struct
 import subprocess
 import tempfile
+from guest_toolchain import aarch64_sysroot
 
 ANALYSIS=Path(__file__).resolve().parent
 PRODUCT=ANALYSIS.parents[1]
@@ -368,7 +369,7 @@ def prepare_observer(current,payload,*,private_inputs=None):
     with sealed_link_libraries(private_inputs) as (link_paths,link_fds):
         command=['clang','--target=aarch64-linux-gnu','-DUSB_RESOURCE_OBSERVE=1',
                  *(['-DUSB_MSC_SCHEDULER_OBSERVE=1'] if scheduler else []),*(cold['defines'] if cold else ()),
-                 '--sysroot=/usr/aarch64-linux-gnu','-fuse-ld=lld','-nostdlib','-O2','-mno-outline-atomics','-shared','-fPIC',
+                 f'--sysroot={aarch64_sysroot()}','-fuse-ld=lld','-nostdlib','-O2','-mno-outline-atomics','-shared','-fPIC',
                  '-Wl,--no-undefined','-Wl,-z,now','-Wl,--version-script='+str(source/'usb-start-observe.map'),
                  str(source/'usb-start-observe.c'),*([str(source/name) for name in cold['compiled']] if cold else []),
                  *link_paths,'-o',str(target)]

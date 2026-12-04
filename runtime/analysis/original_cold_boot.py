@@ -18,6 +18,7 @@ import persistent_disk as disk
 import persistent_storage as storage
 import virtual_loader
 from ext2_inventory import Ext2, quote
+from guest_toolchain import aarch64_sysroot
 
 ANALYSIS=Path(__file__).resolve().parent
 SOURCE=ANALYSIS/'cold'
@@ -402,7 +403,7 @@ def build_audit(payload,output,private_inputs,*,verify_sha=True):
         stamp_file=cache_dir/'audit.stamp.json'
         src_stat=source_file.stat()
         libc_sha=private_inputs[1]['libraries']['lib/libc-2.25.so']['sha256']
-        want=dict(source_size=src_stat.st_size,source_mtime_ns=src_stat.st_mtime_ns,libc_sha256=libc_sha)
+        want=dict(source_size=src_stat.st_size,source_mtime_ns=src_stat.st_mtime_ns,libc_sha256=libc_sha, sysroot=aarch64_sysroot())
         try:
             have=json.loads(stamp_file.read_text()) if cached_audit.is_file() and stamp_file.is_file() else None
         except (OSError,json.JSONDecodeError):
@@ -411,7 +412,7 @@ def build_audit(payload,output,private_inputs,*,verify_sha=True):
             shutil.copyfile(cached_audit,audit);audit.chmod(0o755)
             return audit
     with sealed_link_libraries(private_inputs) as (libraries,descriptors), private_tool_environment(private_inputs) as (environment,temp_fd):
-        _checked(['clang','--target=aarch64-linux-gnu','--sysroot=/usr/aarch64-linux-gnu','-fuse-ld=lld','-nostdlib','-O2','-fno-stack-protector','-Wl,--no-undefined','-Wl,-e,_start','-Wl,--dynamic-linker=/lib/ld-linux-aarch64.so.1',str(source_file),libraries[0],'-o',str(audit)],output/'audit-build.log',pass_fds=descriptors+(temp_fd,),environment=environment)
+        _checked(['clang','--target=aarch64-linux-gnu',f'--sysroot={aarch64_sysroot()}','-fuse-ld=lld','-nostdlib','-O2','-fno-stack-protector','-Wl,--no-undefined','-Wl,-e,_start','-Wl,--dynamic-linker=/lib/ld-linux-aarch64.so.1',str(source_file),libraries[0],'-o',str(audit)],output/'audit-build.log',pass_fds=descriptors+(temp_fd,),environment=environment)
     verify_private_libraries(private_inputs);audit.chmod(0o755)
     if not verify_sha:
         cache_dir.mkdir(mode=0o700,parents=True,exist_ok=True)

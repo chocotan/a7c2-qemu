@@ -589,7 +589,12 @@ struct memory_io {
     size_t used;
 };
 
+/* libavformat 61 (FFmpeg 7) made the AVIO write buffer const. */
+#if LIBAVFORMAT_VERSION_MAJOR >= 61
 static int memory_write(void *opaque, const uint8_t *bytes, int size)
+#else
+static int memory_write(void *opaque, uint8_t *bytes, int size)
+#endif
 {
     struct memory_io *const io = opaque;
     if (size < 0 || (size_t)size > VIDEO_ENGINE_MAX_BYTES - io->position) {

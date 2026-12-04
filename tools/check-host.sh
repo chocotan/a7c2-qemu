@@ -18,12 +18,14 @@ if ! pkg-config --exists libjpeg libavcodec libavformat libavutil libswscale; th
   echo 'MISSING functional camera development packages: libjpeg/libavcodec/libavformat/libavutil/libswscale' >&2
   missing=1
 fi
-[[ -d /usr/aarch64-linux-gnu/include ]] || {
-  echo 'MISSING AArch64 glibc headers: /usr/aarch64-linux-gnu/include' >&2; missing=1;
-}
+if ! sysroot="$(python3 "$here/runtime/analysis/guest_toolchain.py")" ||
+   ! printf '#include <stdint.h>\n' | clang --target=aarch64-linux-gnu --sysroot="$sysroot" -x c -fsyntax-only -; then
+  echo 'MISSING AArch64 glibc development headers' >&2
+  missing=1
+fi
 if ! python3 -B - "$here" <<'PY'
 from pathlib import Path
-import importlib, sys
+import importlib, importlib.util, sys
 root=Path(sys.argv[1]); analysis=root/'runtime/analysis'
 sys.path.insert(0,str(analysis))
 local=analysis/'vendor/host-python'
@@ -31,6 +33,9 @@ if local.is_dir():
     sys.path.insert(0,str(local))
     print('LOCAL_CRYPTO_PREREQUISITE',local,'(ignored, not public source)')
 assert sys.version_info >= (3,12), 'Python 3.12+ required for the offline build'
+for name in ('pip', 'setuptools', 'wheel'):
+    if importlib.util.find_spec(name) is None:
+        raise SystemExit(f'MISSING offline QEMU Python build package: {name}')
 import PIL.Image
 import capstone.arm
 from elftools.elf.elffile import ELFFile

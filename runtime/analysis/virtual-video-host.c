@@ -147,7 +147,13 @@ static int vvh_extract_extradata(const uint8_t *au, size_t au_size,
     return 0;
 }
 
-static int vvh_mem_write(void *opaque, const uint8_t *bytes, int size) {
+/* libavformat 61 (FFmpeg 7) made the AVIO write buffer const. */
+#if LIBAVFORMAT_VERSION_MAJOR >= 61
+static int vvh_mem_write(void *opaque, const uint8_t *bytes, int size)
+#else
+static int vvh_mem_write(void *opaque, uint8_t *bytes, int size)
+#endif
+{
     struct vvh_mem_io *const io = opaque;
     if (size < 0 || (size_t)size > VVH_MAX_MP4_BYTES - io->pos) {
         io->oom = 1;
