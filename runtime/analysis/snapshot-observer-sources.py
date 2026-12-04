@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import tarfile
 
@@ -72,6 +73,7 @@ def _build_stamp_state(native):
         native / 'guest-overlay/simulation/diag.sh',
         native / 'guest-overlay/simulation/input-state.sh',
         native / 'build-observers.sh',
+        native / 'guest_toolchain.py',
         native / 'snapshot-observer-sources.py',
         native / 'make-media-fixture.py',
         *udate_inputs,
@@ -129,7 +131,8 @@ def _build_stamp_state(native):
             return None
         st = path.stat()
         output_rows[str(path)] = [st.st_size, st.st_mtime_ns]
-    return {'media_flags': list(media_flags), 'inputs': input_rows, 'outputs': output_rows}
+    return {'host': [os.uname().sysname, os.uname().machine], 'media_flags': list(media_flags),
+            'inputs': input_rows, 'outputs': output_rows}
 
 
 def check_stamp(native):
@@ -152,7 +155,6 @@ def write_stamp(native):
 
 
 if __name__ == '__main__':
-    import os
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('native', type=Path)
     parser.add_argument('work', type=Path, nargs='?')

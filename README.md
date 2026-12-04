@@ -102,6 +102,8 @@ flowchart TD
 
 需要 Linux x86_64、Python 3.12+、X11／Xwayland 桌面及可用的 bubblewrap 用户命名空间。建议 32 GiB 内存、20–30 GiB 可用磁盘，使用普通用户运行。
 
+ARM64 Linux（`aarch64`）的构建入口可使用宿主原生 glibc 开发头文件。仍需要能以 `aarch64-linux-gnu-gcc`、`aarch64-linux-gnu-ld` 调用的工具链。相机启动仍需单独验证。
+
 先准备：
 
 1. 自己的 **ILCE-7CM2 2.01 ALLLANG `BODYDATA.DAT`**，放入 `incoming/bodydata/BODYDATA.DAT` 或配置 `A7C2_BODYDATA`。其它版本暂不支持，仓库不提供 Sony 固件。

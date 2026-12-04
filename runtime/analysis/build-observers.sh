@@ -12,6 +12,11 @@ bash "$analysis_dir/../../report/virtual-cp/udate-distribution/build.sh"
 install -m 0644 "$analysis_dir/../../report/virtual-cp/udate-distribution/sony_udate_distribution.ko" \
   "$analysis_dir/menu-root/simulation/sony_udate_distribution.ko"
 lib="$analysis_dir/menu-root/lib"
+sysroot="$(python3 "$analysis_dir/guest_toolchain.py")"
+guest_headers=()
+if [[ "$sysroot" != / ]]; then
+  guest_headers=(-isystem "$sysroot/include")
+fi
 common=(--target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -O2 -mno-outline-atomics -Wl,--no-undefined)
 # ponytail: -mno-outline-atomics keeps __aarch64_ldadd4_relax/__clear_cache libcalls out;
 # the guest root only ships the firmware's own libc/libgcc, which have no outline-atomics entry points.
@@ -40,11 +45,11 @@ cc_async() {
     cc_wait || return 1
   fi
 }
-clang "${common[@]}" -isystem /usr/aarch64-linux-gnu/include \
+clang "${common[@]}" "${guest_headers[@]}" \
   -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld-linux-aarch64.so.1 \
   "$vdf_dir/pin-buffer-probe.c" "$vdf_dir/pin-buffer-owner.c" "$vdf_dir/pin-buffer-guest.c" \
   "${libraries[@]}" -o "$analysis_dir/menu-root/simulation/pin-control-probe"
-clang "${common[@]}" -isystem /usr/aarch64-linux-gnu/include \
+clang "${common[@]}" "${guest_headers[@]}" \
   -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld-linux-aarch64.so.1 \
   "$vdf_dir/system-sound-owner.c" "${libraries[@]}" \
   -o "$analysis_dir/menu-root/simulation/system-sound-owner"
@@ -57,38 +62,38 @@ for device in vdf-device touch-panel-device tcin-device imaging-device vef-path-
               cp-state-snapshot cp-full-state-snapshot cp-start-state-data cp-start-state-provider cp-property-stage cp-property-stage-file \
               cp-parameter-state cp-parameter-import cp-parameter-view cp-lif-frame cp-lif-bitmap cp-state-publication functional-camera-control functional-still-format functional-startup-control functional-vdf-path functional-vdf-layout-stage functional-cp-zoom functional-histogram functional-background-start virtual-lens-hud virtual-cmos-capture; do
   cc_async --target=aarch64-linux-gnu -O2 -fPIC -mno-outline-atomics \
-    -isystem /usr/aarch64-linux-gnu/include -c "$vdf_dir/$device.c" \
+    "${guest_headers[@]}" -c "$vdf_dir/$device.c" \
     -o "$device_build/$device.o"
 done
 cc_async --target=aarch64-linux-gnu -O2 -fPIC -mno-outline-atomics \
-  -DSYSTEM_SOUND_OWNER_LIBRARY -isystem /usr/aarch64-linux-gnu/include \
+  -DSYSTEM_SOUND_OWNER_LIBRARY "${guest_headers[@]}" \
   -c "$vdf_dir/system-sound-owner.c" -o "$device_build/system-sound-owner.o"
 for owner in infrabb-registry osdpin-registry dig-level-device cp-periodic-service dmm-unit-config rm-file-device sd-state sd-hotplug-runtime gui-model-wire gui-model-store functional-camera-bridge functional-camera-events functional-mpr-codec functional-mpr-memory functional-jpeg-codec functional-capture functional-capture-raw-blobs functional-capture-raw-writer raw-template functional-face-dmm functional-face-registry functional-face-runtime functional-face-transfer functional-face-ap-observer functional-face-native-ap functional-face-proc functional-face-sdk functional-face-source-snapshot; do
   owner_flags=()
   case "$owner" in functional-face-*) owner_flags=(-DFULL_IMAGING_GUEST);; esac
   cc_async --target=aarch64-linux-gnu -O2 -fPIC -mno-outline-atomics "${owner_flags[@]}" \
-    -isystem /usr/aarch64-linux-gnu/include -c "$source_dir/$owner.c" \
+    "${guest_headers[@]}" -c "$source_dir/$owner.c" \
     -o "$device_build/$owner.o"
 done
 for capture in capture-input capture-mapper capture-jpeg-input; do
   cc_async --target=aarch64-linux-gnu -O2 -fPIC -mno-outline-atomics \
-    -isystem /usr/aarch64-linux-gnu/include \
+    "${guest_headers[@]}" \
     -c "$source_dir/../../report/functional-capture-input/$capture.c" \
     -o "$device_build/$capture.o"
 done
 for capture in capture-output-memory capture-notifications capture-delivery capture-save capture-dma; do
   cc_async --target=aarch64-linux-gnu -O2 -fPIC -mno-outline-atomics \
-    -isystem /usr/aarch64-linux-gnu/include \
+    "${guest_headers[@]}" \
     -I"$source_dir/../../report/functional-capture-input" \
     -c "$source_dir/../../report/functional-capture-output/$capture.c" \
     -o "$device_build/$capture.o"
 done
 cc_async --target=aarch64-linux-gnu -O2 -fPIC -mno-outline-atomics \
-  -isystem /usr/aarch64-linux-gnu/include \
+  "${guest_headers[@]}" \
   -c "$source_dir/../../report/functional-capture-queue/capture-resize-request.c" \
   -o "$device_build/capture-resize-request.o"
 cc_async --target=aarch64-linux-gnu -O2 -fPIC -mno-outline-atomics \
-  -isystem /usr/aarch64-linux-gnu/include \
+  "${guest_headers[@]}" \
   -c "$source_dir/../../report/virtual-sensor/sensor-core.c" \
   -o "$device_build/sensor-core.o"
 # Hidden sections keep the reused metadata parsers without host codec entry points.
@@ -96,20 +101,20 @@ for parser in native-video-binding/native-video native-video-paramsets/native-pa
               native-video-au-contract/native-au native-video-length-format/native-lengths; do
   cc_async --target=aarch64-linux-gnu -O2 -fPIC -mno-outline-atomics \
     -fvisibility=hidden -ffunction-sections -fdata-sections \
-    -isystem /usr/aarch64-linux-gnu/include -c "$source_dir/../../report/$parser.c" \
+    "${guest_headers[@]}" -c "$source_dir/../../report/$parser.c" \
     -o "$device_build/${parser##*/}.o"
 done
 cc_wait
 clang "${common[@]}" -shared -fPIC "$source_dir/mutex-trace.c" "${libraries[@]}" \
   -o "$analysis_dir/menu-root/simulation/mutex-trace.so"
 if [[ "${MENU_MEDIA_SELFTEST:-0}" == 1 || "${MENU_RM_FILE:-0}" == 1 ]]; then
-  clang "${common[@]}" -isystem /usr/aarch64-linux-gnu/include -shared -fPIC \
+  clang "${common[@]}" "${guest_headers[@]}" -shared -fPIC \
     "$source_dir/host-block-sd.c" "${libraries[@]}" \
     -o "$analysis_dir/menu-root/simulation/host-block-sd.so"
-  clang "${common[@]}" -isystem /usr/aarch64-linux-gnu/include -shared -fPIC \
+  clang "${common[@]}" "${guest_headers[@]}" -shared -fPIC \
     "$source_dir/file-media-config.c" "$source_dir/fsys-write-trace.c" "${libraries[@]}" \
     -o "$analysis_dir/menu-root/simulation/file-media-config.so"
-  clang "${common[@]}" --sysroot=/usr/aarch64-linux-gnu -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld-linux-aarch64.so.1 \
+  clang "${common[@]}" --sysroot="$sysroot" -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld-linux-aarch64.so.1 \
     "$source_dir/fsys-file-test.c" -Wl,--no-as-needed \
     "$analysis_dir/menu-root/usr/lib/libInfraFsys.so" "$analysis_dir/menu-root/usr/lib/libInfraMediaCommon.so" \
     "$analysis_dir/menu-root/usr/lib/libMWF.so" \
@@ -118,16 +123,16 @@ if [[ "${MENU_MEDIA_SELFTEST:-0}" == 1 || "${MENU_RM_FILE:-0}" == 1 ]]; then
     -o "$analysis_dir/menu-root/simulation/fsys-file-test"
   python3 "$analysis_dir/make-media-fixture.py"
 fi
-clang "${common[@]}" --sysroot=/usr/aarch64-linux-gnu -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld-linux-aarch64.so.1 \
+clang "${common[@]}" --sysroot="$sysroot" -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld-linux-aarch64.so.1 \
   "$source_dir/ramfb-viewer.c" "$source_dir/../../report/virtual-sensor/sensor-core.c" \
   "${libraries[@]}" -o "$analysis_dir/menu-root/simulation/ramfb-viewer"
-clang "${common[@]}" -isystem /usr/aarch64-linux-gnu/include -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld-linux-aarch64.so.1 \
+clang "${common[@]}" "${guest_headers[@]}" -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld-linux-aarch64.so.1 \
   "$source_dir/sd-window-export.c" "${libraries[@]}" -o "$analysis_dir/menu-root/simulation/sd-window-export"
-clang "${common[@]}" -isystem /usr/aarch64-linux-gnu/include -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld-linux-aarch64.so.1 \
+clang "${common[@]}" "${guest_headers[@]}" -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld-linux-aarch64.so.1 \
   "$source_dir/sd-sparse.c" "${libraries[@]}" -o "$analysis_dir/menu-root/simulation/sd-sparse"
-clang "${common[@]}" -isystem /usr/aarch64-linux-gnu/include -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld-linux-aarch64.so.1 \
+clang "${common[@]}" "${guest_headers[@]}" -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld-linux-aarch64.so.1 \
   "$source_dir/host-sd-probe.c" "${libraries[@]}" -o "$analysis_dir/menu-root/simulation/host-sd-probe"
-clang "${common[@]}" -isystem /usr/aarch64-linux-gnu/include -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld-linux-aarch64.so.1 \
+clang "${common[@]}" "${guest_headers[@]}" -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld-linux-aarch64.so.1 \
   "$source_dir/virtual-hci.c" "${libraries[@]}" -o "$analysis_dir/menu-root/simulation/virtual-hci"
 install -m 0755 "$source_dir/start-bt-virtual.sh" "$analysis_dir/menu-root/simulation/start-bt-virtual.sh"
 clang "${common[@]}" -shared -fPIC -Wl,--gc-sections -Wl,-soname,menu-observe.so \
@@ -160,7 +165,7 @@ clang "${common[@]}" -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld-linux-aarch64.so
   -Wl,--no-as-needed "$analysis_dir/menu-root/usr/lib/libosal_uipc.so" \
   "$analysis_dir/menu-root/usr/lib/libosal_utm.so" \
   -Wl,--allow-shlib-undefined "${libraries[@]}" -o "$analysis_dir/menu-root/simulation/seed-power-on"
-clang "${common[@]}" --sysroot=/usr/aarch64-linux-gnu \
+clang "${common[@]}" --sysroot="$sysroot" \
   -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld-linux-aarch64.so.1 \
   "$source_dir/user-settings-checkpoint.c" "$analysis_dir/menu-root/usr/lib/libbackup.so" \
   -Wl,--no-as-needed "$analysis_dir/menu-root/usr/lib/libosal_uipc.so" \
@@ -176,7 +181,7 @@ clang "${common[@]}" -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld-linux-aarch64.so
   -Wl,--no-as-needed "$analysis_dir/menu-root/usr/lib/libosal_uipc.so" \
   "$analysis_dir/menu-root/usr/lib/libosal_utm.so" \
   -Wl,--allow-shlib-undefined "${libraries[@]}" -o "$analysis_dir/menu-root/simulation/inject-key"
-clang "${common[@]}" -isystem /usr/aarch64-linux-gnu/include -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld-linux-aarch64.so.1 \
+clang "${common[@]}" "${guest_headers[@]}" -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld-linux-aarch64.so.1 \
   "$source_dir/cmos-import.c" "$device_build/virtual-cmos-capture.o" "$device_build/virtual-lens-hud.o" \
   "$device_build/sensor-core.o" "${libraries[@]}" -o "$analysis_dir/menu-root/simulation/cmos-import"
 clang "${common[@]}" -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld-linux-aarch64.so.1 \
