@@ -1,5 +1,7 @@
 #!/bin/busybox sh
 [ -f /dev/qemu-simulation/init2-observed ] || { echo PRODUCT_COLD_BOOTIN_PREPARATION_MISSING; exit 78; }
+read -r transport < /dev/qemu-simulation/cp-transport-ready || { echo PRODUCT_COLD_CP_TRANSPORT_MISSING; exit 78; }
+[ "$transport" = virtual-cp-notifications-v1 ] && /bin/busybox grep -q '^sony_virtual_cp_transport ' /proc/modules || { echo PRODUCT_COLD_CP_TRANSPORT_MISSING; exit 78; }
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 export LD_LIBRARY_PATH=/simulation:/usr/lib:/lib
 . /simulation/environment.sh || exit 1

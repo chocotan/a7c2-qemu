@@ -344,3 +344,37 @@ def test_actual_audit_copy_hash_and_unsafe_release_argument(tmp_path):
     rejected=subprocess.run([str(binary),'copy',str(source),str(tmp_path/'wrong'),str(source.stat().st_size),'0'*64,'600'],capture_output=True)
     assert rejected.returncode==7
     assert subprocess.run([str(binary),'release','/dev/sda'],capture_output=True).returncode==2
+
+
+def test_cp_transport_payload_copy_is_always_read_back(tmp_path, monkeypatch):
+    source=tmp_path/'transport.ko';source.write_bytes(b'synthetic built module identity')
+    payload=tmp_path/'payload';payload.mkdir()
+    monkeypatch.setattr(cold.runpy,'run_path',lambda _path:{'build':lambda:source})
+    staged=cold.stage_cp_transport(payload)['sony_virtual_cp_transport.ko']
+    assert staged.read_bytes()==source.read_bytes() and stat.S_IMODE(staged.stat().st_mode)==0o600
+    actual_copy=cold.shutil.copyfile
+    def corrupt_copy(origin,target):
+        actual_copy(origin,target);Path(target).write_bytes(b'corrupt copy')
+    monkeypatch.setattr(cold.shutil,'copyfile',corrupt_copy)
+    with pytest.raises(ValueError,match='readback differs'):cold.stage_cp_transport(payload)
+
+
+def test_final_bootin_gate_refuses_ignored_transport_load_failure(tmp_path):
+    guard=(cold.SOURCE/'bootin.sh').read_text().split('export PATH=',1)[0]
+    guest=tmp_path/'guest';guest.mkdir();modules=tmp_path/'modules';modules.write_text('')
+    (guest/'init2-observed').write_text('observed')
+    script=tmp_path/'gate.sh'
+    script.write_text(guard.replace('/dev/qemu-simulation',str(guest)).replace('/proc/modules',str(modules))
+                      .replace('/bin/busybox grep','grep')+'printf "AP_ADMITTED\\n"\n')
+    marker=guest/'cp-transport-ready'
+    for value,loaded,expected in ((None,False,78),('virtual-cp-notifications-v1',False,78),
+                                  ('wrong-profile',True,78),('virtual-cp-notifications-v1',True,0)):
+        if value is not None:marker.write_text(value+'\n')
+        modules.write_text('sony_virtual_cp_transport 20480 0 [permanent], Live 0x1000 (O)\n' if loaded else '')
+        result=subprocess.run(['sh',str(script)],capture_output=True,text=True)
+        assert result.returncode==expected,result.stderr
+        assert ('AP_ADMITTED' in result.stdout)==(expected==0)
+    shim=(cold.SOURCE/'insmod.sh').read_text()
+    block=shim.split('    osal_uipc)',1)[1].split(';;',1)[0]
+    assert block.index('insmod "$module"')<block.index('insmod /simulation/sony_virtual_cp_transport.ko')
+    assert block.index('insmod /simulation/sony_virtual_cp_transport.ko')<block.index('cp-transport-ready')

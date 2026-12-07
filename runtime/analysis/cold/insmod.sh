@@ -60,7 +60,14 @@ case "$module" in
         fi;;
 esac
 case "$name" in
-    devno|dma330|osal_utm|osal_uipc|utimer|osal_ulogio|ioexp|indctr|udate|stream|stream2|dmm|kikilog|upm|grm_ma)
+    osal_uipc)
+        /bin/busybox insmod "$module" "$@"; rc=$?
+        if [ "$rc" = 0 ]; then
+            /bin/busybox insmod /simulation/sony_virtual_cp_transport.ko || exit 78
+            /bin/busybox grep -q '^sony_virtual_cp_transport ' /proc/modules || exit 78
+            printf 'virtual-cp-notifications-v1\n' > /dev/qemu-simulation/cp-transport-ready || exit 78
+        fi;;
+    devno|dma330|osal_utm|utimer|osal_ulogio|ioexp|indctr|udate|stream|stream2|dmm|kikilog|upm|grm_ma)
         /bin/busybox insmod "$module" "$@"; rc=$?;;
     usb_portMonitor|usbg_sen|usb_extcmd)
         [ -r /simulation/environment.sh ] || exit 78

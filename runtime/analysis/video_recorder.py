@@ -134,9 +134,8 @@ class VideoRecordManager:
         if self._thread is None:
             return self.snapshot()
         with self._lock:
-            if not self._active and not self._saving and not self._starting:
-                return self.snapshot()
-            self._stop_req.set()
+            if self._active or self._saving or self._starting:
+                self._stop_req.set()
             end_at = time.monotonic() + timeout
             while (self._active or self._saving or self._starting) and not self._close_ev.is_set():
                 rem = end_at - time.monotonic()

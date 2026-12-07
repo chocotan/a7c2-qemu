@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import runpy
 import shlex
 import shutil
 import stat
@@ -423,6 +424,15 @@ def build_audit(payload,output,private_inputs,*,verify_sha=True):
     return audit
 
 
+def stage_cp_transport(payload):
+    recipe=Path(__file__).resolve().parents[2]/'source/cp-transport/build.py'
+    module=runpy.run_path(str(recipe))['build']()
+    target=Path(payload)/'sony_virtual_cp_transport.ko'
+    shutil.copyfile(module,target);target.chmod(0o600)
+    need(sha(target)==sha(module),'Virtual CP transport copy readback differs')
+    return {target.name:target}
+
+
 def prepare(instance,output,host_environment):
     from usb_scheduler import runtime_preflight
     runtime_preflight(host_environment)
@@ -473,6 +483,7 @@ def prepare(instance,output,host_environment):
                 if verify_sha:
                     need(sha(path)==sha(target),'Cold helper copy differs')
                 helpers[relative]=target
+        helpers.update(stage_cp_transport(payload))
         for name,source in (('audit',audit),('bootin-wrapper',SOURCE/'bootin.sh')):
             if source!=payload/name:shutil.copyfile(source,payload/name)
             (payload/name).chmod(0o755);helpers[name]=payload/name
