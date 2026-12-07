@@ -100,7 +100,9 @@ flowchart TD
 
 ## 怎么运行
 
-需要 Linux x86_64、Python 3.12+、X11／Xwayland 桌面及可用的 bubblewrap 用户命名空间。建议 32 GiB 内存、20–30 GiB 可用磁盘，使用普通用户运行。
+需要 Linux x86_64、Python 3.12+、X11／Xwayland 桌面及可用的 bubblewrap 用户命名空间。建议 20–30 GiB 可用磁盘，使用普通用户运行。
+
+运行入口没有“宿主至少 16GB 内存”的硬性检查；32 GiB 是构建和大镜像实验的余量建议。默认冷启动与菜单负载已在 **6 GiB、禁止 swap 的进程组上限**内通过，优化后的单个 QEMU 采样峰值 PSS 约 **1.50 GiB**。整台宿主还需给系统和桌面留余量，拍摄、录像、构建及 RAM 会话的峰值另计；`-m 24576` 是稀疏地址映射跨度，详见[内存要求与优化实测](report/2026-12-07-memory-budget/README.md)。
 
 ARM64 Linux（`aarch64`）的构建入口可使用宿主原生 glibc 开发头文件。仍需要能以 `aarch64-linux-gnu-gcc`、`aarch64-linux-gnu-ld` 调用的工具链。相机启动仍需单独验证。
 

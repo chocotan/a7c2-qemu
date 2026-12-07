@@ -217,3 +217,61 @@ def test_bodydata_launch_cli_env_and_quick_cache(tmp_path, monkeypatch):
     rc = bl.main(['--cold-flag', 'strict', '--no-verify-sha'])
     assert rc == 2
     assert recorded == []
+
+
+@pytest.mark.parametrize('high_ddr,wbi_resume,shared', [(0, 0, 0), (1, 0, 0), (1, 0, 1), (1, 1, 0)])
+@pytest.mark.parametrize('cold_profile,quiet', [('', '0'), ('original-init-v1', '0'), ('', '1')])
+def test_boot_memory_arguments_keep_one_high_initrd_and_native_cache(tmp_path, high_ddr, wbi_resume,
+                                                                    shared, cold_profile, quiet):
+    source = (ANALYSIS / 'qemu-kernel-probe.sh').read_text()
+    first = source.index('machine_args=(-machine virt,secure=off,gic-version=2)')
+    last = source.index('mkdir -p "$output_dir"', first)
+    shared_first = source.index('fast_shm_args=()')
+    shared_last = source.index('scope_bind=()', shared_first)
+    # Execute the production argument blocks without firmware, writable disks or a guest.
+    code = '''set -euo pipefail
+wbi_args=(-device loader,file=/out/wbi-ddr.bin,addr=0x400000000,force-raw=on)
+loader_args=(-device loader,file=/initrd.img,addr=0x504000000,force-raw=on)
+cmdline='console=ttyAMA0 test=1'
+settings_restart=fixture
+ram_session=0
+memory_config=24576
+''' + source[first:last] + source[shared_first:shared_last] + '''
+printf '%s\\0' "${machine_args[@]}" --boot "${boot_args[@]}" --loaders "${loader_args[@]}" --shared "${fast_shm_args[@]}"
+'''
+    script = tmp_path / 'memory-arguments.sh'
+    script.write_text(code)
+    environment = {k: v for k, v in os.environ.items() if not k.startswith(('QEMU_', 'A7C2_', 'MENU_'))}
+    environment.update(high_ddr=str(high_ddr), wbi_resume=str(wbi_resume),
+                       A7C2_FAST_SHM=str(shared), A7C2_FAST_SHM_FD='60',
+                       A7C2_ORIGINAL_COLD=cold_profile, A7C2_BOOT_QUIET=quiet)
+    outcome = subprocess.run(['bash', str(script)], env=environment, capture_output=True, timeout=10)
+    assert outcome.returncode == 0, outcome.stderr.decode()
+    args = outcome.stdout.decode().rstrip('\0').split('\0')
+    boot = args[args.index('--boot') + 1:args.index('--loaders')]
+    loaders = args[args.index('--loaders') + 1:args.index('--shared')]
+    assert '-initrd' not in boot if high_ddr else '-initrd' in boot
+    if wbi_resume:
+        assert boot == ['-device', 'loader,file=/out/wbi-ddr.bin,addr=0x400000000,force-raw=on']
+        assert loaders == []
+    else:
+        assert '-kernel' in boot and '-append' in boot
+        assert loaders == ['-device', 'loader,file=/initrd.img,addr=0x504000000,force-raw=on']
+    assert not any('tb-size=' in arg for arg in args)
+    assert args.count('tcg,thread=single') == int(bool(cold_profile) or quiet == '1')
+    if shared:
+        assert 'memory-backend-file,id=fast-shm-ram,size=24576M,mem-path=/proc/self/fd/60,share=on' in args
+
+
+def test_default_guest_backing_is_sparse():
+    import fast_shm
+    fd = fast_shm.create_ram_memfd()
+    try:
+        info = os.fstat(fd)
+        assert info.st_size == 24 * 1024**3
+        assert 0 < info.st_blocks * 512 <= 64 * 1024
+        with fast_shm.mmap.mmap(fd, fast_shm.MAP_SIZE, offset=fast_shm.MEMFD_OFFSET) as view:
+            assert fast_shm.struct.unpack_from('<II', view, fast_shm.CTRL_OFF) == (
+                fast_shm.MAGIC, fast_shm.VERSION)
+    finally:
+        os.close(fd)

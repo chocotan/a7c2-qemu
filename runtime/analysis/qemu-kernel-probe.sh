@@ -541,12 +541,15 @@ fi
 machine_args=(-machine virt,secure=off,gic-version=2)
 if [[ "$wbi_resume" == 1 ]]; then machine_args=(-machine 'virt,secure=off,gic-version=2'); fi
 
-# Iteration profile: a large TCG translation cache avoids retranslation thrash
-# while the original firmware loops; single thread matches the timing contract.
+# Single-thread TCG matches the timing contract; QEMU sizes its cache for the host.
 if [[ "${A7C2_BOOT_QUIET:-}" == 1 || -n "${A7C2_ORIGINAL_COLD:-}" ]]; then
-  machine_args+=(-accel tcg,thread=single,tb-size=2048)
+  machine_args+=(-accel tcg,thread=single)
 fi
 boot_args=(-kernel /kernel.img -initrd /initrd.img -append "$cmdline")
+if [[ "$high_ddr" == 1 ]]; then
+  # The fixed loader already owns initrd; a generic -initrd keeps two extra RAM copies.
+  boot_args=(-kernel /kernel.img -append "$cmdline")
+fi
 if [[ "$wbi_resume" == 1 ]]; then
   boot_args=("${wbi_args[@]}")
   loader_args=()
@@ -628,7 +631,7 @@ if [[ "${A7C2_FAST_SHM:-0}" == 1 && -n "${A7C2_FAST_SHM_FD:-}" && -z "${QEMU_NAT
   [[ "$A7C2_FAST_SHM_FD" =~ ^[1-9][0-9]*$ && "$A7C2_FAST_SHM_FD" -ge 3 ]] || { echo 'Invalid A7C2_FAST_SHM_FD' >&2; exit 2; }
   machine_args=(-machine virt,secure=off,gic-version=2,memory-backend=fast-shm-ram)
   if [[ "${A7C2_BOOT_QUIET:-}" == 1 || -n "${A7C2_ORIGINAL_COLD:-}" ]]; then
-    machine_args+=(-accel tcg,thread=single,tb-size=2048)
+    machine_args+=(-accel tcg,thread=single)
   fi
   fast_shm_args=(-object "memory-backend-file,id=fast-shm-ram,size=${memory_config}M,mem-path=/proc/self/fd/${A7C2_FAST_SHM_FD},share=on")
   if [[ -z "$settings_restart" ]] && bwrap --help | grep -q -- --preserve-fds; then
