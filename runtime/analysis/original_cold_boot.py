@@ -146,21 +146,114 @@ def verify_chain_log(raw):
     return dict(original_script_handoff_order_verified=True,ordered_log_offsets=offsets,original_script_bytes_bound_by_build=True)
 
 
-def verify_root_observation(raw):
-    text=raw.decode('ascii',errors='replace').replace('\r','');roots=[];mounts=[]
+# Linux 4.9 prints complete console records as "[%5lu.%06lu] message\n": seconds
+# are 1-4 digits padded to width 5 (no leading zeros) or 5-20 digits unpadded,
+# then six fractional digits and one space. Kernel printk bypasses the tty write
+# lock, so such a record can split a probe line; removing complete records
+# rejoins the interrupted userspace line. Text matching that shape is treated as
+# kernel output regardless of origin.
+KERNEL_CONSOLE_RECORD=re.compile(r'\[(?: {4}[0-9]| {3}[1-9][0-9]| {2}[1-9][0-9]{2}| [1-9][0-9]{3}|[1-9][0-9]{4,19})\.[0-9]{6}\] [^\n]*\n')
+IDENTITY_TOKEN=re.compile(r'[0-9a-f]{8,64}')
+
+
+def _root_identity_verified(text,identity_token=None):
+    token='' if identity_token is None else '[ \t]+'+re.escape(identity_token)
+    for name in ('Uid','Gid'):
+        if len(re.findall(r'^'+name+r':[^\n]*$',text,re.M))!=1:return False
+        if re.search(r'^'+name+r':[ \t]*0[ \t]+0[ \t]+0[ \t]+0'+token+r'[ \t]*$',text,re.M) is None:return False
+    return True
+
+
+def _mount_rows(text,strict=False):
+    roots=[];mounts=[]
     for line in text.splitlines():
         fields=line.split()
-        if len(fields)<10 or '-' not in fields:continue
+        mount_like=bool(re.match(r'^[0-9]+ [0-9]+ [0-9]+:[0-9]+ ',line)) if strict else False
+        if len(fields)<10 or '-' not in fields:
+            if mount_like:raise ValueError('Original cold mountinfo row differs')
+            continue
         split=fields.index('-')
-        if split<6 or len(fields)<split+4:continue
+        if split<6 or (len(fields)!=split+4 if strict else len(fields)<split+4):
+            if mount_like:raise ValueError('Original cold mountinfo row differs')
+            continue
         row=dict(device=fields[2],root=fields[3],target=fields[4],options=fields[5].split(','),filesystem=fields[split+1],source=fields[split+2],super_options=fields[split+3].split(','))
         mounts.append(row)
         if row['target']=='/':roots.append(row)
-    need(len(roots)==1 and roots[0]['root']=='/' and roots[0]['filesystem']=='ext2' and roots[0]['source'] in ('/dev/nflasha7','/dev/cnflasha7') and 'ro' in roots[0]['options'] and 'ro' in roots[0]['super_options'],'Original p7 readonly root not observed')
-    need(not any(row['target']=='/initrd' or row['target'].startswith('/initrd/') for row in mounts),'Original old-root mount still present')
-    need(any(row['target']=='/usr' and row['filesystem']=='ext2' and row['source'] in ('/dev/nflasha15','/dev/cnflasha15') for row in mounts),'Original usr volume not mounted')
-    for name in ('Uid','Gid'):
-        need(len(re.findall(r'^'+name+r':[^\n]*$',text,re.M))==1 and re.search(r'^'+name+r':[ \t]*0[ \t]+0[ \t]+0[ \t]+0[ \t]*$',text,re.M) is not None,'Original cold guest root identity differs')
+    return roots,mounts
+
+
+def _mount_errors(roots,mounts):
+    errors=[]
+    if not (len(roots)==1 and roots[0]['root']=='/' and roots[0]['filesystem']=='ext2' and roots[0]['source'] in ('/dev/nflasha7','/dev/cnflasha7') and 'ro' in roots[0]['options'] and 'ro' in roots[0]['super_options']):
+        errors.append('Original p7 readonly root not observed')
+    if any(row['target']=='/initrd' or row['target'].startswith('/initrd/') for row in mounts):
+        errors.append('Original old-root mount still present')
+    if not any(row['target']=='/usr' and row['filesystem']=='ext2' and row['source'] in ('/dev/nflasha15','/dev/cnflasha15') for row in mounts):
+        errors.append('Original usr volume not mounted')
+    return errors
+
+
+def verify_root_observation(raw,identity_token=None):
+    # Production probes append a per-run host token to the Uid:/Gid: lines, so a
+    # kernel continuation cannot supply a complete identity: only userspace bytes
+    # can end that line with the token. identity_token=None keeps the legacy
+    # strict raw check used by older captures and tests.
+    if identity_token is not None:
+        need(isinstance(identity_token,str) and IDENTITY_TOKEN.fullmatch(identity_token) is not None,'Invalid cold root identity token')
+    text=raw.decode('ascii',errors='replace').replace('\r','')
+    raw_roots,raw_mounts=_mount_rows(text);raw_errors=_mount_errors(raw_roots,raw_mounts)
+    if identity_token is None:
+        if raw_errors:raise ValueError(raw_errors[0])
+        need(_root_identity_verified(text),'Original cold guest root identity differs')
+        roots,mounts=raw_roots,raw_mounts
+    else:
+        rejoined=KERNEL_CONSOLE_RECORD.sub('',text)
+        if rejoined!=text:
+            raw_old_root=any(row['target']=='/initrd' or row['target'].startswith('/initrd/') for row in raw_mounts)
+            if raw_errors and (raw_old_root or len(raw_roots)>1):raise ValueError(raw_errors[0])
+            roots,mounts=_mount_rows(rejoined,strict=True);rejoined_errors=_mount_errors(roots,mounts)
+            if rejoined_errors:raise ValueError(rejoined_errors[0])
+        else:
+            if raw_errors:raise ValueError(raw_errors[0])
+            roots,mounts=raw_roots,raw_mounts
+        begin=re.search(r'(?m)^PRODUCT_COLD_PROC_BEGIN[ \t]*$',rejoined)
+        end=re.search(r'(?m)^PRODUCT_COLD_PROC_END[ \t]*$',rejoined)
+        need(begin is not None and end is not None and begin.end()<end.start(),'Original cold guest root identity differs')
+        region=rejoined[begin.end():end.start()]
+        fragments={identity_token[index:index+8] for index in range(max(0,len(identity_token)-7))}
+        letter_fragments={fragment for fragment in fragments if any(char in 'abcdef' for char in fragment)}
+        prefix_fragments={identity_token[index:index+7] for index in range(max(0,len(identity_token)-6))}
+        raw_begin=re.search(r'(?m)^PRODUCT_COLD_PROC_BEGIN[ \t]*$',text)
+        raw_end=re.search(r'(?m)^PRODUCT_COLD_PROC_END[ \t]*$',text)
+        if raw_begin is not None and raw_end is not None and raw_begin.end()<raw_end.start():
+            need(text[raw_begin.end():raw_end.start()].count(identity_token)<=2,'Original cold guest root identity differs')
+        echo_markers=('%s\\t','"$line"','/bin/busybox grep','MENU_DIAG_COMMAND_DONE','echo PRODUCT_COLD_PROC_BEGIN','while IFS=','rc=$?')
+        for match in KERNEL_CONSOLE_RECORD.finditer(text):
+            line_start=text.rfind('\n',0,match.start())+1
+            line_end=text.find('\n',match.start())
+            if line_end<0:line_end=len(text)
+            line=text[line_start:line_end]
+            if any(marker in line for marker in echo_markers):continue
+            prefix=text[line_start:match.start()]
+            record_text=match.group(0)
+            message_text=record_text.split('] ',1)[1] if '] ' in record_text else record_text
+            if identity_token in message_text:
+                raise ValueError('Original cold guest root identity differs')
+            tail=prefix.lstrip()
+            for marker in ('id:','d:',':'):
+                if tail.startswith(marker):tail=tail[len(marker):].lstrip();break
+            if any(tail.endswith(identity_token[:size]) and identity_token[size:] in message_text for size in range(len(identity_token)-4,0,-1)):
+                raise ValueError('Original cold guest root identity differs')
+            identity_fields=re.match(r'^[ \t]*[0-9]+(?:[ \t]+[0-9]+)*[ \t]+[0-9a-fA-F]+[ \t]*$',prefix) is not None
+            identity_cont=prefix.lstrip().startswith(('id:','d:',':')) or identity_fields or re.fullmatch(r'[ \t]*[0-9a-fA-F]+[ \t]*',prefix) is not None
+            prefix_word=re.search(r'[g-zG-Z]',prefix) is not None and not identity_cont
+            if not line.startswith(('Uid:','Gid:')) and not identity_cont and ((prefix_word and any(fragment in prefix for fragment in prefix_fragments)) or identity_token in prefix or any(fragment in message_text for fragment in letter_fragments)):
+                raise ValueError('Original cold guest root identity differs')
+        for line in region.splitlines():
+            if line.startswith(('Uid:','Gid:')):continue
+            need(not any(fragment in line for fragment in fragments),'Original cold guest root identity differs')
+        need(region.count(identity_token)==2 and rejoined.count('Uid:')==1 and rejoined.count('Gid:')==1
+             and _root_identity_verified(region,identity_token),'Original cold guest root identity differs')
     return dict(p7_root=roots[0],old_root_unmounted_verified=True,root_uid_gid_four_zero_fields=True,internal_mounts=[row for row in mounts if row['source'].startswith(('/dev/nflasha','/dev/cnflasha'))])
 
 

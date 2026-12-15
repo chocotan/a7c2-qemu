@@ -9,6 +9,7 @@ import os
 import re
 from pathlib import Path
 import runpy
+import secrets
 import socket
 import struct
 import subprocess
@@ -260,10 +261,14 @@ def run(instance,output,seconds,*,live=False,ram_capture=None,ram_restore=None,b
                 need(b'PRODUCT_COLD_BOOTIN pid=' in observed and b'OBS FRAME_DRAW_RETURN' in observed,'Original cold AP did not reach observed draw within budget')
                 result['handoff_order']=verify_chain_log(observed)
                 time.sleep(2)
-                data=serial_command(process,runtime/'console.log',"echo PRODUCT_COLD_PROC_BEGIN; /bin/busybox cat /proc/1/cmdline /proc/1/mountinfo /proc/cmdline; /bin/busybox grep -E '^(Uid|Gid):' /proc/$$/status; echo PRODUCT_COLD_PROC_END",timeout=30)
+                identity_token=secrets.token_hex(8)
+                probe=("echo PRODUCT_COLD_PROC_BEGIN; /bin/busybox cat /proc/1/cmdline /proc/1/mountinfo /proc/cmdline; "
+                       "/bin/busybox grep -E '^(Uid|Gid):' /proc/$$/status | while IFS= read -r line; do "
+                       "printf '%s\\t"+identity_token+"\\n' \"$line\"; done; echo PRODUCT_COLD_PROC_END")
+                data=serial_command(process,runtime/'console.log',probe,timeout=30)
                 (runtime/'guest-root.raw').write_bytes(data)
-                need(b'PRODUCT_COLD_PROC_END' in data,'Original root observation incomplete')
-                result['root_observation']=verify_root_observation(data)
+                result['root_observation_token']=identity_token
+                result['root_observation']=verify_root_observation(data,identity_token=identity_token)
                 need(b'COLD_RAM0_RELEASE original_rc=0 zero_prefix=1 bytes=512' in observed,'Original freeramdisk readback missing')
                 from PIL import Image
                 display_deadline=deadline

@@ -133,6 +133,217 @@ def test_mountinfo_requires_actual_original_readonly_root_and_released_ram0(dama
         with pytest.raises(ValueError):cold.verify_root_observation(raw)
 
 
+TOKEN='0123456789abcdef'
+TOKEN_BYTES=TOKEN.encode()
+BEGIN=b'PRODUCT_COLD_PROC_BEGIN\n'
+MOUNTS=(BEGIN+b'17 0 253:135 / / ro,noatime - ext2 /dev/nflasha7 ro,sync\n'
+        b'26 17 253:143 / /usr ro - ext2 /dev/nflasha15 ro,sync\n')
+END=b'PRODUCT_COLD_PROC_END\n'
+UID0=b'Uid:\t0\t0\t0\t0\t'+TOKEN_BYTES+b'\n'
+GID0=b'Gid:\t0\t0\t0\t0\t'+TOKEN_BYTES+b'\n'
+ROOT_PROBE=MOUNTS+UID0+GID0+END
+ROOT_PROBE_CRLF=ROOT_PROBE.replace(b'\n',b'\r\n')
+PRINTK=b'[ 1633.797685] VIRTUAL_CP_SKIPPED id=0x92b4086f source=0xa1e000 bytes=1504 command=0x2300 sequence=128 released=1 CP_business_complete=0\n'
+PRINTK2=b'[  971.766172] [K]**UIPC ERROR** osal_snd_msg: No snd_msg registered. Skip snd to 0x86f\n'
+
+
+def _verify(raw):
+    return cold.verify_root_observation(raw,identity_token=TOKEN)
+
+
+def test_reported_printk_inside_uid_line_is_rejoined():
+    raw=(MOUNTS+b'Uid:\t0'+PRINTK+b'\t0\t0\t0\t'+TOKEN_BYTES+b'\n'
+         b'OBS GUI_MODEL_COMMITTED packets=1 types=0x3f changed=0x3f bytes=748\n'
+         +GID0+END)
+    observed=_verify(raw)
+    assert observed['root_uid_gid_four_zero_fields'] and observed['p7_root']['source']=='/dev/nflasha7'
+    assert {row['target'] for row in observed['internal_mounts']}=={'/','/usr'}
+
+
+def test_legacy_untokenized_capture_keeps_strict_raw_behavior():
+    raw=(MOUNTS+b'Uid:\t0'+PRINTK+b'\t0\t0\t0\n'
+         b'OBS GUI_MODEL_COMMITTED packets=1 types=0x3f changed=0x3f bytes=748\n'
+         b'Gid:\t0\t0\t0\t0\n'+END)
+    with pytest.raises(ValueError,match='identity differs'):cold.verify_root_observation(raw)
+
+
+def test_token_is_required_on_both_identity_lines():
+    for raw in (ROOT_PROBE.replace(UID0,b'Uid:\t0\t0\t0\t0\n',1),
+                ROOT_PROBE.replace(GID0,b'Gid:\t0\t0\t0\t0\n',1)):
+        with pytest.raises(ValueError,match='identity differs'):_verify(raw)
+
+
+def test_token_probe_requires_output_markers():
+    for raw in (ROOT_PROBE.replace(BEGIN,b'',1),ROOT_PROBE.replace(END,b'',1)):
+        with pytest.raises(ValueError,match='identity differs'):_verify(raw)
+
+
+@pytest.mark.parametrize('message',[
+    PRINTK,
+    b'[    0.000000] VIRTUAL_CP_TRANSPORT_REGISTER rc=0 discard_unimplemented_async=1 sync_unavailable=1 original_CP_executed=0\n',
+    b'[ 1166.321497] [K]**UIPC ERROR** osal_snd_msg: No snd_msg registered. Skip snd to 0x86f\n',
+    b'[12345678901.123456] synthetic wide timestamp record\n',
+    b'[18446744073709551615.123456] synthetic max-u64 timestamp record\n',
+])
+def test_printk_split_at_any_probe_boundary_is_rejoined(message):
+    for cut in range(len(ROOT_PROBE)+1):
+        assert _verify(ROOT_PROBE[:cut]+message+ROOT_PROBE[cut:])['root_uid_gid_four_zero_fields']
+
+
+@pytest.mark.parametrize('message',[
+    PRINTK.replace(b'\n',b'\r\n'),
+    b'[    0.000000] VIRTUAL_CP_TRANSPORT_REGISTER rc=0 discard_unimplemented_async=1 sync_unavailable=1 original_CP_executed=0\r\n',
+    b'[ 1166.321497] [K]**UIPC ERROR** osal_snd_msg: No snd_msg registered. Skip snd to 0x86f\r\n',
+    b'[12345678901.123456] synthetic wide timestamp record\r\n',
+    b'[18446744073709551615.123456] synthetic max-u64 timestamp record\r\n',
+])
+def test_crlf_printk_split_at_any_probe_boundary_is_rejoined(message):
+    for cut in range(len(ROOT_PROBE_CRLF)+1):
+        assert _verify(ROOT_PROBE_CRLF[:cut]+message+ROOT_PROBE_CRLF[cut:])['root_uid_gid_four_zero_fields']
+
+
+def test_two_printk_records_split_at_any_probe_boundary_are_rejoined():
+    for first in range(len(ROOT_PROBE)+1):
+        for second in range(first,len(ROOT_PROBE)+1):
+            raw=ROOT_PROBE[:first]+PRINTK+ROOT_PROBE[first:second]+PRINTK2+ROOT_PROBE[second:]
+            assert _verify(raw)['root_uid_gid_four_zero_fields']
+
+
+def test_printk_at_end_of_mountinfo_row_matches_historical_tolerance():
+    raw=MOUNTS.replace(b'/dev/nflasha15 ro,sync\n',b'/dev/nflasha15 ro,sync'+PRINTK+b'\n')+UID0+GID0+END
+    assert _verify(raw)['root_uid_gid_four_zero_fields']
+
+
+@pytest.mark.parametrize('damage',['nonroot-uid','nonroot-gid','duplicate-uid','duplicate-gid','missing-uid','missing-gid','leading-space-uid','five-fields-uid','trailing-text-uid','trailing-text-gid'])
+def test_tokenized_identity_never_accepts_invalid_shape(damage):
+    if damage=='nonroot-uid':raw=ROOT_PROBE.replace(UID0,b'Uid:\t1\t0\t0\t0\t'+TOKEN_BYTES+b'\n',1)
+    elif damage=='nonroot-gid':raw=ROOT_PROBE.replace(GID0,b'Gid:\t1\t0\t0\t0\t'+TOKEN_BYTES+b'\n',1)
+    elif damage=='duplicate-uid':raw=ROOT_PROBE.replace(UID0,UID0+UID0,1)
+    elif damage=='duplicate-gid':raw=ROOT_PROBE.replace(GID0,GID0+GID0,1)
+    elif damage=='missing-uid':raw=ROOT_PROBE.replace(UID0,b'',1)
+    elif damage=='missing-gid':raw=ROOT_PROBE.replace(GID0,b'',1)
+    elif damage=='leading-space-uid':raw=ROOT_PROBE.replace(UID0,b' '+UID0,1)
+    elif damage=='five-fields-uid':raw=ROOT_PROBE.replace(UID0,b'Uid:\t0\t0\t0\t0\t0\t'+TOKEN_BYTES+b'\n',1)
+    elif damage=='trailing-text-uid':raw=ROOT_PROBE.replace(UID0,b'Uid:\t0\t0\t0\t0\t'+TOKEN_BYTES+b' extra\n',1)
+    elif damage=='trailing-text-gid':raw=ROOT_PROBE.replace(GID0,b'Gid:\t0\t0\t0\t0\t'+TOKEN_BYTES+b' extra\n',1)
+    with pytest.raises(ValueError,match='identity differs'):_verify(raw)
+
+
+@pytest.mark.parametrize('damage',['identity-before-region','identity-outside-region','hidden-nonroot-before-region','merged-nonroot-obs','token-note-swallowed','token-note-split','token-note-short-remnant','token-note-marker-split'])
+def test_out_of_region_or_extra_identity_lines_are_rejected(damage):
+    rows=MOUNTS.replace(BEGIN,b'',1)
+    split=(b'17 0 253:135 / [ 1633.797685] X\n/ ro,noatime - ext2 /dev/nflasha7 ro,sync\n'
+           b'26 17 253:143 / /usr ro - ext2 /dev/nflasha15 ro,sync\n')
+    if damage=='identity-before-region':raw=UID0+GID0+BEGIN+rows+b'note '+TOKEN_BYTES+b'\nnote '+TOKEN_BYTES+b'\n'+END
+    elif damage=='identity-outside-region':raw=UID0+GID0+BEGIN+rows+END
+    elif damage=='hidden-nonroot-before-region':raw=b'X[ 1633.797685] X\nUid:\t1\t0\t0\t0\t'+TOKEN_BYTES+b'\n'+BEGIN+rows+UID0+GID0+END
+    elif damage=='merged-nonroot-obs':raw=b'OBS X[ 1634.000001] X\nUid:\t1\t0\t0\t0\n'+BEGIN+rows+UID0+GID0+END
+    elif damage=='token-note-swallowed':raw=BEGIN+UID0+PRINTK[:-1]+b'note '+TOKEN_BYTES+b'\n'+split+GID0+END
+    elif damage=='token-note-split':raw=BEGIN+UID0+b'note 0[ 1633.797685] first\ncontinuation\n123456789abcdef\n'+split+GID0+END
+    elif damage=='token-note-short-remnant':raw=BEGIN+UID0+b'note 0123456[ 1634.000001] X789abcdef\ndummyline\n'+split+GID0+END
+    elif damage=='token-note-marker-split':raw=b'PRODUCT_COLD_'+PRINTK+b'PROC_BEGIN\n'+UID0+PRINTK2[:-1]+b'note '+TOKEN_BYTES+b'\n'+split+GID0+END
+    with pytest.raises(ValueError,match='identity differs'):_verify(raw)
+
+
+@pytest.mark.parametrize('marker',[b'',b'id: '])
+def test_split_token_note_with_numeric_suffix_is_rejected(marker):
+    token='abcdef0123456789'; tb=token.encode()
+    split=(b'17 0 253:135 / [ 1633.797685] X\n/ ro,noatime - ext2 /dev/nflasha7 ro,sync\n'
+           b'26 17 253:143 / /usr ro - ext2 /dev/nflasha15 ro,sync\n')
+    raw=(BEGIN+b'Uid:\t0\t0\t0\t0\t'+tb+b'\n'+marker+b'abcdef0[ 1634.000001] X123456789\ndummyline\n'+split
+         +b'Gid:\t0\t0\t0\t0\t'+tb+b'\n'+END)
+    with pytest.raises(ValueError,match='identity differs'):cold.verify_root_observation(raw,identity_token=token)
+
+
+@pytest.mark.parametrize('token,prefix,suffix',[
+    ('abc1234567890123','abc','1234567890123'),
+    ('1234567890123456','1','234567890123456'),
+])
+def test_short_prefix_split_token_note_is_rejected(token,prefix,suffix):
+    tb=token.encode()
+    split=(b'17 0 253:135 / [ 1633.797685] X\n/ ro,noatime - ext2 /dev/nflasha7 ro,sync\n'
+           b'26 17 253:143 / /usr ro - ext2 /dev/nflasha15 ro,sync\n')
+    raw=(BEGIN+b'Uid:\t0\t0\t0\t0\t'+tb+b'\n'+b'note '+prefix.encode()+b'[ 1634.000001] X'+suffix.encode()+b'\ndummyline\n'+split
+         +b'Gid:\t0\t0\t0\t0\t'+tb+b'\n'+END)
+    with pytest.raises(ValueError,match='identity differs'):cold.verify_root_observation(raw,identity_token=token)
+
+
+def test_all_digit_token_swallowed_by_record_is_rejected():
+    token='1234567890123456'; tb=token.encode()
+    raw=(b'PRODUCT_COLD_'+PRINTK+b'PROC_BEGIN\n'+b'Uid:\t0\t0\t0\t0\t'+tb+b'\n'+PRINTK2[:-1]+b'note '+tb+b'\n'
+         b'17 0 253:135 / [ 1633.797685] X\n/ ro,noatime - ext2 /dev/nflasha7 ro,sync\n'
+         b'26 17 253:143 / /usr ro - ext2 /dev/nflasha15 ro,sync\n'
+         +b'Gid:\t0\t0\t0\t0\t'+tb+b'\n'+END)
+    with pytest.raises(ValueError,match='identity differs'):cold.verify_root_observation(raw,identity_token=token)
+
+
+@pytest.mark.parametrize('damage',['multiline-uid','multiline-gid','swallowed-token','swallowed-token-obs','swallowed-token-disguised','swallowed-token-suffix-text','swallowed-token-nul'])
+def test_token_anchors_identity_against_interleaved_continuations(damage):
+    if damage=='multiline-uid':raw=MOUNTS+b'Uid:\t[ 1633.797685] dump header\n0\t0\t0\t0\n1\t0\t0\t0\t'+TOKEN_BYTES+b'\n'+GID0+END
+    elif damage=='multiline-gid':raw=MOUNTS+UID0+b'Gid:\t[ 1633.797685] dump header\n0\t0\t0\t0\n1\t0\t0\t0\t'+TOKEN_BYTES+b'\n'+END
+    elif damage=='swallowed-token':raw=MOUNTS+b'Uid:\t[ 1633.797685] dump header\n0\t0\t0\t0\n[ 1634.000001] X1\t0\t0\t0\t'+TOKEN_BYTES+b'\n'+GID0+END
+    elif damage=='swallowed-token-obs':raw=MOUNTS+b'Uid:\t[ 1633.797685] dump header\n0\t0\t0\t0\n[ 1634.000001] XOBS 1\t0\t0\t0\t'+TOKEN_BYTES+b'\n'+GID0+END
+    elif damage=='swallowed-token-disguised':raw=MOUNTS+b'Uid:\t[ 1633.797685] dump header\n0\t0\t0\t0\n[ 1634.000001] X1\tOBS\t0\t0\t'+TOKEN_BYTES+b'\n'+GID0+END
+    elif damage=='swallowed-token-suffix-text':raw=MOUNTS+b'Uid:\t[ 1633.797685] dump header\n0\t0\t0\t0\n[ 1634.000001] X1\t0\t0\t0OBS\t'+TOKEN_BYTES+b'\n'+GID0+END
+    elif damage=='swallowed-token-nul':raw=MOUNTS+b'Uid:\t[ 1633.797685] dump header\n0\t0\t0\t0\n[ 1634.000001] X1\x000\t0\t0\t'+TOKEN_BYTES+b'\n'+GID0+END
+    with pytest.raises(ValueError,match='identity differs'):_verify(raw)
+
+
+@pytest.mark.parametrize('damage',['initrd-hidden','duplicate-root-hidden','duplicate-uid-hidden','nonroot-duplicate-hidden','leading-space-uid-hidden'])
+def test_two_records_cannot_validate_mounts_and_identity_on_different_streams(damage):
+    if damage=='initrd-hidden':
+        raw=MOUNTS+b'27 17 1:0 / /initrd rw - ext2 /dev/ram0 rw\n'+UID0+GID0+END
+        raw=raw.replace(b'27 17',b'27'+PRINTK+b' 17',1)
+        raw=raw.replace(UID0,b'U'+PRINTK2+b'id:\t0\t0\t0\t0\t'+TOKEN_BYTES+b'\n',1)
+    elif damage=='duplicate-root-hidden':
+        raw=MOUNTS+b'17 0 253:135 / / ro,noatime - ext2 /dev/nflasha7 ro,sync\n'+UID0+GID0+END
+        raw=raw.replace(b'17 0 253:135',b'17'+PRINTK+b' 0 253:135',1)
+        raw=raw.replace(UID0,b'U'+PRINTK2+b'id:\t0\t0\t0\t0\t'+TOKEN_BYTES+b'\n',1)
+    elif damage=='duplicate-uid-hidden':
+        raw=MOUNTS+UID0+UID0+GID0+END
+        raw=raw.replace(b'17 0 253:135',b'17'+PRINTK+b' 0 253:135',1)
+        raw=raw.replace(UID0,b'U'+PRINTK2+b'id:\t0\t0\t0\t0\t'+TOKEN_BYTES+b'\n',1)
+    elif damage=='nonroot-duplicate-hidden':
+        raw=MOUNTS+b'Uid:\t1\t0\t0\t0\t'+TOKEN_BYTES+b'\n'+UID0+GID0+END
+        raw=raw.replace(b'17 0 253:135',b'17'+PRINTK+b' 0 253:135',1)
+        raw=raw.replace(b'Uid:\t1',b'U'+PRINTK2+b'id:\t1',1)
+    elif damage=='leading-space-uid-hidden':
+        raw=MOUNTS+b' '+UID0+GID0+END
+        raw=raw.replace(b'17 0 253:135',b'17'+PRINTK+b' 0 253:135',1)
+        raw=raw.replace(b' '+UID0,b' '+PRINTK2+UID0,1)
+    with pytest.raises(ValueError):_verify(raw)
+
+
+@pytest.mark.parametrize('damage,error',[
+    ('initrd-missing-newline','old-root mount still present'),
+    ('initrd-subpath-missing-newline','old-root mount still present'),
+    ('duplicate-root-missing-newline','p7 readonly root not observed'),
+    ('multiline-initrd','old-root mount still present'),
+    ('initrd-canonical-midline','old-root mount still present'),
+    ('initrd-fragment-before-target','mountinfo row differs'),
+])
+def test_printk_sanitizing_never_hides_mount_checks(damage,error):
+    if damage=='initrd-missing-newline':raw=ROOT_PROBE.replace(END,b'27 17 1:0 / /initrd [ 1633.797685] Xrw - ext2 /dev/ram0 rw\n'+END)
+    elif damage=='initrd-subpath-missing-newline':raw=ROOT_PROBE.replace(END,b'27 17 1:0 / /initrd/foo [ 1633.797685] Xrw - ext2 /dev/ram0 rw\n'+END)
+    elif damage=='duplicate-root-missing-newline':raw=ROOT_PROBE.replace(b'/dev/nflasha7 ro,sync\n',b'/dev/nflasha7 ro,sync[ 1633.797685] X\n17 0 253:135 / / ro,noatime - ext2 /dev/nflasha7 ro,sync\n',1)
+    elif damage=='multiline-initrd':raw=ROOT_PROBE.replace(END,b'27 17 1:0 / /initrd rw - [ 1633.797685] first\ncontinuation\next2 /dev/ram0 rw\n'+END)
+    elif damage=='initrd-canonical-midline':raw=ROOT_PROBE.replace(END,b'27 17 1:0 / /ini'+PRINTK+b'trd rw - ext2 /dev/ram0 rw\n'+END)
+    elif damage=='initrd-fragment-before-target':raw=ROOT_PROBE.replace(END,b'27 17 1:0 [ 1633.797685] X/ /initrd rw - ext2 /dev/ram0 rw\n'+END)
+    with pytest.raises(ValueError,match=error):_verify(raw)
+
+
+@pytest.mark.parametrize('message',[
+    b'[1234.123456] STRAY\n',b'[ 1.000000] STRAY\n',b'[1633.797685] STRAY\n',
+    b'[ 12345.123456] STRAY\n',b'[    10.123456] STRAY\n',
+    b'[   00.123456] STRAY\n',b'[  000.123456] STRAY\n',b'[ 0000.123456] STRAY\n',
+    b'[00000.123456] STRAY\n',b'[00000000000000000000.123456] STRAY\n',
+    b'[123456789012345678901.123456] STRAY\n',
+])
+def test_noncanonical_timestamp_padding_is_not_stripped(message):
+    raw=MOUNTS+b'Uid:\t0'+message+b'\t0\t0\t0\t'+TOKEN_BYTES+b'\n'+GID0+END
+    with pytest.raises(ValueError,match='identity differs'):_verify(raw)
+
+
 def test_menu_control_rejects_blank_or_hud_like_pixels():
     from PIL import Image,ImageDraw
     for color in ('black','white','orange'):
