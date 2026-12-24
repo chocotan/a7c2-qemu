@@ -252,12 +252,19 @@ class PayloadRecords:
                 setattr(self, key, None)
 
 
+def physical_ram_end():
+    profile = os.environ.get('MENU_FUNCTIONAL_CAMERA_LAYOUT', 'high-ddr-5g-v1')
+    require(profile in ('high-ddr-5g-v1', 'high-ddr-6g-v1'), 'Unknown functional-camera physical layout')
+    return 0x540000000 if profile == 'high-ddr-5g-v1' else 0x580000000
+
+
 def validate_mailbox(mailbox):
     require(type(mailbox) is dict and set(mailbox) == {'phys0', 'nonce', 'pid', 'pages'},
             'Exact phys0/nonce/pid/pages mailbox binding required')
     pages = mailbox['pages']
+    ram_end = physical_ram_end()
     require(type(pages) in (list, tuple) and len(pages) == PAGE_COUNT and
-            all(type(v) is int and 0x400000000 <= v <= 0x540000000 - PAGE and not v % PAGE for v in pages) and
+            all(type(v) is int and 0x400000000 <= v <= ram_end - PAGE and not v % PAGE for v in pages) and
             len(set(pages)) == PAGE_COUNT and mailbox['phys0'] == pages[0], 'Invalid/distinct physical mailbox pages')
     require(type(mailbox['nonce']) is int and 0 < mailbox['nonce'] < 2**64 and
             type(mailbox['pid']) is int and 1 < mailbox['pid'] < 2**31, 'Invalid mailbox nonce/PID')
@@ -1885,6 +1892,11 @@ class Broker:
 
 def start(run, owner_pid, mailbox, library, **config):
     """Start one bound broker after parent debugger handoff; see Broker signature."""
+    requested = os.environ.get('MENU_FUNCTIONAL_CAMERA_LAYOUT')
+    if requested is not None:
+        import hdmi_upm_watch
+        evidence = hdmi_upm_watch.mailbox_layout_evidence(Path(run), {'layout': requested})
+        require(evidence['profile'] == requested, 'Functional-camera layout differs from the final DTB')
     return Broker(run, owner_pid, mailbox, library, **config)
 
 

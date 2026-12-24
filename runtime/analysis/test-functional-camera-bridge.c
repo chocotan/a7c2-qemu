@@ -32,6 +32,8 @@ int fcam_test_pagemap(const void *p, uint64_t *out) {
     if (!strcmp(scenario, "duplicate")) out[3] = out[2];
     if (!strcmp(scenario, "pfnzero")) out[0] = 0;
     if (!strcmp(scenario, "pfnrange")) out[0] = RAM_END;
+    if (!strcmp(scenario, "pfn6g")) out[0] = UINT64_C(0x540000000);
+    if (!strcmp(scenario, "pfn6gend")) out[0] = UINT64_C(0x580000000);
     if (!strcmp(scenario, "pfnalign")) ++out[0];
     if (!strcmp(scenario, "pagemap")) { errno = EACCES; return -1; }
     return 0;
@@ -1161,14 +1163,24 @@ static void *state_call(void *unused) {
 }
 int main(int argc, char **argv) {
     assert(argc == 2); scenario = argv[1];
+    if (!strcmp(scenario, "pfn6g") || !strcmp(scenario, "pfn6gend"))
+        assert(!setenv("MENU_FUNCTIONAL_CAMERA_LAYOUT", "high-ddr-6g-v1", 1));
+    if (!strcmp(scenario, "layoutunknown"))
+        assert(!setenv("MENU_FUNCTIONAL_CAMERA_LAYOUT", "unknown", 1));
     errno = ENOTTY;
     int rc = fcam_bridge_init(record_test);
     assert(errno == ENOTTY);
     if (!strcmp(scenario, "pin") || !strcmp(scenario, "duplicate") || !strcmp(scenario, "pfnzero") ||
-        !strcmp(scenario, "pfnrange") || !strcmp(scenario, "pfnalign") || !strcmp(scenario, "pagemap") || !strcmp(scenario, "noncezero")) {
+        !strcmp(scenario, "pfnrange") || !strcmp(scenario, "pfn6gend") || !strcmp(scenario, "layoutunknown") ||
+        !strcmp(scenario, "pfnalign") || !strcmp(scenario, "pagemap") || !strcmp(scenario, "noncezero")) {
         assert(rc < 0 && !mailbox && !reentry_seen); return 0;
     }
     assert(!rc && mailbox && pins == 1 && reentry_seen == 1 && sequence == 0);
+    if (!strcmp(scenario, "pfn6g")) {
+        assert(!unpin(mailbox, FCAM_MAILBOX_BYTES));
+        assert(!munmap(mailbox, FCAM_MAILBOX_BYTES)); mailbox = NULL;
+        return 0;
+    }
     if (!strcmp(scenario, "pfnchanged")) {
         unsigned char output[128]; struct fcam_bridge_result result;
         assert(fcam_bridge_call(&origin, FCAM_OP_STATE, NULL, 0, output, sizeof output, &result) == -ESTALE);

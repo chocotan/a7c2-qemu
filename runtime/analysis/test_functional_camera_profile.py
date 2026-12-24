@@ -191,6 +191,26 @@ def test_actual_clean_guest_export_requires_explicit_host_selection(tmp_path):
     assert GUEST not in launcher.profile_environment({}, natural_boot=True)
 
 
+def test_explicit_layout_is_forwarded_and_unknown_layout_rejected(tmp_path):
+    launcher = load_script('functional_camera_layout_launcher', 'start-menu.py')
+    env = {**environment(tmp_path), 'MENU_FUNCTIONAL_CAMERA_LAYOUT': 'high-ddr-6g-v1'}
+    host = launcher.profile_environment(env, natural_boot=True)
+    assert host['MENU_FUNCTIONAL_CAMERA_LAYOUT'] == 'high-ddr-6g-v1'
+    guest = clean_guest_environment(menu_probe_setup(host))
+    assert guest['MENU_FUNCTIONAL_CAMERA_LAYOUT'] == 'high-ddr-6g-v1'
+    with pytest.raises(ValueError, match='MENU_FUNCTIONAL_CAMERA_LAYOUT'):
+        launcher.profile_environment({**env, 'MENU_FUNCTIONAL_CAMERA_LAYOUT': 'unknown'}, natural_boot=True)
+
+
+def test_issue4_navigation_screen_is_explicitly_gated(monkeypatch):
+    monkeypatch.delenv('MENU_FUNCTIONAL_CAMERA_LAYOUT', raising=False)
+    checker = load_script('issue4_checker_default', 'check-natural-gtk-input.py')
+    assert checker.FIRSTBOOT_CONTROLS['touch-guide'][0] == (0x1e6,)
+    monkeypatch.setenv('MENU_FUNCTIONAL_CAMERA_LAYOUT', 'high-ddr-6g-v1')
+    checker = load_script('issue4_checker_experiment', 'check-natural-gtk-input.py')
+    assert checker.FIRSTBOOT_CONTROLS['touch-guide'][0] == (0x1e6, 0x29b)
+
+
 @pytest.mark.parametrize('changes', [
     {'A7C2_FUNCTIONAL_CAMERA': '1'},
     {'A7C2_FUNCTIONAL_CAMERA': PROFILE + ' '},

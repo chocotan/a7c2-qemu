@@ -56,6 +56,51 @@ def test_actual_high_ddr_mailbox_pfn_range():
             w.mailbox_header({'phys': address, 'nonce': 7, 'pid': 258})
 
 
+def test_explicit_six_gib_mailbox_layout_is_separate_from_default():
+    binding = {'phys': 0x558ed2000, 'nonce': 7, 'pid': 578}
+    with pytest.raises(ValueError):
+        w.mailbox_header(binding)
+    admitted = dict(binding, layout='high-ddr-6g-v1')
+    assert w.mailbox_header(admitted) == struct.pack('<IIQI', w.MAILBOX_MAGIC, 1, 7, 578)
+    with pytest.raises(ValueError):
+        w.mailbox_header(dict(admitted, phys=0x580000000))
+    with pytest.raises(ValueError):
+        w.mailbox_header(dict(binding, layout='unknown'))
+    with pytest.raises(ValueError):
+        w.mailbox_header(dict(admitted, unexpected=True))
+    symbols = {'__entry_task': 0xffffff8008080000, '__per_cpu_offset': 0xffffff80080a1000}
+    assert w.mailbox_header(dict(admitted, kernel_symbols=symbols)) == struct.pack('<IIQI', w.MAILBOX_MAGIC, 1, 7, 578)
+    assert w.mailbox_header(dict(admitted, kernel_symbols=symbols,
+        kernel_symbols_source='ffffff8008080000 t __entry_task\n')) == struct.pack('<IIQI', w.MAILBOX_MAGIC, 1, 7, 578)
+    with pytest.raises(ValueError):
+        w.mailbox_header(dict(admitted, kernel_symbols_source=1))
+    with pytest.raises(ValueError):
+        w.mailbox_header(dict(admitted, kernel_symbols=dict(symbols, __entry_task=0)))
+
+
+def test_mailbox_layout_evidence_uses_actual_dtb(tmp_path):
+    names=b'reg\0device_type\0'
+    def token(number,payload=b''):
+        return struct.pack('>I',number)+payload
+    def padded(raw):
+        return raw+bytes(-len(raw)&3)
+    body=bytearray(token(1,b'\0\0\0\0'))
+    body+=token(1,padded(b'memory@400000000\0'))
+    body+=token(3,struct.pack('>II',16,0)+struct.pack('>QQ',0x400000000,0x180000000))
+    body+=token(3,struct.pack('>II',7,4)+b'memory\0\0')+token(2)+token(2)+token(9)
+    header=struct.pack('>10I',0xd00dfeed,56+len(body)+len(names),56,56+len(body),
+                       40,17,16,0,len(names),len(body))
+    raw=header+bytes(16)+bytes(body)+names
+    (tmp_path/'virt.dtb').write_bytes(raw)
+    evidence=w.mailbox_layout_evidence(tmp_path,{'layout':'high-ddr-6g-v1'})
+    assert evidence['physical_base']==0x400000000
+    assert evidence['physical_bytes']==0x180000000
+    assert evidence['physical_end']==0x580000000
+    assert evidence['dtb_sha256']==w.hashlib.sha256(raw).hexdigest()
+    with pytest.raises(ValueError,match='differs from the actual DTB'):
+        w.mailbox_layout_evidence(tmp_path,{})
+
+
 def test_startup_timeout_preserves_unsafe_cleanup_and_watcher(tmp_path, monkeypatch):
     config = dict(run=str(tmp_path), context=w.context(TEXTS))
     child = types.SimpleNamespace(poll=lambda: None, pid=12345)
@@ -144,10 +189,21 @@ def test_writeback_qemu_requires_explicit_profile_and_exact_running_hash(owned_q
     monkeypatch.setattr(w, 'RAM_CARD_QEMU_SHA', '0' * 64)
     monkeypatch.setattr(w, 'WRITEBACK_FLUSH_QEMU_SHA', digest)
     monkeypatch.setenv('QEMU_A7PF_WRITEBACK_FLUSH', '1')
+    (f.qemu / 'environ').write_bytes(
+        b'QEMU_A7PF_WRITEBACK_FLUSH=1\0QEMU_SONY_BACKUP_TEST=1\0QEMU_SONY_PCIDMA=1\0')
     assert w.owned_config(f.run, 1234, TEXTS)['running_QEMU_sha256'] == digest
     monkeypatch.setattr(w, 'WRITEBACK_FLUSH_QEMU_SHA', '0' * 64)
+    monkeypatch.setattr(w, 'BACKUP_PCI_QEMU_SHA', digest)
+    assert w.owned_config(f.run, 1234, TEXTS)['running_QEMU_sha256'] == digest
+    monkeypatch.setattr(w, 'BACKUP_PCI_QEMU_SHA', '0' * 64)
     with pytest.raises(ValueError, match='Untrusted actual running QEMU'):
         w.owned_config(f.run, 1234, TEXTS)
+
+
+def test_default_mailbox_keeps_legacy_admission_without_dtb(owned_qemu):
+    config = owned_qemu
+    result = w.owned_config(config.run, 1234, TEXTS, dict(MAILBOX))
+    assert result['mailbox_layout'] is None
 
 
 def test_owned_socket_type_mock_keeps_real_file_identity_and_rejects_replacement(owned_qemu):

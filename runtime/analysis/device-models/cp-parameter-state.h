@@ -88,4 +88,22 @@ int cp_parameter_state_read_zoom(const struct cp_parameter_state *,
  * Output must not overlap the owner. Empty/out-of-range reads are rejected. */
 int cp_parameter_state_read(const struct cp_parameter_state *, size_t offset,
     void *output, size_t size);
+
+#define CP_PARAMETER_EE_ONEWAY_OFFSET 0x348u
+#define CP_PARAMETER_EE_ONEWAY_BYTES 12u
+#define CP_PARAMETER_EE_ONEWAY_KNOWN_MASK 0x3u
+struct cp_parameter_ee_oneway_readback {
+    uint32_t metadata_source, target, caller;
+    unsigned char wire[CP_PARAMETER_EE_ONEWAY_BYTES], fields[2];
+    uint16_t known_mask;
+    unsigned char config_consumed;
+};
+/* Actual 4072: write request bytes 8/9 to P+0x348/+0x349 and read them back
+ * from this same owner before commit. No ACK or publication is generated. */
+int cp_parameter_state_consume_ee_oneway(struct cp_parameter_state *,
+    uint32_t metadata_source, uint32_t target, const void *input, size_t size,
+    struct cp_parameter_ee_oneway_readback *);
+#ifdef CP_PARAMETER_STATE_TEST
+extern int cp_parameter_state_ee_oneway_test_mismatch;
+#endif
 #endif

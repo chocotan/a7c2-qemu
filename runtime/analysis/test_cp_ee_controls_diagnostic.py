@@ -26,8 +26,9 @@ def sanitized_binary(tmp_path_factory):
     binary = tmp_path_factory.mktemp("ee-controls-diagnostic") / "ee-controls"
     command = [
         "cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic", "-g", "-pthread",
-        "-DNATIVE_CP_EE_CONTROLS_DIAGNOSTIC_TEST", "-fsanitize=address,undefined",
+        "-DNATIVE_CP_EE_CONTROLS_DIAGNOSTIC_TEST", "-DCP_PARAMETER_STATE_TEST", "-fsanitize=address,undefined",
         "-fno-omit-frame-pointer", "-no-pie", str(HERE / "cp-ee-controls-diagnostic.c"),
+        str(HERE / "cp-parameter-batch.c"), str(HERE / "cp-parameter-state.c"),
         str(HERE / "test-cp-ee-controls-diagnostic.c"), "-o", str(binary),
     ]
     built = subprocess.run(command, capture_output=True, text=True, timeout=30)
@@ -47,7 +48,7 @@ def test_joint_ee_controls_sanitized_matrix(sanitized_binary):
     cases = [(index, case) for index in range(3) for case in COMMON_CASES]
     cases += [(index, case) for index in (0, 2) for case in REPLY_CASES]
     cases += [(0, case) for case in ("sequence", "sequence-inline", "sequence-thread")]
-    cases += [(1, "order"), (2, "order"), (2, "order-after409d"), (1, "oneway-minimal-io")]
+    cases += [(1, "order"), (2, "order"), (2, "order-after409d"), (1, "oneway-minimal-io"), (1, "parameter-errors")]
     with ThreadPoolExecutor(max_workers=6) as pool:
         runs = [pool.submit(run_case, sanitized_binary, index, case) for index, case in cases]
         failures = []

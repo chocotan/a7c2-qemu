@@ -362,6 +362,7 @@ def crank_control_real_core_binary(tmp_path_factory, request):
     files = [source / name for name in (
         "test-functional-camera-control.c", "cp-full-state-snapshot.c", "cp-state-snapshot.c",
         "cp-state-publication.c", "cp-start-state-data.c", "cp-parameter-batch.c", "cp-ee-controls-diagnostic.c",
+        "cp-parameter-state.c",
     )] + [native / "report" / name for name in CORE_SOURCES]
     files = list(dict.fromkeys(path.resolve() for path in files))
     binary = tmp_path_factory.mktemp("crank-control-real-core-" + request.param) / "control"
@@ -578,7 +579,7 @@ def movie_format_real_core_binary(tmp_path_factory, request):
     files = [source / name for name in (
         "test-functional-camera-control.c", "cp-full-state-snapshot.c", "cp-state-snapshot.c",
         "cp-state-publication.c", "cp-start-state-data.c", "cp-parameter-batch.c", "cp-ee-controls-diagnostic.c",
-        "cp-movie-format-diagnostic.c",
+        "cp-parameter-state.c", "cp-movie-format-diagnostic.c",
     )] + [native / "report" / name for name in CORE_SOURCES]
     files = list(dict.fromkeys(path.resolve() for path in files))
     binary = tmp_path_factory.mktemp("movie-format-real-core-" + request.param) / "control"
@@ -789,7 +790,7 @@ def ou_crank_control_real_core_binary(tmp_path_factory, request):
     files = [source / name for name in (
         "test-functional-camera-control.c", "cp-full-state-snapshot.c", "cp-state-snapshot.c",
         "cp-state-publication.c", "cp-start-state-data.c", "cp-parameter-batch.c", "cp-ee-controls-diagnostic.c",
-        "functional-startup-control.c",
+        "cp-parameter-state.c", "functional-startup-control.c",
     )] + [native / "report" / name for name in CORE_SOURCES]
     files = list(dict.fromkeys(path.resolve() for path in files))
     binary = tmp_path_factory.mktemp("ou-crank-control-real-core-" + request.param) / "control"

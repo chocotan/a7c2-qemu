@@ -27,6 +27,7 @@ The OSAL bridge ABI is w0=destination, x1=U, x2=fd context, NOT x0=U.
 """
 from contextlib import contextmanager
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -56,6 +57,7 @@ READONLY_SCOPE_QEMU_SHA = '4e85c70ba38774e9439562a7178a65bdbe6b660fdf8dd6bd4ece6
 # Same inherited-FD build admitted by functional_camera_runner; retain exact executable checking.
 RAM_CARD_QEMU_SHA = 'b36998138a65b1bd2645ca24bf0dde0c0801d868d1291ec6f9e83ff707d64bad'
 WRITEBACK_FLUSH_QEMU_SHA = 'df6144a095f8cfbde49c454a9872129811ee9c831051417639e7129a4ddeb4b9'
+BACKUP_PCI_QEMU_SHA = '68b37d93c93246a5f5ca90975391e8ced7d23238545add21ba07d7c49cd35e67'
 QUEUE = 0x80920572
 SOURCE = 0x909a015a
 MESSAGE = 0x00920117
@@ -131,9 +133,39 @@ def derived_ttbr0(pgd, memstart):
     return value
 
 
+def mailbox_layout_evidence(run, config):
+    layout = config.get('layout', 'high-ddr-5g-v1')
+    expected = {'high-ddr-5g-v1': 0x140000000, 'high-ddr-6g-v1': 0x180000000}.get(layout, 0)
+    require(expected, 'Unknown mailbox memory layout')
+    raw = checked_read(Path(run) / 'virt.dtb', 16 * 1024 * 1024)
+    verifier = BASE.parents[1] / 'report/virtual-pcidma/verifiers/verify_enumeration.py'
+    spec = importlib.util.spec_from_file_location('hdmi_upm_fdt', verifier)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    nodes = module.fdt_nodes(raw)
+    memories = [properties for properties in nodes.values()
+                if properties.get('device_type') == b'memory\0']
+    require(len(memories) == 1 and len(memories[0].get('reg', b'')) == 16,
+            'Mailbox requires one actual DTB memory window')
+    base, size = struct.unpack('>QQ', memories[0]['reg'])
+    require(base == 0x400000000 and size == expected,
+            'Declared mailbox memory layout differs from the actual DTB')
+    return dict(profile=layout, physical_base=base, physical_bytes=size,
+                physical_end=base + size, dtb_sha256=hashlib.sha256(raw).hexdigest())
+
+
 def mailbox_header(config):
-    require(type(config) is dict and set(config) == {'phys', 'nonce', 'pid'}, 'Exact dedicated mailbox binding required')
-    require(type(config['phys']) is int and 0x400000000 <= config['phys'] < 0x540000000 and
+    require(type(config) is dict and {'phys', 'nonce', 'pid'} <= set(config) <= {'phys', 'nonce', 'pid', 'layout', 'kernel_symbols', 'kernel_symbols_source'},
+            'Exact dedicated mailbox binding required')
+    source = config.get('kernel_symbols_source')
+    require(source is None or (type(source) is str and 0 < len(source) <= 4096 and '\0' not in source),
+            'Invalid mailbox per-CPU symbol provenance')
+    symbols = config.get('kernel_symbols')
+    require(symbols is None or (type(symbols) is dict and set(symbols) == {'__entry_task', '__per_cpu_offset'} and
+            all(kernel(value) for value in symbols.values())), 'Invalid mailbox per-CPU symbols')
+    limit = {'high-ddr-5g-v1': 0x540000000, 'high-ddr-6g-v1': 0x580000000}.get(
+        config.get('layout', 'high-ddr-5g-v1'), 0)
+    require(type(config['phys']) is int and 0x400000000 <= config['phys'] < limit and
             not config['phys'] & 4095 and type(config['pid']) is int and 1 < config['pid'] < 2**31 and
             type(config['nonce']) is int and 0 < config['nonce'] < 2**64, 'Invalid actual mailbox PFN/nonce/PID')
     return struct.pack('<IIQI', MAILBOX_MAGIC, 1, config['nonce'], config['pid'])
@@ -472,6 +504,9 @@ def owned_config(run, owner_pid, module_texts, mailbox=None, scope_build_receipt
     endpoint_mount = '/out' if roots is None else '/sockets'
     ctx = context(module_texts)
     model17c = model17c_binding(model17c_runtime, mailbox)
+    require(not (model17c is not None and mailbox and mailbox.get('kernel_symbols')),
+            'Use either model17c or mailbox per-CPU symbols, not both')
+    layout_evidence = None
     if mailbox is not None:
         mailbox_header(mailbox)
     original_opcodes(module_texts)
@@ -530,19 +565,26 @@ def owned_config(run, owner_pid, module_texts, mailbox=None, scope_build_receipt
     if mailbox is not None:
         args = [v.decode('utf-8', 'strict') for v in qemu['cmdline']]
         memory = [args[i + 1] for i, arg in enumerate(args[:-1]) if arg == '-m']
-        require(memory == ['24576'], 'Mailbox requires the verified 24GiB backing and 5GiB high-DDR guest window')
+        require(memory == ['24576'], 'Mailbox requires the verified 24GiB backing and declared high-DDR guest window')
     exe = Path('/proc') / str(qemu['pid']) / 'exe'
     executable = exe.stat()
     require(stat.S_ISREG(executable.st_mode) and executable.st_uid == os.getuid() and
             not executable.st_mode & 0o022, 'Untrusted actual running QEMU executable')
     actual_qemu_sha256 = hashlib.sha256(exe.read_bytes()).hexdigest()
+    qemu_process = Path('/proc') / str(qemu['pid'])
+    qemu_environment = (qemu_process / 'environ').read_bytes().split(b'\0') if (qemu_process / 'environ').exists() else []
     if scope_build_receipt is not None:
         expected_qemu_sha256 = (READONLY_SCOPE_QEMU_SHA,)
-    elif os.environ.get('QEMU_A7PF_WRITEBACK_FLUSH') == '1':
-        expected_qemu_sha256 = (WRITEBACK_FLUSH_QEMU_SHA,)
+    elif b'QEMU_A7PF_WRITEBACK_FLUSH=1' in qemu_environment:
+        expected_qemu_sha256 = (WRITEBACK_FLUSH_QEMU_SHA, BACKUP_PCI_QEMU_SHA)
     else:
         expected_qemu_sha256 = (QEMU_SHA, RAM_CARD_QEMU_SHA)
+    if actual_qemu_sha256 == BACKUP_PCI_QEMU_SHA:
+        require(b'QEMU_SONY_BACKUP_TEST=1' in qemu_environment and b'QEMU_SONY_PCIDMA=1' in qemu_environment,
+                'Backup/PCI watcher requires the actual QEMU Backup/PCIDMA profile')
     require(actual_qemu_sha256 in expected_qemu_sha256, 'Untrusted actual running QEMU executable')
+    if mailbox is not None and scope_build_receipt is None and 'layout' in mailbox:
+        layout_evidence = mailbox_layout_evidence(root, mailbox)
     scope = None if scope_build_receipt is None else scope_binding(root, scope_build_receipt, actual_qemu_sha256)
     endpoints = {}
     if roots is not None:
@@ -566,7 +608,8 @@ def owned_config(run, owner_pid, module_texts, mailbox=None, scope_build_receipt
                 socket_device=sock.st_dev, socket_inode=sock.st_ino,
                 owner_pid=owner_pid, owner_starttime=owner['starttime'], owner_exe=owner['exe'],
                 qemu_pid=qemu['pid'], qemu_starttime=qemu['starttime'], qemu_exe=qemu['exe'],
-                context=ctx, mailbox=mailbox, limit=LIMIT, seconds=SECONDS if seconds is None else seconds,
+                context=ctx, mailbox=mailbox, mailbox_layout=layout_evidence,
+                limit=LIMIT, seconds=SECONDS if seconds is None else seconds,
                 **({} if model17c is None else {'model17c_runtime': model17c}), **endpoints)
 
 
@@ -1326,15 +1369,17 @@ def gdb_main(config_path, config_sha256=None, *, already_attached=False, detache
                 except BaseException as error:
                     raise ValueError('register ' + name + ': ' + str(error)) from error
                 regs[name] = int(value) & 0xffffffffffffffff
-            if model_binding is not None:
+            kernel_symbols = model_binding['symbols'] if model_binding is not None else config.get('mailbox', {}).get('kernel_symbols')
+            if kernel_symbols is not None:
                 cpu = gdb.selected_thread().num - 1
-                require(cpu == model_binding['cpu'], 'Selected vCPU differs from the bound model17c CPU')
+                if model_binding is not None:
+                    require(cpu == model_binding['cpu'], 'Selected vCPU differs from the bound model17c CPU')
+                else:
+                    require(0 <= cpu < 64, 'Invalid actual vCPU index')
                 event = dict(kind=kind, registers=regs, memory={}, gdb_vcpu_thread=gdb.selected_thread().num,
-                             kernel_task=per_cpu_current(inferior, model_binding['symbols'], cpu))
+                             kernel_task=per_cpu_current(inferior, kernel_symbols, cpu))
             else:
-                # Mailbox/scope-only mode has no model17c binding; kernel-task
-                # enrichment needs per-cpu symbols that this gdbstub does not
-                # expose (sp_el0), so skip it instead of failing the watch.
+                # Without model17c or mailbox per-CPU symbols, task enrichment is unavailable.
                 event = dict(kind=kind, registers=regs, memory={}, gdb_vcpu_thread=gdb.selected_thread().num)
             if regs['cpsr'] & 15 == 0:
                 # EL0t: GDB register 31 is SP_EL0, the actual user stack pointer.
@@ -1348,7 +1393,7 @@ def gdb_main(config_path, config_sha256=None, *, already_attached=False, detache
 
             pc = regs['pc']
             read('opcode', pc, len(tracker.opcodes[kind]))
-            if model_binding is not None:
+            if kernel_symbols is not None:
                 event['kernel_tid'] = int.from_bytes(read('task_pid', event['kernel_task'] + 0x388, 4), 'little', signed=True)
                 key = (event['kernel_task'], event['kernel_tid'])
                 lease = tracker.active.get(key)
@@ -1372,7 +1417,7 @@ def gdb_main(config_path, config_sha256=None, *, already_attached=False, detache
                 kbase = int.from_bytes(read('kernel_pool', literal + 64, 8), 'little')
                 require(24 <= u - userbase < 0x200000 and kernel(kbase), 'Actual U/K mapping out of bounds')
                 k = kbase + u - userbase
-                if config.get('mailbox') is not None and model_binding is not None:
+                if config.get('mailbox') is not None and kernel_symbols is not None:
                     read('task_tgid', event['kernel_task'] + 0x38c, 4)
                     raw_mailbox = physical_mailbox(gdb, inferior, config['mailbox'])
                     event['memory']['mailbox_record'] = dict(address=config['mailbox']['phys'], hex=raw_mailbox.hex())

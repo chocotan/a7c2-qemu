@@ -147,6 +147,10 @@ static int full_adf_set_output_enabled;
 static unsigned int bb_set_mode_used;
 static int full_bb_set_mode_enabled;
 static unsigned int functional_bb_timecode_control_used, functional_bb_timecode_audit_pid;
+static _Thread_local unsigned int functional_bb_timecode_dispatch_command;
+static _Thread_local unsigned int functional_bb_timecode_episode_guard_passed;
+static int functional_bb_timecode_wake_episode_pid;
+static unsigned int functional_bb_timecode_wake_episode_generation;
 static unsigned long long functional_bb_timecode_audit_sequence;
 static unsigned long long functional_bb_timecode_preset_audit_sequence;
 static unsigned int imaging_pin_connection_used;
@@ -184,6 +188,7 @@ static unsigned int cp_movie_format_used;
 static int cp_owned_state_enabled;
 static unsigned int cp_owned_state_used;
 static int functional_camera_enabled,functional_camera_setup_error;
+static int lens_position_enabled;
 static unsigned int functional_camera_control_used,functional_mpr_codec_used,functional_vdf_path_used;
 static unsigned int functional_cp_parameter_bank_used;
 static unsigned int functional_cp_crank_control_used,functional_cp_crank_control_ticket_pid;
@@ -802,6 +807,7 @@ static void install_honest_route_hook(void) {
    libBusPower.so imports no device path of its own (its string table has no /dev entry); it only
    needs its own worker thread, which BusPower_Init creates. */
 static void install_sync_call_probe(unsigned long);
+static void install_issue4_sequence_probe(unsigned long);
 static void log_option_install_ready(const char *);
 static void install_osd_observers(void *);
 static void install_frame_observers(unsigned long);
@@ -1272,6 +1278,7 @@ static void initialize(void) {
        (owned_parameter_reset_rc=cp_parameter_state_consume_common_stores(&cp_owned_parameters)) ||
        cp_owned_bootstrap_inputs() || native_cp_state_publication_owner_init()))
         cp_owned_state_enabled=0;
+    if(cp_owned_state_enabled)native_cp_ee_controls_diagnostic_bind_parameter_state(&cp_owned_parameters);
     if(owned_state_requested) {
         char text[512];snprintf(text,sizeof text,
             "requested=%s enabled=%u pid=%d before_any_input=1 constructor_data_known=0 parameter_reset_store_consumed=%u parameter_reset_bytes=%u parameter_common_local_bytes=%u initialization_complete=0 provider_policy=actual-source-inputs-only repository_fallback=0 full_state_blocks=76 business_applied=0 published=0 EE=0 frame=0 capture=0",
@@ -1364,10 +1371,10 @@ static void record(const char *prefix, const char *name) {
             "FULL_AUDIO_", "FULL_BB_SET_MODE_", "FULL_BB_MODE_",
             "FULL_TOUCH_PANEL_", "FULL_TCIN_", "FULL_VEF_PATH_", "FULL_VEF_RESOURCES_", "FULL_ADF_PROC_", "FULL_ADF_SET_INPUT_", "FULL_ADF_SET_OUTPUT_", "DMM_REQUEST ", "DMM_SERVICE ", "DMM_ALLOC_",
             "FULL_DIG_LEVEL_", "FULL_CP_PERIODIC_",
-            "FULL_DMM_UNIT_",
+            "LENS_POSITION_", "FULL_DMM_UNIT_",
             "VIRTUAL_LENS_HUD_", "VIRTUAL_CMOS_", "FAST_SHM_",
             "NATIVE_CP_BACKGROUND_", "NATIVE_CP_FACE_", "NATIVE_CP302C_NOCONVERT_", "NATIVE_CP302C_DIAGNOSTIC_", "NATIVE_CP_NOTIFICATION_", "NATIVE_CP_PARAMETER_BATCH_", "NATIVE_CP_CAPTURE_FORMAT_", "NATIVE_CP_OUTPUT_POLICY_", "NATIVE_CP_STARTUP_DIAGNOSTIC_", "NATIVE_CP_EE_DIAGNOSTIC_", "NATIVE_CP_MOVIE_FORMAT_DIAGNOSTIC_", "NATIVE_CP_STATE_PUBLICATION_", "NATIVE_CP_OWNED_STATE_", "NATIVE_CP_PARAMETER_STATE_", "NATIVE_CP_OWNED_INPUTS ", "FUNCTIONAL_CAMERA_", "FUNCTIONAL_FOCUS_RESET_MODEL ", "FUNCTIONAL_STILL_FORMAT_", "FUNCTIONAL_STILL_FORMAT ", "FUNCTIONAL_STARTUP_CONTROL ", "FUNCTIONAL_STARTUP_CONTROL_", "FUNCTIONAL_MPR_", "FUNCTIONAL_JPEG_CODEC ", "FUNCTIONAL_VDF_PATH_", "FUNCTIONAL_VDF_REFRESH_QUEUE_", "FUNCTIONAL_HISTOGRAM_", "FUNCTIONAL_BACKGROUND_START_", "FUNCTIONAL_FACE_DMM_", "FUNCTIONAL_FACE_SOURCE_", "FUNCTIONAL_LAYOUT_STAGE_", "FUNCTIONAL_CP_ZOOM", "FUNCTIONAL_CP_PARAMETER_BANK_", "FUNCTIONAL_CP_CRANK_CONTROL_", "FUNCTIONAL_CP_MOVIE_FORMAT_", "FUNCTIONAL_CP_OU_CRANK_CONTROL_", "FUNCTIONAL_BB_TIMECODE_", "NATIVE_BB_TIMECODE_INPUT_AUDIT ",
-            "FULL_MEDIA_MOUNT_", "KEY_DIAG ",
+            "FULL_MEDIA_MOUNT_", "CP3006_", "ISSUE4_SAVELOAD_", "ISSUE4_SEM_", "ISSUE4_CV_", "KEY_DIAG ",
             "FULL_RM_FILE_",
             "GUI_PROPERTY_",
             "GUI_MODEL_",
@@ -3241,7 +3248,6 @@ static int vcmos_wake_pipe[2] = {-1, -1};
 static unsigned char vcmos_pb_path_lock;
 static char vcmos_pb_req_path[264];
 static int vcmos_auto_wake_enabled(void) {
-    if (functional_camera_enabled || cp_owned_state_enabled) return 0;
     const char *v = getenv("MENU_AUTO_WAKE");
     return !v || !same_name(v, "0");
 }
@@ -3741,7 +3747,11 @@ static void *vcmos_worker_main(void *arg) {
                         if (rc != 0) real_free_msg(queue, msg);
                     }
                 }
-                if (rc != 0) __atomic_store_n(&vcmos_wake_in_progress, 0u, __ATOMIC_RELEASE);
+                if (rc != 0) {
+                    __atomic_store_n(&vcmos_wake_in_progress, 0u, __ATOMIC_RELEASE);
+                    __atomic_store_n(&functional_bb_timecode_wake_episode_pid, 0, __ATOMIC_RELEASE);
+                    __atomic_add_fetch(&functional_bb_timecode_wake_episode_generation,1u,__ATOMIC_ACQ_REL);
+                }
                 char text[128];
                 snprintf(text, sizeof text, "queue=0x80920021 src=0x92840747 cmd=0x920142 factor=8 rc=%d", rc);
                 record("APO_WAKE_UPM_SENT ", text);
@@ -4024,28 +4034,32 @@ static void vcmos_post_work(unsigned int flags) {
     }
 }
 static void virtual_input_observed(unsigned int *ev) {
-    if (functional_camera_enabled || cp_owned_state_enabled) return;
     unsigned int code = ev[0], status = ev[2];
     if (code == 0u || code == 0xc000003u) return;
-    if (vcmos_auto_wake_enabled()) {
-        if (__atomic_load_n(&vcmos_in_apo_sleep, __ATOMIC_ACQUIRE)) {
-            if (status != 0u) {
-                long now = vcmos_mono_sec();
-                unsigned int st = __atomic_load_n(&vcmos_wake_in_progress, __ATOMIC_ACQUIRE);
-                if (st != 0u && now - __atomic_load_n(&vcmos_wake_started_sec, __ATOMIC_ACQUIRE) >= 5L) {
-                    __atomic_store_n(&vcmos_wake_in_progress, 0u, __ATOMIC_RELEASE);
-                }
-                unsigned int expected = 0u;
-                if (__atomic_compare_exchange_n(&vcmos_wake_in_progress, &expected, 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-                    __atomic_store_n(&vcmos_wake_started_sec, now, __ATOMIC_RELEASE);
-                    char wt[96];
-                    snprintf(wt, sizeof wt, "code=%#x status=%#x", code, status);
-                    record("APO_WAKE_TRIGGERED ", wt);
-                    vcmos_post_work(16u);
-                }
+    if (vcmos_auto_wake_enabled() && __atomic_load_n(&vcmos_in_apo_sleep, __ATOMIC_ACQUIRE)) {
+        if (status != 0u) {
+            long now = vcmos_mono_sec();
+            unsigned int st = __atomic_load_n(&vcmos_wake_in_progress, __ATOMIC_ACQUIRE);
+            if (st != 0u && now - __atomic_load_n(&vcmos_wake_started_sec, __ATOMIC_ACQUIRE) >= 5L) {
+                __atomic_store_n(&vcmos_wake_in_progress, 0u, __ATOMIC_RELEASE);
+                __atomic_store_n(&functional_bb_timecode_wake_episode_pid, 0, __ATOMIC_RELEASE);
+                __atomic_add_fetch(&functional_bb_timecode_wake_episode_generation,1u,__ATOMIC_ACQ_REL);
             }
-            return;
+            unsigned int expected = 0u;
+            if (__atomic_compare_exchange_n(&vcmos_wake_in_progress, &expected, 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                __atomic_add_fetch(&functional_bb_timecode_wake_episode_generation,1u,__ATOMIC_ACQ_REL);
+                __atomic_store_n(&functional_bb_timecode_wake_episode_pid, getpid(), __ATOMIC_RELEASE);
+                __atomic_store_n(&vcmos_wake_started_sec, now, __ATOMIC_RELEASE);
+                char wt[96];
+                snprintf(wt, sizeof wt, "code=%#x status=%#x", code, status);
+                record("APO_WAKE_TRIGGERED ", wt);
+                vcmos_post_work(16u);
+            }
         }
+        return; /* APO wake remains available under functional-camera profiles. */
+    }
+    if (functional_camera_enabled || cp_owned_state_enabled) return;
+    if (vcmos_auto_wake_enabled()) {
         if (status != 0u) {
             long now = vcmos_mono_sec();
             long prev = __atomic_load_n(&vcmos_last_mss_reload_sec, __ATOMIC_RELAXED);
@@ -5332,11 +5346,9 @@ void capture_mode_dependency(unsigned long object, unsigned long predecessor,
 void capture_mode_schedule(unsigned long manager, unsigned long object,
                            unsigned int id, unsigned long caller) {
     int saved_errno = *__errno_location();
-    if (id != 0x2f && id != 0x7e) { *__errno_location() = saved_errno; return; }
-    /* Startup mode traffic must not spend the capture observation quota. */
-    static unsigned int seen[2];
-    unsigned int n = __atomic_add_fetch(&seen[id == 0x7e], 1, __ATOMIC_RELAXED);
-    if (n > 16) { *__errno_location() = saved_errno; return; }
+    static unsigned int seen;
+    unsigned int n = __atomic_add_fetch(&seen, 1, __ATOMIC_RELAXED);
+    if (n > 256 && id != 0x111 && id != 0x7e) { *__errno_location() = saved_errno; return; }
     int group = -1;
     unsigned long current = 0, queued = 0, control = 0;
     unsigned int stop = 0xffffffffU, current_id = 0xffffffffU;
@@ -5363,7 +5375,7 @@ void capture_mode_schedule(unsigned long manager, unsigned long object,
              "n=%u tid=%ld sequence_id=%#x group=%d current_id=%#x queued=%lu stop=%#x manager=%#lx object=%#lx group_base=%#lx caller=appFw+%#lx reads=%ld/%ld/%ld/%ld/%ld/%ld observation_only=1 quota=%s caller_raw=%#lx atomic_snapshot=0 original_return_observed=0 original_branch_observed=0",
              n, syscall(178), id, group, current_id, queued, stop, manager, object,
              group_base, caller - appfw_base, group_bytes, current_bytes, stop_bytes,
-             queued_bytes, control_bytes, current_id_bytes, id == 0x7e ? "target7e" : "generic", caller);
+             queued_bytes, control_bytes, current_id_bytes, id == 0x111 ? "target111" : (id == 0x7e ? "target7e" : "generic"), caller);
     record("MODE_SCHEDULE ", text);
     *__errno_location() = saved_errno;
 }
@@ -6929,6 +6941,12 @@ PROBE_RESTORE_ARGS
 extern void boot_fulfil_trampoline(void);
 static void *boot_fulfil_continue;
 static void *power_notice_continue;
+static void install_issue4_sequence_probe(unsigned long base) {
+    mode_schedule_continue=(void *)(base+0x3222ae0UL);
+    arm_entry_probe(base+0x3222ad0UL,
+        (const unsigned int[4]){0xa9b77bfd,0x910003fd,0xa9025bf5,0x910243b6},
+        (void *)mode_schedule_trampoline,mode_schedule_continue,"issue4 sequence schedule 0x3222ad0");
+}
 static unsigned int power_notice_seen;
 void capture_power_notice(void *message,unsigned long caller) {
     unsigned int words[4],length=real_msg_size?real_msg_size(message):0;
@@ -8571,6 +8589,8 @@ static void *observe_create_screen(void *a0, void *a1, void *a2, void *a3, void 
         fast_shm_request_video_stop();
         __atomic_store_n(&vcmos_in_apo_sleep, 1u, __ATOMIC_RELEASE);
         __atomic_store_n(&vcmos_wake_in_progress, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&functional_bb_timecode_wake_episode_pid, 0, __ATOMIC_RELEASE);
+        __atomic_add_fetch(&functional_bb_timecode_wake_episode_generation,1u,__ATOMIC_ACQ_REL);
         vcmos_clear_playback_bg();
         record("APO_SLEEP_ENTERED ", "screen=0x309 awaiting_input_to_wake=1");
     } else if (id == 0x308u) {
@@ -8751,6 +8771,7 @@ static void install_create_screen_sentinel(unsigned long base) {
     }
     if (getenv("MENU_SYNC_MSG_HOOK")) install_sync_msg_probe(appfw_base);
     if (getenv("MENU_SYNC_CALL_PROBE")) install_sync_call_probe(appfw_base);
+    if (getenv("MENU_CP_BACKGROUND") && same_name(getenv("MENU_ISSUE4_SEM_TRACE"),"1")) install_issue4_sequence_probe(appfw_base);
     if (getenv("MENU_LIVEVIEW_TRACE") && !getenv("MENU_OBSERVE_SELFTEST")) install_liveview_trace(base);
     if (getenv("MENU_JPEG_REQUEST_TRACE") && !getenv("MENU_OBSERVE_SELFTEST")) install_jpeg_request_trace(base);
     if (getenv("MENU_INPUT_ROUTE_TRACE") && !getenv("MENU_OBSERVE_SELFTEST")) install_shutter_route_trace(base);
@@ -8787,6 +8808,11 @@ static void *observe_application_init(void *argument) {
             "pid=%d device_setup_rc=%d constructor_RPC=0 physical_ASIC_verified=0 capture_verified=0",getpid(),rc);
         record("FUNCTIONAL_CAMERA_APPLICATION_SETUP ",text);
         if(rc)functional_camera_setup_error=rc;
+    }
+    if(!functional_camera_enabled && same_name(getenv("MENU_LENS_POSITION"),"virtual-unavailable-v1")){
+        int rc=full_imaging_functional_enable();lens_position_enabled=!rc;
+        char text[160];snprintf(text,sizeof text,"enabled=%u setup_rc=%d position_available=0 capture_verified=0",lens_position_enabled,rc);
+        record("LENS_POSITION_PROFILE ",text);
     }
     if (getenv("MENU_MEDIA_INIT_WATCH") && !getenv("MENU_OBSERVE_SELFTEST") &&
         appfw_base && !(appfw_base & 4095UL)) {
@@ -9335,6 +9361,15 @@ static void audit_cp_background_input(unsigned int id,void *message,const char *
         "pid=%d tid=%ld sequence=%u entry=%s pointer=%p destination=%#x bytes=%u source=%#x size_known=%u source_known=%u bytes_complete=%u complete=%u producer_return=%p consumed=0 state_verified=0 capture_verified=0",
         getpid(),syscall(178),ordinal,entry,message,id,bytes,source,size_known,source_known,bytes_complete,complete,caller);
     record("NATIVE_CP_BACKGROUND_INPUT_AUDIT ",text);
+    if(id==NATIVE_CP_BACKGROUND_SID && bytes==24 && message &&
+       ((const unsigned char *)message)[0]==0 && ((const unsigned char *)message)[2]==6 &&
+       ((const unsigned char *)message)[3]==0x30) {
+        char route[320];snprintf(route,sizeof route,
+            "functional=%u source=%#x allocate=%p free=%p set_source=%p send=%p size=%p get_source=%p",
+            (unsigned int)functional_camera_enabled,source,real_allocate_msg,real_free_msg,
+            real_set_source,real_send_msg,real_msg_size,real_get_source);
+        record("CP3006_ENTRY ",route);
+    }
     if(cp302c_no_transition_enabled)
         native_cp302c_observe_input(id,message,source,bytes,entry);
     if(bytes_complete)for(unsigned int offset=0;offset<bytes;offset+=128) {
@@ -9446,6 +9481,141 @@ static void trace_media_rm_sync(const char *phase,unsigned int id,void *message,
                     syscall(178),id,message,n,result);
     record(phase,text);*__errno_location()=saved_errno;
 }
+static unsigned int issue4_sem_records;
+static int issue4_sem_trace_enabled(void *caller) {
+    const char *value=getenv("MENU_ISSUE4_SEM_TRACE");
+    Dl_info info={0};if(real_dladdr)real_dladdr(caller,&info);
+    if(!info.dli_fname)return 0;
+    if(strstr(info.dli_fname,"/usr/lib/appFw.so")) {
+        unsigned long caller_va=info.dli_fbase && (uintptr_t)caller>=(uintptr_t)info.dli_fbase?
+            (unsigned long)((uintptr_t)caller-(uintptr_t)info.dli_fbase):0;
+        if(caller_va<0x3000000UL || caller_va>=0x3700000UL)return 0;
+    } else if(!strstr(info.dli_fname,"/usr/lib/libObj.so") &&
+              !strstr(info.dli_fname,"/usr/lib/libSaveLoadSettings.so") &&
+              !strstr(info.dli_fname,"/usr/lib/libosal_udate.so"))return 0;
+    return value && value[0]=='1' && !value[1] &&
+        __atomic_add_fetch(&issue4_sem_records,1,__ATOMIC_RELAXED)<=256;
+}
+static void issue4_sem_trace(const char *operation,unsigned int id,unsigned int timeout,
+                             int returned,int result,void *caller) {
+    Dl_info info={0};if(real_dladdr)real_dladdr(caller,&info);
+    int saved_errno=*__errno_location();char text[420];
+    snprintf(text,sizeof text,
+        "op=%s tid=%ld id=%#x timeout=%#x returned=%u result=%d caller=%p module=%s caller_va=%#lx",
+        operation,syscall(178),id,timeout,(unsigned int)returned,result,caller,
+        info.dli_fname?info.dli_fname:"unknown",
+        info.dli_fbase && (uintptr_t)caller>=(uintptr_t)info.dli_fbase?
+            (unsigned long)((uintptr_t)caller-(uintptr_t)info.dli_fbase):0);
+    record("ISSUE4_SEM_",text);*__errno_location()=saved_errno;
+}
+int osal_wai_sem_tmo(unsigned int id,unsigned int timeout) {
+    static int (*next)(unsigned int,unsigned int);
+    if(!next)next=real_dlsym((void *)-1,"osal_wai_sem_tmo");
+    if(!next)__builtin_trap();
+    void *caller=__builtin_return_address(0);int trace=issue4_sem_trace_enabled(caller);
+    if(trace)issue4_sem_trace("wait_enter",id,timeout,0,0,caller);
+    int result=next(id,timeout);
+    if(trace)issue4_sem_trace("wait_return",id,timeout,1,result,caller);
+    return result;
+}
+int osal_sig_sem(unsigned int id) {
+    static int (*next)(unsigned int);
+    if(!next)next=real_dlsym((void *)-1,"osal_sig_sem");
+    if(!next)__builtin_trap();
+    void *caller=__builtin_return_address(0);int trace=issue4_sem_trace_enabled(caller);
+    if(trace)issue4_sem_trace("signal_enter",id,0,0,0,caller);
+    int result=next(id);
+    if(trace)issue4_sem_trace("signal_return",id,0,1,result,caller);
+    return result;
+}
+static void issue4_saveload_trace(const char *operation,unsigned int type,unsigned int size,
+                                  unsigned char result,int returned,void *caller) {
+    if(!same_name(getenv("MENU_ISSUE4_SEM_TRACE"),"1"))return;
+    int saved_errno=*__errno_location();char text[260];
+    snprintf(text,sizeof text,"op=%s tid=%ld type=%#x size=%u returned=%u result=%u caller=%p",
+        operation,syscall(178),type,size,(unsigned int)returned,(unsigned int)result,caller);
+    record("ISSUE4_SAVELOAD_",text);*__errno_location()=saved_errno;
+}
+unsigned char _ZN18SaveLoadSettingsIf13requestToReadENS_11RequestTypeEPhjPj(
+    unsigned int type,unsigned char *buffer,unsigned int size,unsigned int *out_size) {
+    static unsigned char (*next)(unsigned int,unsigned char *,unsigned int,unsigned int *);
+    if(!next)next=real_dlsym((void *)-1,"_ZN18SaveLoadSettingsIf13requestToReadENS_11RequestTypeEPhjPj");
+    if(!next)__builtin_trap();
+    issue4_saveload_trace("read_enter",type,size,0,0,__builtin_return_address(0));
+    unsigned char result=next(type,buffer,size,out_size);
+    issue4_saveload_trace("read_return",type,size,result,1,__builtin_return_address(0));return result;
+}
+unsigned char _ZN18SaveLoadSettingsIf14requestToCheckENS_11RequestTypeEPKhjj(
+    unsigned int type,const unsigned char *buffer,unsigned int size,unsigned int arg3) {
+    static unsigned char (*next)(unsigned int,const unsigned char *,unsigned int,unsigned int);
+    if(!next)next=real_dlsym((void *)-1,"_ZN18SaveLoadSettingsIf14requestToCheckENS_11RequestTypeEPKhjj");
+    if(!next)__builtin_trap();
+    issue4_saveload_trace("check_enter",type,size,0,0,__builtin_return_address(0));
+    unsigned char result=next(type,buffer,size,arg3);
+    issue4_saveload_trace("check_return",type,size,result,1,__builtin_return_address(0));return result;
+}
+void _ZN18SaveLoadSettingsIf14requestToWriteENS_11RequestTypeEPKhjj(
+    unsigned int type,const unsigned char *buffer,unsigned int size,unsigned int arg3) {
+    static void (*next)(unsigned int,const unsigned char *,unsigned int,unsigned int);
+    if(!next)next=real_dlsym((void *)-1,"_ZN18SaveLoadSettingsIf14requestToWriteENS_11RequestTypeEPKhjj");
+    if(!next)__builtin_trap();
+    issue4_saveload_trace("write_enter",type,size,0,0,__builtin_return_address(0));
+    next(type,buffer,size,arg3);
+    issue4_saveload_trace("write_return",type,size,0,1,__builtin_return_address(0));
+}
+static void *issue4_condition;
+static void issue4_log_current_sequence(void) {
+    if(!appfw_base)return;
+    const unsigned char *group=(const unsigned char *)(appfw_base+0x910a418UL);
+    unsigned long queued=*(const volatile unsigned long *)(group+0x20);
+    const unsigned char *current=*(unsigned char *const volatile *)(group+0x88);
+    const unsigned char *vptr=0,*typeinfo=0;
+    const char *name=0;
+    if((uintptr_t)current>=0x100000UL && (uintptr_t)current<0x800000000000UL)
+        vptr=*(unsigned char *const volatile *)current;
+    if((uintptr_t)vptr>=appfw_base+16UL && (uintptr_t)vptr<appfw_base+0x9200000UL)
+        typeinfo=*(unsigned char *const volatile *)(vptr-8);
+    if((uintptr_t)typeinfo>=appfw_base && (uintptr_t)typeinfo<appfw_base+0x9200000UL-8)
+        name=*(char *const volatile *)(typeinfo+8);
+    if((uintptr_t)name<appfw_base || (uintptr_t)name>=appfw_base+0x9200000UL)name=0;
+    char text[300];snprintf(text,sizeof text,
+        "op=current tid=%ld group=%p current=%p queued=%lu vptr=%p type=%s",
+        syscall(178),group,current,queued,vptr,name?name:"unknown");
+    record("ISSUE4_CV_",text);
+}
+void _ZNSt18condition_variable4waitERSt11unique_lockISt5mutexE(void *condition,void *lock) {
+    static void (*next)(void *,void *);
+    if(!next)next=real_dlsym((void *)-1,"_ZNSt18condition_variable4waitERSt11unique_lockISt5mutexE");
+    if(!next)__builtin_trap();
+    void *caller=__builtin_return_address(0);
+    if(appfw_base && same_name(getenv("MENU_ISSUE4_SEM_TRACE"),"1") &&
+       (caller==(void *)(appfw_base+0x2e070b0UL) ||
+       caller==(void *)(appfw_base+0x2e071c0UL))) {
+        __atomic_store_n(&issue4_condition,condition,__ATOMIC_RELEASE);
+        int saved_errno=*__errno_location();char text[180];
+        issue4_log_current_sequence();
+        snprintf(text,sizeof text,"op=wait tid=%ld condition=%p lock=%p caller_va=%#lx",
+            syscall(178),condition,lock,(unsigned long)((uintptr_t)caller-appfw_base));
+        record("ISSUE4_CV_",text);*__errno_location()=saved_errno;
+    }
+    next(condition,lock);
+}
+void _ZNSt18condition_variable10notify_oneEv(void *condition) {
+    static void (*next)(void *);
+    if(!next)next=real_dlsym((void *)-1,"_ZNSt18condition_variable10notify_oneEv");
+    if(!next)__builtin_trap();
+    if(condition && condition==__atomic_load_n(&issue4_condition,__ATOMIC_ACQUIRE)) {
+        int saved_errno=*__errno_location();void *caller=__builtin_return_address(0);Dl_info info={0};
+        if(real_dladdr)real_dladdr(caller,&info);
+        char text[300];snprintf(text,sizeof text,
+            "op=notify tid=%ld condition=%p caller=%p base=%p caller_va=%#lx",
+            syscall(178),condition,caller,info.dli_fbase,
+            info.dli_fbase && (uintptr_t)caller>=(uintptr_t)info.dli_fbase?
+                (unsigned long)((uintptr_t)caller-(uintptr_t)info.dli_fbase):0);
+        record("ISSUE4_CV_",text);*__errno_location()=saved_errno;
+    }
+    next(condition);
+}
 int _ZN3MWF12EventWrapper11SendAndRecvEPviS1_i(void *self,void *data,int bytes,void *reply,int reply_bytes) {
     static int (*next)(void *,void *,int,void *,int);
     int entry_errno=*__errno_location();
@@ -9456,6 +9626,13 @@ int _ZN3MWF12EventWrapper11SendAndRecvEPviS1_i(void *self,void *data,int bytes,v
         __atomic_store_n(&next,call,__ATOMIC_RELEASE);
     }
     const unsigned int *w=data;const unsigned short *h=data;
+    int issue4=same_name(getenv("MENU_ISSUE4_SEM_TRACE"),"1") &&
+        data && bytes==48 && w[0]>=0x1001 && w[0]<=0x1003;
+    if(issue4) {
+        char text[180];snprintf(text,sizeof text,"op=mwf_enter tid=%ld cmd=%#x self=%p reply=%p bytes=%d/%d",
+            syscall(178),w[0],self,reply,bytes,reply_bytes);
+        record("ISSUE4_SAVELOAD_",text);
+    }
     int trace=getenv("MENU_DMM_UNIT_CONFIG") && data && bytes==228 && w[0]==0x1000 && h[2]==3 && h[3]==0xcc && w[6]==0x1000;
     if(trace) {
         char text[180];snprintf(text,sizeof text,"tid=%ld self=%p data=%p bytes=%d media=%#x reply=%p reply_bytes=%d",
@@ -9464,6 +9641,11 @@ int _ZN3MWF12EventWrapper11SendAndRecvEPviS1_i(void *self,void *data,int bytes,v
     }
     *__errno_location()=entry_errno;
     int result=call(self,data,bytes,reply,reply_bytes),result_errno=*__errno_location();
+    if(issue4) {
+        char text[180];snprintf(text,sizeof text,"op=mwf_return tid=%ld cmd=%#x result=%d status=%#x",
+            syscall(178),w[0],result,w[2]);
+        record("ISSUE4_SAVELOAD_",text);
+    }
     if(trace) {
         char raw[129],text[300];const unsigned char *p=data;
         for(unsigned int i=0;i<64;i++)snprintf(raw+2*i,3,"%02x",p[i]);
@@ -10998,15 +11180,61 @@ static int functional_capture_predecessors_ready(void) {
 }
 static int functional_bb_timecode_reserve_resources(void) {return tracked_native_reserve_resources(37);}
 static int functional_bb_timecode_predecessors_ready(void) {
-    if(!functional_cp_ou_crank_control_predecessors_ready())return 0;
     struct native_functional_camera_ou_crank_snapshot ou={0};
     struct native_functional_camera_control_snapshot control={0};
+    struct native_functional_camera_parameter_snapshot bank={0};
+    struct native_functional_camera_crank_snapshot crank={0};
+    struct native_functional_camera_movie_format_snapshot movie={0};
     struct full_bb_set_mode_snapshot bb={0};
     native_functional_camera_ou_crank_snapshot(&ou);native_functional_camera_control_snapshot(&control);
-    full_bb_set_mode_snapshot(&bb);
-    return bb.owner_pid==getpid() && bb.initialized && bb.clean_completion && bb.ap_consumed &&
+    native_functional_camera_parameter_snapshot(&bank);native_functional_camera_crank_snapshot(&crank);
+    native_functional_camera_movie_format_snapshot(&movie);full_bb_set_mode_snapshot(&bb);
+    int control_ready=control.owner_pid==getpid() && control.initialized && control.functional_model &&
+        control.model_initialized && control.business_ready && control.start_complete && control.mode1_complete &&
+        control.mode_complete && control.notification_ap_consumed && control.model_instance &&
+        !control.busy && !control.guard_held && !control.faults;
+    int bb_ready=bb.owner_pid==getpid() && bb.initialized && bb.clean_completion && bb.ap_consumed &&
         !bb.busy && !bb.pending && !bb.guard_held && !bb.faults && !bb.retained_request && !bb.live_reply &&
-        !bb.retained_reply && !bb.retained_cleanup && ou.owner_pid==getpid() && ou.initialized &&
+        !bb.retained_reply && !bb.retained_cleanup;
+    int upstream_unstarted=!bank.model_called && !bank.transaction && !bank.commits && !bank.released &&
+        !bank.busy && !bank.guard_held && !bank.faults && !bank.retained_request &&
+        !bank.model_rc && !bank.free_rc && !bank.error &&
+        !crank.model_called && !crank.transaction && !crank.requests && !crank.commits && !crank.completions &&
+        !crank.busy && !crank.guard_held && !crank.faults && !crank.retained_request && !crank.retained_reply &&
+        !crank.error && !movie.model_called && !movie.transaction && !movie.requests && !movie.commits &&
+        !movie.completions && !movie.busy && !movie.guard_held && !movie.faults && !movie.retained_request &&
+        !movie.retained_reply && !movie.error;
+    int ou_unstarted=!ou.transaction && !ou.requests && !ou.commits && !ou.verified_commits &&
+        !ou.completions && !ou.released && !ou.model_called && !ou.model_committed && !ou.verified &&
+        !ou.owned && !ou.complete && !ou.busy && !ou.guard_held && !ou.guard_fault && !ou.faults &&
+        !ou.releasing && !ou.retained_request && !ou.before_rc && !ou.model_rc && !ou.after_rc &&
+        !ou.validation_rc && !ou.free_rc && !ou.error;
+    int episode_ready=functional_bb_timecode_dispatch_command==0x0401 && control_ready && bb_ready &&
+        bb.operation_mode_valid && bb.operation_mode==0 && upstream_unstarted && ou_unstarted;
+    unsigned int episode_generation=__atomic_load_n(&functional_bb_timecode_wake_episode_generation,__ATOMIC_ACQUIRE);
+    if(functional_bb_timecode_episode_guard_passed) {
+        if(episode_ready && functional_bb_timecode_episode_guard_passed==episode_generation)return 1;
+        return 0;
+    }
+    int episode_pid=__atomic_load_n(&functional_bb_timecode_wake_episode_pid,__ATOMIC_ACQUIRE);
+    if(episode_pid==getpid()) {
+        if(!episode_ready) {
+            int expected=episode_pid;
+            if(__atomic_compare_exchange_n(&functional_bb_timecode_wake_episode_pid,&expected,0,0,
+                __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))
+                __atomic_add_fetch(&functional_bb_timecode_wake_episode_generation,1u,__ATOMIC_ACQ_REL);
+        } else {
+            int expected=episode_pid;
+            if(!__atomic_compare_exchange_n(&functional_bb_timecode_wake_episode_pid,&expected,0,0,
+                __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))return 0;
+            if(!episode_generation || episode_generation!=__atomic_load_n(
+                &functional_bb_timecode_wake_episode_generation,__ATOMIC_ACQUIRE))return 0;
+            functional_bb_timecode_episode_guard_passed=episode_generation;
+            return 1;
+        }
+    }
+    if(!functional_cp_ou_crank_control_predecessors_ready())return 0;
+    return bb_ready && ou.owner_pid==getpid() && ou.initialized &&
         ou.model_called && ou.model_committed && ou.verified && ou.owned && ou.complete && ou.request_freed &&
         ou.model_instance==control.model_instance && ou.transaction && ou.ou_generation &&
         ou.requests==ou.commits && ou.commits==ou.verified_commits && ou.verified_commits==ou.completions &&
@@ -12565,6 +12793,12 @@ int osal_snd_msg(unsigned int id, void *message) {
         if (real_free_msg && message) real_free_msg(id, message);
         return 0;
     }
+    if(lens_position_enabled && !functional_camera_enabled && id==FULL_IMAGING_LENS_POSITION_CP) {
+        const struct full_imaging_io lens_io={real_allocate_msg,real_free_msg,real_set_source,
+            real_send_msg,real_msg_size,real_get_source,record};
+        int result;
+        if(full_imaging_functional_dispatch(id,message,&lens_io,&result))return result;
+    }
     if(functional_camera_enabled) {
         const struct full_imaging_io capture_io={real_allocate_msg,real_free_msg,real_set_source,
             real_send_msg,real_msg_size,real_get_source,record};
@@ -13103,7 +13337,14 @@ int osal_snd_msg(unsigned int id, void *message) {
             const struct full_bb_timecode_guard guard={functional_bb_timecode_reserve_resources,
                 full_vef_resources_unlock,functional_bb_timecode_predecessors_ready};
             int result=-ENOTSUP;
-            if(full_bb_timecode_control_dispatch(id,message,&io,&guard,1,&result))return result;
+            unsigned int prior_command=functional_bb_timecode_dispatch_command;
+            unsigned int prior_episode_guard=functional_bb_timecode_episode_guard_passed;
+            functional_bb_timecode_dispatch_command=command;
+            functional_bb_timecode_episode_guard_passed=0;
+            int handled=full_bb_timecode_control_dispatch(id,message,&io,&guard,1,&result);
+            functional_bb_timecode_episode_guard_passed=prior_episode_guard;
+            functional_bb_timecode_dispatch_command=prior_command;
+            if(handled)return result;
             return -ENOTSUP;
         }
     }

@@ -29,6 +29,7 @@ from menu_live import FirmwareFault, FirmwareMonitor
 
 QEMU_SHA256 = 'b36998138a65b1bd2645ca24bf0dde0c0801d868d1291ec6f9e83ff707d64bad'
 WRITEBACK_FLUSH_QEMU_SHA256 = 'df6144a095f8cfbde49c454a9872129811ee9c831051417639e7129a4ddeb4b9'
+BACKUP_WRITEBACK_QEMU_SHA256 = '68b37d93c93246a5f5ca90975391e8ced7d23238545add21ba07d7c49cd35e67'
 READONLY_SCOPE_QEMU_SHA256 = '4e85c70ba38774e9439562a7178a65bdbe6b660fdf8dd6bd4ece686fb707a4d4'
 RECEIPT = 'functional-camera-runner.json'
 GDB = 'hdmi-upm-gdb.sock'
@@ -175,8 +176,16 @@ def validate_artifact(base, qemu_binary, *, scope_build_receipt=None):
     qemu_sha256 = digest(checked_read(qemu_binary, 256 * 1024 * 1024))
     if os.environ.get('QEMU_A7PF_WRITEBACK_FLUSH') == '1':
         require(scope_build_receipt is None, 'Writeback-flush QEMU cannot use the scope observer profile')
-        require(qemu_sha256 == WRITEBACK_FLUSH_QEMU_SHA256,
-                'Writeback-flush profile requires its exact isolated QEMU executable')
+        if qemu_sha256 == BACKUP_WRITEBACK_QEMU_SHA256:
+            require(os.environ.get('MENU_BACKUP_SYNC') == backup_profile.PROFILE,
+                    'Pinned Backup QEMU requires the explicit Backup profile')
+            receipt = object_json(checked_read(root / 'source/pci-hardware-build.json'))
+            require(receipt.get('binary_sha256') == qemu_sha256 and
+                    receipt.get('pcidma_verified') is False and receipt.get('capture_verified') is False,
+                    'Pinned Backup QEMU receipt/acceptance differs')
+        else:
+            require(qemu_sha256 == WRITEBACK_FLUSH_QEMU_SHA256,
+                    'Writeback-flush profile requires its exact isolated QEMU executable')
     elif scope_build_receipt is None:
         require(qemu_sha256 == QEMU_SHA256,
                 'Functional camera requires the accepted unchanged QEMU executable')
@@ -938,6 +947,8 @@ class FunctionalCameraRunner:
         self.thread = self.broker = self.proc = None
         self.binding = self.handoff = self.cleanup = self.error = self.startup_cleanup = None
         self.hdmi_watch = self.hdmi_binding = self.hdmi_cleanup = None
+        self.memory_layout_evidence = None
+        self.kernel_symbols = None
         self.model17c_startup = self.model17c_events_size = None
         self.model17c_identity = None
         self.model17c_identity_only = False
@@ -1421,6 +1432,17 @@ class FunctionalCameraRunner:
         require(self.hdmi_cleanup.get('safe_to_close') is True and
                 self.hdmi_cleanup.get('errors') == [], 'HDMI/UPM debugger detach unconfirmed')
 
+    def _layout_profile(self):
+        requested = os.environ.get('MENU_FUNCTIONAL_CAMERA_LAYOUT')
+        if requested is None:
+            return 'high-ddr-5g-v1'
+        if self.memory_layout_evidence is None:
+            import hdmi_upm_watch
+            self.memory_layout_evidence = hdmi_upm_watch.mailbox_layout_evidence(
+                self.run, {'layout': requested})
+            _publish(self.run, 'functional-camera-layout.json', self.memory_layout_evidence)
+        return self.memory_layout_evidence['profile']
+
     def _observe_hdmi(self, console):
         if self.model17c_startup is not None:
             if self.hdmi_watch is not None:
@@ -1429,6 +1451,10 @@ class FunctionalCameraRunner:
         binding = parse_hdmi_mailbox(console)
         if binding is None:
             return
+        if os.environ.get('MENU_FUNCTIONAL_CAMERA_LAYOUT') is not None:
+            binding['mailbox']['layout'] = self._layout_profile()
+            if self.kernel_symbols is not None:
+                binding['mailbox'].update(self.kernel_symbols)
         require(self.hdmi_binding is None or self.hdmi_binding == binding,
                 'HDMI/UPM producer changed after observer startup')
         if os.environ.get('A7C2_HDMI_UPM_DISABLE') == '1':
@@ -1469,6 +1495,7 @@ class FunctionalCameraRunner:
                 self._observe_hdmi(console)
                 observed = parse_mailbox(console)
                 if observed:
+                    self._layout_profile()
                     require(self.binding is None or self.binding['mailbox'] == observed['mailbox'], 'Functional mailbox owner changed')
                     self.binding = observed
                     hdmi_pid = (None if self.hdmi_binding is None else

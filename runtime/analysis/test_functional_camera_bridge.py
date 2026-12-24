@@ -269,6 +269,33 @@ def test_distinct_fragmented_physical_pages_required():
         b.validate_mailbox(candidate)
 
 
+def test_explicit_six_gib_layout_is_bounded(monkeypatch):
+    candidate = dict(MAILBOX, pages=[*MAILBOX['pages'][:-1], 0x57ffff000])
+    monkeypatch.setenv('MENU_FUNCTIONAL_CAMERA_LAYOUT', 'high-ddr-6g-v1')
+    assert b.validate_mailbox(candidate)['pages'][-1] == 0x57ffff000
+    monkeypatch.setenv('MENU_FUNCTIONAL_CAMERA_LAYOUT', 'high-ddr-5g-v1')
+    with pytest.raises(ValueError):
+        b.validate_mailbox(candidate)
+    monkeypatch.setenv('MENU_FUNCTIONAL_CAMERA_LAYOUT', 'high-ddr-6g-v1')
+    with pytest.raises(ValueError):
+        b.validate_mailbox(dict(candidate, pages=[*candidate['pages'][:-1], 0x580000000]))
+    monkeypatch.setenv('MENU_FUNCTIONAL_CAMERA_LAYOUT', 'unknown')
+    with pytest.raises(ValueError, match='Unknown functional-camera physical layout'):
+        b.validate_mailbox(MAILBOX)
+
+
+def test_independent_broker_start_rechecks_final_dtb(tmp_path, monkeypatch):
+    import hdmi_upm_watch
+    calls = []
+    sentinel = object()
+    monkeypatch.setenv('MENU_FUNCTIONAL_CAMERA_LAYOUT', 'high-ddr-6g-v1')
+    monkeypatch.setattr(hdmi_upm_watch, 'mailbox_layout_evidence',
+        lambda run, config: calls.append((run, config)) or {'profile': 'high-ddr-6g-v1'})
+    monkeypatch.setattr(b, 'Broker', lambda *args: sentinel)
+    assert b.start(tmp_path, 123, MAILBOX, 'model.so') is sentinel
+    assert calls == [(tmp_path, {'layout': 'high-ddr-6g-v1'})]
+
+
 @pytest.mark.parametrize('offset,raw', [
     (0, struct.pack('<I', 0)), (4, struct.pack('<I', 2)), (8, struct.pack('<I', 4321)),
     (16, struct.pack('<Q', 1)), (136, struct.pack('<Q', MAILBOX['pages'][0])),
@@ -748,7 +775,7 @@ C_SCENARIOS = ('bitwidth', 'bitwidth-validation', 'bitwidth-badclass', 'bitwidth
                'bb', 'bbbadsize', 'bbbadinstance', 'bbbadreserved', 'bbbadclass', 'bbsmall',
                'hist', 'histbadsize', 'histbadinstance', 'histbadreserved', 'histbadclass', 'histsmall',
                'transfer', 'enospc', 'partial', 'progress-stall', 'readback', 'latebuffer', 'shortchunk', 'lateclose', 'timeoutretain', 'fork',
-               'validation', 'serialize', 'pin', 'duplicate', 'pfnzero', 'pfnrange', 'pfnalign', 'pfnchanged', 'pagemap', 'noncezero',
+               'validation', 'serialize', 'pin', 'duplicate', 'pfnzero', 'pfnrange', 'pfn6g', 'pfn6gend', 'layoutunknown', 'pfnalign', 'pfnchanged', 'pagemap', 'noncezero',
                'badnonce', 'badpid', 'badpages', 'badreserved', 'badseq', 'badop', 'badbounds', 'badfnv')
 
 

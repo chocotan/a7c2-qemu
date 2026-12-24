@@ -104,6 +104,43 @@ def test_nonzero_exit_is_a_failure_even_after_valid_quit(owner, tmp_path):
     assert len(retained) == 1
 
 
+def test_large_async_event_burst_is_bounded_but_not_starved(monkeypatch):
+    monkeypatch.setenv('MENU_FUNCTIONAL_CAMERA_LAYOUT', 'high-ddr-6g-v1')
+    class Burst(Wire):
+        def __init__(self):
+            super().__init__(False)
+            self.remaining = 2048
+
+        def readline(self, limit):
+            if self.remaining:
+                self.remaining -= 1
+                return b'{"event":"RESET"}\n'
+            return super().readline(limit)
+
+    process = SimpleNamespace()
+    stream = Burst()
+    assert live.qmp_transaction(process, stream, 'pmemsave', {}) == {'return': {}}
+    assert stream.remaining == 0
+
+
+def test_default_async_event_budget_is_unchanged(monkeypatch):
+    monkeypatch.delenv('MENU_FUNCTIONAL_CAMERA_LAYOUT', raising=False)
+
+    class Burst(Wire):
+        def __init__(self):
+            super().__init__(False)
+            self.remaining = 1025
+
+        def readline(self, limit):
+            if self.remaining:
+                self.remaining -= 1
+                return b'{"event":"RESET"}\n'
+            return super().readline(limit)
+
+    with pytest.raises(RuntimeError, match='after 1024 events'):
+        live.qmp_transaction(SimpleNamespace(), Burst(), 'pmemsave', {})
+
+
 def test_qmp_error_is_not_a_quit_ack(owner):
     process, _ = owner
     with pytest.raises(RuntimeError, match="refused"):

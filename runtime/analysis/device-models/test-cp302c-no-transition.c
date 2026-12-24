@@ -288,6 +288,12 @@ int main(int argc,char **argv) {
     if(!strncmp(test,"prior-",6)) { run_prior(test+6);assert(dispatch(&guard,1)==-1021);assert_no_claim();goto done; }
     run_prior("");
     if(diagnostic)audit_unknown();
+    if(!strcmp(test,"zero-length")) {
+        unsigned char wire[12]={5,0,0x2a,0x40};
+        assert(native_cp302c_observe_input(NATIVE_CP302C_SID,wire,AP,0,"invalid-prefix"));
+        assert(view().faults && !view().history_valid && !view().current_known);
+        assert(dispatch(&guard,1)==-1021);assert_no_claim();goto done;
+    }
     if(!strncmp(test,"prefix-",7) && strcmp(test,"prefix-before")) {
         unsigned char prefix[16]={5,0x71,0x2a,0x40,0x2a,0,0,0x80,0xff,0xa5,0xa5,0xa5};
         unsigned int bytes=!strcmp(test,"prefix-short")?8u:!strcmp(test,"prefix-long")?16u:12u;

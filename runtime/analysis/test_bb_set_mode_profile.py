@@ -494,6 +494,9 @@ static int cp_ee_controls_enabled,cp_ee_controls_calls;
 int native_cp_ee_controls_diagnostic_owner_init(void) {
  cp_ee_controls_calls++;return getenv("FIXTURE_CP_EE_OWNER_FAIL")?-1021:0;
 }
+void native_cp_ee_controls_diagnostic_bind_parameter_state(struct cp_parameter_state *p) {
+ assert(p==&cp_owned_parameters);
+}
 static int cp_startup_controls_enabled,cp_startup_controls_calls;
 int native_cp_startup_controls_diagnostic_owner_init(void) {
  cp_startup_controls_calls++;return getenv("FIXTURE_CP_STARTUP_OWNER_FAIL")?-1021:0;

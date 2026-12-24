@@ -62,14 +62,14 @@ static void reset_case(void)
     response.body[0x14] = 12; response.body[0x15] = 34; response.body[0x16] = 56;
     put16(response.body + 0x20, (u16)-60);
     prepare(&done, UDATE_BYTES, UDATE_SOURCE);
-    sender_handle = udate_sender;
+    sender_handle.async = udate_sender;
 }
 static long call_sender(void) { return udate_sender(UDATE_TARGET1, original.body); }
 static void set_reason(u32 reason) { put16(original.body + 0x28, reason); }
 
 long osal_reg_public(long slot)
 {
-    assert(slot == (long)&sender_handle && sender_handle == udate_sender);
+    assert(slot == (long)&sender_handle && sender_handle.async == udate_sender && sender_handle.sync == reject_sync);
     return register_rc;
 }
 long osal_valloc_msg_wait(u32 id, void **out, u32 size, u32 flags)
@@ -202,7 +202,8 @@ static void check_normal(void)
 static void check_unsupported(void)
 {
     reset_case();
-    assert(udate_sender(UDATE_SOURCE, original.body) == -1020 && !send_calls && !original_freed);
+    assert(udate_sender(UDATE_SOURCE, original.body) == 0 && !send_calls && original_freed && !faults);
+    assert(reject_sync(UDATE_TARGET1, original.body) == -1020 && get32(original.body) == 1);
     reset_case();
     put32(original.body + 8, 1);
     put32(original.body + 0x0c, 0x90000123U);

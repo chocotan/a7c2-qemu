@@ -24,7 +24,7 @@ class Cp302cNoTransition(unittest.TestCase):
                                UBSAN_OPTIONS="halt_on_error=1")
             strict_cases = (
                 "normal", "opaque", "early", "default-off", "guard", "other-endpoints",
-                "malformed", "preinit", "unknown-type5", "unknown-mode",
+                "malformed", "preinit", "zero-length", "unknown-type5", "unknown-mode",
                 "prefix-before", "prefix-after", "prefix-short", "prefix-long", "prefix-source", "prefix-type",
                 "prior-cookie", "prior-source", "prior-owner", "prior-queue", "prior-free",
                 "prior-tid", "prior-short", "allocfail", "short-allocation", "alias",

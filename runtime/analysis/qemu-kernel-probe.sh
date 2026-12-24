@@ -230,6 +230,19 @@ pcidma_enabled="${QEMU_SONY_PCIDMA:-0}"
 pcidma_environment=()
 if [[ "$pcidma_enabled" == 1 ]]; then
   pcidma_environment=(--setenv QEMU_SONY_PCIDMA 1)
+  for name in QEMU_SONY_PCIE_PEER_TEST QEMU_SONY_PCIE_SCU_TEST QEMU_SONY_CCF_TEST \
+              QEMU_SONY_PHY_INIT_TEST QEMU_SONY_BACKUP_TEST QEMU_SONY_DMA330 QEMU_SONY_DFS_TEST; do
+    value="${!name:-}"
+    if [[ -n "$value" ]]; then
+      [[ "$value" == 1 ]] || { echo "Invalid PCI model flag: $name" >&2; exit 2; }
+      pcidma_environment+=(--setenv "$name" 1)
+    fi
+  done
+  if [[ -n "${QEMU_SONY_BACKUP_FILE:-}" ]]; then
+    [[ "$QEMU_SONY_BACKUP_FILE" == /* && "$QEMU_SONY_BACKUP_FILE" != *$'\n'* ]] || {
+      echo 'Invalid Backup fixture path' >&2; exit 2; }
+    pcidma_environment+=(--setenv QEMU_SONY_BACKUP_FILE "$QEMU_SONY_BACKUP_FILE")
+  fi
 fi
 if [[ "$rc_profile" == 1 ]]; then
   pcidma_environment+=(--setenv QEMU_SONY_RC 1)

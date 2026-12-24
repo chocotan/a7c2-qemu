@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import runpy
 import signal
 import struct
 import subprocess
@@ -36,6 +37,23 @@ def mailbox_line(mailbox=None):
     return ('OBS FUNCTIONAL_CAMERA_MAILBOX phys0=%#x nonce=%#x pid=%d ABI=%s version=1 pages=%s\n' %
             (value['phys0'], value['nonce'], value['pid'], PROFILE,
              ','.join(hex(page) for page in value['pages']))).encode()
+
+
+def memory_dtb(size):
+    """Minimal synthetic FDT with one memory node; no firmware/DTB input required."""
+    names = b'reg\0device_type\0'
+    def token(number, payload=b''):
+        return struct.pack('>I', number) + payload
+    def padded(raw):
+        return raw + bytes(-len(raw) & 3)
+    body = bytearray(token(1, b'\0\0\0\0'))
+    body += token(1, padded(b'memory@400000000\0'))
+    body += token(3, struct.pack('>II', 16, 0) + struct.pack('>QQ', 0x400000000, size))
+    body += token(3, struct.pack('>II', 7, 4) + b'memory\0\0')
+    body += token(2) + token(2) + token(9)
+    header = struct.pack('>10I', 0xd00dfeed, 56 + len(body) + len(names), 56, 56 + len(body),
+                         40, 17, 16, 0, len(names), len(body))
+    return header + bytes(16) + bytes(body) + names
 
 
 def fake_elf():
@@ -220,6 +238,20 @@ class ArtifactTests(unittest.TestCase):
             with mock.patch.object(runner, 'WRITEBACK_FLUSH_QEMU_SHA256', '0' * 64), \
                     self.assertRaisesRegex(ValueError, 'Writeback-flush profile'):
                 runner.validate_artifact(self.fixture.base, self.fixture.qemu)
+
+    def test_backup_writeback_candidate_requires_profile_and_pinned_receipt(self):
+        actual = runner.digest(self.fixture.qemu.read_bytes())
+        source = self.fixture.root / 'source'
+        source.mkdir()
+        (source / 'pci-hardware-build.json').write_text(json.dumps({
+            'binary_sha256': actual, 'pcidma_verified': False, 'capture_verified': False}))
+        with mock.patch.object(runner, 'BACKUP_WRITEBACK_QEMU_SHA256', actual), \
+                mock.patch.dict(runner.os.environ, {'QEMU_A7PF_WRITEBACK_FLUSH': '1'}):
+            with self.assertRaisesRegex(ValueError, 'Pinned Backup QEMU requires'):
+                runner.validate_artifact(self.fixture.base, self.fixture.qemu)
+            with mock.patch.dict(runner.os.environ, {'MENU_BACKUP_SYNC': 'virtual-primary-v1'}):
+                accepted = runner.validate_artifact(self.fixture.base, self.fixture.qemu)
+                self.assertEqual(accepted['qemu_sha256'], actual)
 
     def test_scope_candidate_needs_explicit_receipt_and_reports_actual_hash(self):
         actual = runner.digest(self.fixture.qemu.read_bytes())
@@ -497,6 +529,80 @@ class LifecycleTests(unittest.TestCase):
     def close_evidence(self, events):
         with mock.patch.object(runner.transport, 'read_receipts', return_value=events):
             return self.instance.before_close('sd-export')
+
+    def test_explicit_six_gib_layout_uses_actual_dtb_evidence(self):
+        raw = memory_dtb(0x180000000)
+        (self.run / 'virt.dtb').write_bytes(raw)
+        with mock.patch.dict(runner.os.environ, {'MENU_FUNCTIONAL_CAMERA_LAYOUT': 'high-ddr-6g-v1'}):
+            self.assertEqual(self.instance._layout_profile(), 'high-ddr-6g-v1')
+        evidence = json.loads((self.run / 'functional-camera-layout.json').read_text())
+        self.assertEqual(evidence['physical_end'], 0x580000000)
+        self.assertEqual(evidence['dtb_sha256'], runner.digest(raw))
+        with mock.patch.dict(runner.os.environ, {'MENU_FUNCTIONAL_CAMERA_LAYOUT': 'unknown'}):
+            self.instance.memory_layout_evidence = None
+            with self.assertRaises(ValueError):
+                self.instance._layout_profile()
+
+    def test_probe_symbols_reach_hdmi_binding_before_watcher_start(self):
+        symbols = {'__entry_task': 0xffffff8008661490, '__per_cpu_offset': 0xffffff8008687108}
+        source = 'ffffff8008661490 D __entry_task\nffffff8008687108 D __per_cpu_offset'
+        probe = runpy.run_path(str(HERE.parents[1] / 'report/2026-12-07-issue-2-input-stall/probe.py'))
+        self.assertEqual(probe['parse_kernel_symbols'](source), symbols)
+        tree = ast.parse((HERE.parents[1] / 'report/2026-12-07-issue-2-input-stall/probe.py').read_text())
+        drive = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == 'drive')
+        covered = next(node for node in drive.body if isinstance(node, ast.Try) and
+                       'before_close' in ast.unparse(node.finalbody))
+        self.assertIn('guest_input_ready', ast.unparse(covered.body))
+        self.assertIn('functional.start(proc)', ast.unparse(covered.body))
+        self.instance.kernel_symbols = dict(kernel_symbols=symbols, kernel_symbols_source=source)
+        self.assertIsNone(self.instance.model17c_identity)
+        binding = {'module_texts': {'upm': 1, 'osal_uipc': 2},
+                   'mailbox': {'phys': 0x558ed2000, 'nonce': 7, 'pid': 578}}
+        watch = mock.Mock()
+        watch.process.poll.return_value = None
+        (self.run / runner.GDB).touch()
+        with mock.patch.dict(runner.os.environ, {'MENU_FUNCTIONAL_CAMERA_LAYOUT': 'high-ddr-6g-v1'}), \
+                mock.patch.object(runner, 'parse_hdmi_mailbox', return_value=binding), \
+                mock.patch.object(self.instance, '_layout_profile', return_value='high-ddr-6g-v1'), \
+                mock.patch('hdmi_upm_watch.start', return_value=watch) as start:
+            self.instance._observe_hdmi(b'console')
+        mailbox = start.call_args.args[3]
+        self.assertEqual(mailbox['layout'], 'high-ddr-6g-v1')
+        self.assertEqual(mailbox['kernel_symbols'], symbols)
+        self.assertEqual(mailbox['kernel_symbols_source'], source)
+        self.assertIsNone(start.call_args.kwargs['model17c_runtime'])
+        self.assertIsNone(start.call_args.kwargs['seconds'])
+
+    def test_model17c_identity_path_does_not_add_probe_symbols(self):
+        identity = {'task_mm': 16, 'mm_pgd': 24}
+        self.instance.model17c_identity = identity
+        binding = {'module_texts': {'upm': 1, 'osal_uipc': 2},
+                   'mailbox': {'phys': 0x558ed2000, 'nonce': 7, 'pid': 578}}
+        watch = mock.Mock()
+        watch.process.poll.return_value = None
+        (self.run / runner.GDB).touch()
+        with mock.patch.dict(runner.os.environ, {'MENU_FUNCTIONAL_CAMERA_LAYOUT': 'high-ddr-6g-v1'}), \
+                mock.patch.object(runner, 'parse_hdmi_mailbox', return_value=binding), \
+                mock.patch.object(self.instance, '_layout_profile', return_value='high-ddr-6g-v1'), \
+                mock.patch('hdmi_upm_watch.start', return_value=watch) as start:
+            self.instance._observe_hdmi(b'console')
+        mailbox = start.call_args.args[3]
+        self.assertNotIn('kernel_symbols', mailbox)
+        self.assertNotIn('kernel_symbols_source', mailbox)
+        self.assertIs(start.call_args.kwargs['model17c_runtime'], identity)
+        self.assertEqual(start.call_args.kwargs['seconds'], 2700)
+
+    def test_hdmi_owned_config_rejects_dual_symbol_sources(self):
+        import hdmi_upm_watch
+        mailbox = {'phys': 0x558ed2000, 'nonce': 7, 'pid': 578,
+                   'kernel_symbols': {'__entry_task': 1, '__per_cpu_offset': 2},
+                   'kernel_symbols_source': 'fixture'}
+        with mock.patch.object(hdmi_upm_watch, 'RUNS', self.run.parent), \
+                mock.patch.object(hdmi_upm_watch, 'context', return_value={}), \
+                mock.patch.object(hdmi_upm_watch, 'model17c_binding', return_value={}), \
+                self.assertRaisesRegex(ValueError, 'either model17c or mailbox per-CPU symbols, not both'):
+            hdmi_upm_watch.owned_config(self.run, os.getpid(), {'upm': 1, 'osal_uipc': 2},
+                                        mailbox, model17c_runtime=object())
 
     def test_handoff_waits_before_start_and_uses_only_console_pages(self):
         (self.run / 'console.log').write_bytes(mailbox_line())

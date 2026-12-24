@@ -62,7 +62,10 @@ struct native_cp_ee_controls_diagnostic_snapshot {
  * values must never be replaced by zero or acknowledged here. All source
  * business/configuration/publication/generation/native/EE/frame/capture stay0.
  */
+struct cp_parameter_state;
 int native_cp_ee_controls_diagnostic_owner_init(void);
+/* Bind the existing caller-owned P image; 4072 writes only P+0x348/+0x349. */
+void native_cp_ee_controls_diagnostic_bind_parameter_state(struct cp_parameter_state *);
 int native_cp_ee_controls_diagnostic_dispatch(unsigned int, void *, const struct full_imaging_io *,
     const struct native_cp_ee_controls_diagnostic_guard *, int enabled, int *result);
 /* Also recognizes retained request/failed-allocation cleanup for real freeing. */

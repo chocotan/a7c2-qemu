@@ -1,8 +1,8 @@
 {
   "scope": "sole kernel public sender; UDATE, guarded Backup, IRQ-safe BB config receiver and one retained panel request; panel completion not implemented",
   "backup_default_off": true,
-  "size": 29048,
-  "sha256": "837342f6dd72361cee3e4dd1ffedbff1a7f4951e1f628defb37359c17a6334ec",
+  "size": 29720,
+  "sha256": "37082bbf20aba74c9c7e51dcb090b252f267d53f60d10b0dd822ef8fe10e4cf1",
   "imports": [
     "__memcpy_fromio",
     "_raw_spin_lock_irqsave",

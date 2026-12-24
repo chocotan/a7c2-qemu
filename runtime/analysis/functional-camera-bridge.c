@@ -9,6 +9,7 @@
 #include <limits.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <fcntl.h>
 #include <sys/mman.h>
@@ -119,7 +120,15 @@ static int overlaps(const void *a, size_t an, const void *b, size_t bn) {
 static void note(const char *tag, const char *text) {
     if (record_event) record_event(tag, text);
 }
+static uint64_t physical_ram_end(void) {
+    const char *profile = getenv("MENU_FUNCTIONAL_CAMERA_LAYOUT");
+    if (!profile || !*profile || !strcmp(profile, "high-ddr-5g-v1")) return RAM_END;
+    if (!strcmp(profile, "high-ddr-6g-v1")) return UINT64_C(0x580000000);
+    return 0; /* Unknown layouts fail closed; only an explicitly validated 6GiB DTB widens the window. */
+}
 static int physical_pages(uint64_t *out) {
+    const uint64_t ram_end = physical_ram_end();
+    if (!ram_end) return -ENOTSUP;
 #ifdef FCAM_HOST_TEST
     if (fcam_test_pagemap(mailbox, out)) return -errno;
 #else
@@ -139,7 +148,7 @@ static int physical_pages(uint64_t *out) {
     if (rc) return rc;
 #endif
     for (unsigned i = 0; i < FCAM_MAILBOX_PAGES; ++i) {
-        if (out[i] < RAM_FIRST || out[i] > RAM_END - FCAM_PAGE_BYTES || (out[i] & (FCAM_PAGE_BYTES - 1))) return -ERANGE;
+        if (out[i] < RAM_FIRST || out[i] > ram_end - FCAM_PAGE_BYTES || (out[i] & (FCAM_PAGE_BYTES - 1))) return -ERANGE;
         for (unsigned j = 0; j < i; ++j) if (out[i] == out[j]) return -EINVAL;
     }
     return 0;

@@ -542,12 +542,15 @@ def _qmp_transaction(proc,stream,name,arguments=None,*,send=None):
         stream.flush()
     else:
         if send(encoded)!=len(encoded):raise OSError('Short QMP descriptor command write')
-    for _ in range(1024):
+    events = 0
+    event_budget = 65536 if os.environ.get('MENU_FUNCTIONAL_CAMERA_LAYOUT') == 'high-ddr-6g-v1' else 1024
+    for _ in range(event_budget):
         raw=stream.readline(65537)
         proc._menu_qmp_last_raw=raw
         if isinstance(stream,QMPStrictStream):stream._check('frame')
         reply=_qmp_decode_frame(raw)
         if 'event' in reply and not any(key in reply for key in ('id','return','error')):
+            events += 1
             continue
         if reply.get('id')!=request_id or ('return' in reply)==('error' in reply):
             raise ValueError('QMP reply does not match the current request')
@@ -557,7 +560,7 @@ def _qmp_transaction(proc,stream,name,arguments=None,*,send=None):
         proc._menu_qmp_quit_acknowledged=name=='quit'
         del reply['id']
         return reply
-    raise RuntimeError('QMP event budget exceeded; no response received')
+    raise RuntimeError(f'QMP event budget exceeded; no response received after {events} events')
 
 
 def serial_command(proc, console, command, timeout=90, monitor=None,allow_faulted_cleanup=False):

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #define _GNU_SOURCE
 #include "cp-ee-controls-diagnostic.h"
+#include "cp-parameter-state.h"
 #include <assert.h>
 #include <stddef.h>
 #include <pthread.h>
@@ -20,7 +21,7 @@ struct packet { unsigned int owner,source,bytes;unsigned char body[48]; };
 static struct packet *packets[32];
 static unsigned char expected[3][CP_EE_CONTROLS_REQUEST_MAX];
 static void *request,*queued,*reused;
-static unsigned int current,allocations,sends,reserves,unreserves,ready_calls,held,logs;
+static unsigned int current,allocations,sends,reserves,unreserves,ready_calls,held,logs,parameter_commits;
 static _Atomic unsigned int frees;
 /* all13, samePID,302c,4073,402d,4014,4057 actual free pairs, each own waiter. */
 static int predecessors[7]={1,1,1,1,1,1,1};
@@ -33,6 +34,7 @@ static pthread_cond_t async_cond=PTHREAD_COND_INITIALIZER;
 static int entered,unblock;
 static const struct full_imaging_io io;
 static const struct native_cp_ee_controls_diagnostic_guard guard;
+static struct cp_parameter_state parameters;
 static long this_tid(void) { return syscall(SYS_gettid); }
 static struct native_cp_ee_controls_diagnostic_snapshot view(void) {
     struct native_cp_ee_controls_diagnostic_snapshot s;native_cp_ee_controls_diagnostic_snapshot(&s);
@@ -95,6 +97,7 @@ static int allocate(unsigned int owner,void **out,unsigned int bytes,unsigned in
 static void logger(const char *tag,const char *line) {
     struct native_cp_ee_controls_diagnostic_lease s=view().leases[current];logs++;
     assert(strstr(tag,"NATIVE_CP_EE_DIAGNOSTIC_")==tag);
+    if(strstr(tag,"4072_PARAMETER_COMMIT"))parameter_commits++;
     assert(strstr(line,"diagnostic_only=1 virtual_padding=1 business_applied=0 source_dependencies_closed=0 configured=0 published=0 generation=0 native_cp=0 EE=0 frame=0 capture=0"));
     if(s.oneway)assert(strstr(line,"reply=none freed_reply=none"));
     if(!s.faults && s.requests)assert(s.oneway?frees>0:sends>0);
@@ -170,8 +173,11 @@ static void check_clean(unsigned int index) {
     assert(s.virtual_field_mask==(index==0?15u:index==1?3u:0u));
     assert(s.virtual_fields_consumed==s.virtual_field_mask && s.virtual_fields_readback==(index!=2));
     for(unsigned int n=0;n<(index==0?4u:index==1?2u:0u);n++)assert(s.virtual_fields[n]==expected[index][8+n] && s.virtual_readback[n]==s.virtual_fields[n]);
-    if(index==1)assert(s.oneway_consumed && !s.reply_freed && !s.ap_consumed && !s.queued && !s.waiter_tid && !s.destination);
-    else {
+    if(index==1) {
+        assert(s.oneway_consumed && !s.reply_freed && !s.ap_consumed && !s.queued && !s.waiter_tid && !s.destination);
+        unsigned char fields[2];assert(!cp_parameter_state_read(&parameters,CP_PARAMETER_EE_ONEWAY_OFFSET,fields,2));
+        assert(fields[0]==expected[index][8] && fields[1]==expected[index][9]);
+    } else {
         assert(s.queued && s.reply_freed && s.ap_consumed && !s.oneway_consumed && s.waiter_tid==s.sender_tid);
         assert(s.reply_free_destination==FULL_IMAGING_AP && s.reply_free_source==NATIVE_CP_EE_CONTROLS_SID && s.reply_free_bytes==12);
         assert(!memcmp(s.freed_reply_wire,s.reply_wire,12));
@@ -202,7 +208,11 @@ static void fork_test(void *owned) {
 int main(int argc,char **argv) {
     assert(argc==3 && !strcmp(FULL_CP_EE_DIAGNOSTIC_PROFILE,"diagnostic-cp-ee-controls-v1"));
     unsigned int index=(unsigned int)strtoul(argv[1],NULL,10);assert(index<3);const char *test=argv[2];
-    if(strcmp(test,"preinit"))assert(!native_cp_ee_controls_diagnostic_owner_init());
+    if(strcmp(test,"preinit")) {
+        assert(!native_cp_ee_controls_diagnostic_owner_init());
+        assert(!cp_parameter_state_init(&parameters,true));
+        native_cp_ee_controls_diagnostic_bind_parameter_state(&parameters);
+    }
     if(!strcmp(test,"sequence") || !strcmp(test,"sequence-inline") || !strcmp(test,"sequence-thread")) {
         inline_free=!strcmp(test,"sequence-inline");
         for(unsigned int i=0;i<3;i++) {
@@ -265,6 +275,37 @@ int main(int argc,char **argv) {
             assert(!memcmp(request,copy,24));
         }
         assert_refused(index);assert(!allocations && !sends && !frees && !logs && !reserves);goto done;
+    }
+    if(!strcmp(test,"parameter-errors")) {
+        assert(index==1);
+        packet(request)->source=NATIVE_CP_EE_CONTROLS_SID;
+        assert(dispatch(&guard)==CP_EE_CONTROLS_SOURCE_BLOCKED);
+        struct cp_parameter_ee_oneway_readback out={0};
+        assert(cp_parameter_state_read(&parameters,CP_PARAMETER_EE_ONEWAY_OFFSET,out.fields,2)==-ENODATA);
+        destroy(request);
+        make_request(1);packet(request)->bytes=11;
+        assert(dispatch(&guard)==CP_EE_CONTROLS_SOURCE_BLOCKED);
+        assert(cp_parameter_state_read(&parameters,CP_PARAMETER_EE_ONEWAY_OFFSET,out.fields,2)==-ENODATA);
+        destroy(request);
+        make_request(1);struct cp_parameter_state before=parameters;
+        cp_parameter_state_ee_oneway_test_mismatch=1;
+        assert(cp_parameter_state_consume_ee_oneway(&parameters,FULL_IMAGING_AP,NATIVE_CP_EE_CONTROLS_SID,request,12,&out)==-EIO);
+        cp_parameter_state_ee_oneway_test_mismatch=0;
+        assert(!memcmp(&before,&parameters,sizeof before) && !out.config_consumed);
+        destroy(request);
+        make_request(1);
+        parameters.bytes[CP_PARAMETER_EE_ONEWAY_OFFSET]=0x5a;
+        parameters.bytes[CP_PARAMETER_EE_ONEWAY_OFFSET+1]=0xa5;
+        parameters.known_mask[CP_PARAMETER_EE_ONEWAY_OFFSET/8u]|=CP_PARAMETER_EE_ONEWAY_KNOWN_MASK;
+        before=parameters;out=(struct cp_parameter_ee_oneway_readback){0};
+        unsigned int commits_before=parameter_commits;lose_guard=1;
+        assert(dispatch(&guard)==CP_EE_CONTROLS_SOURCE_BLOCKED);
+        lose_guard=0;predecessors[4]=1;
+        assert(!memcmp(&before,&parameters,sizeof before));
+        assert(!out.config_consumed && !out.known_mask && !out.fields[0] && !out.fields[1]);
+        assert(parameter_commits==commits_before);
+        assert(view().leases[1].faults && !view().leases[1].requests && !view().leases[1].oneway_consumed);
+        destroy(request);goto done;
     }
     if(!strcmp(test,"all-bad-lengths")) {
         for(unsigned int bytes=0;bytes<=CP_EE_CONTROLS_REQUEST_MAX+1;bytes++)if(bytes!=sizes[index]) {

@@ -6,6 +6,7 @@
 #endif
 #include "functional-camera-control.c"
 #include "cp-ee-controls-diagnostic.h"
+#include "cp-parameter-state.h"
 #include "../../../report/functional-camera-core/functional-camera-core.h"
 #include "../functional-still-format-abi.h"
 #include <assert.h>
@@ -26,6 +27,7 @@ static struct native_functional_camera_ou_crank_context ou_context;
 static struct native_cp_ee_controls_diagnostic_snapshot ou_strict;
 static const struct full_imaging_io ou_io;
 static const struct native_cp_state_publication_guard ou_guard;
+static struct cp_parameter_state test_parameters;
 static const uint64_t ou_instance = UINT64_C(0x40722390030001);
 static int ou_is(const char *s) { return !strcmp(ou_case, s); }
 static int ou_index(const char *prefix) {
@@ -294,6 +296,8 @@ int main(int argc, char **argv) {
     assert(!native_functional_camera_control_owner_init()); assert(!native_functional_camera_parameter_owner_init());
     assert(!native_functional_camera_crank_owner_init()); assert(!native_functional_camera_movie_format_owner_init());
     assert(!functional_startup_control_owner_init()); assert(!native_cp_ee_controls_diagnostic_owner_init());
+    assert(!cp_parameter_state_init(&test_parameters,true));
+    native_cp_ee_controls_diagnostic_bind_parameter_state(&test_parameters);
     assert(!native_functional_camera_ou_crank_owner_init()); assert(native_functional_camera_ou_crank_owner_init() == -EALREADY);
     const struct native_cp_ee_controls_diagnostic_guard strict_guard = {ou_reserve, ou_unreserve, ou_predecessors};
     int rc = 123; void *q = ou_request(0x409d, 12, 0x80000026);
@@ -451,6 +455,7 @@ void functional_startup_control_snapshot(struct functional_startup_control_snaps
 #include "functional-camera-control.c"
 #include "cp-ee-controls-diagnostic.h"
 #include "cp-movie-format-diagnostic.h"
+#include "cp-parameter-state.h"
 #include "../../../report/functional-camera-core/functional-camera-core.h"
 #include <assert.h>
 #include <stdlib.h>
@@ -468,6 +473,7 @@ static uint64_t mf_ticket, mf_request_ticket;
 static unsigned int mf_states, mf_models, mf_allocations, mf_sends, mf_frees, mf_ready_calls;
 static int mf_held, mf_testing, mf_strict_setup, mf_reentered, mf_fail_request, mf_fail_reply;
 static struct native_cp_ee_controls_diagnostic_snapshot mf_strict_saved;
+static struct cp_parameter_state test_parameters;
 static struct native_cp_movie_format_diagnostic_snapshot mf_strict_movie;
 static struct native_functional_camera_movie_format_context mf_context;
 static const struct full_imaging_io mf_io;
@@ -806,6 +812,8 @@ int main(int argc, char **argv) {
     assert(!native_functional_camera_crank_owner_init());
     assert(!native_functional_camera_movie_format_owner_init()); assert(native_functional_camera_movie_format_owner_init() == -EALREADY);
     assert(!native_cp_ee_controls_diagnostic_owner_init()); assert(!native_cp_movie_format_diagnostic_owner_init());
+    assert(!cp_parameter_state_init(&test_parameters,true));
+    native_cp_ee_controls_diagnostic_bind_parameter_state(&test_parameters);
     pthread_t thread; assert(!pthread_create(&thread, NULL, mf_strict_boot, NULL)); assert(!pthread_join(thread, NULL));
     native_cp_ee_controls_diagnostic_snapshot(&mf_strict_saved);
     native_cp_movie_format_diagnostic_snapshot(&mf_strict_movie);
@@ -1039,6 +1047,7 @@ int main(int argc, char **argv) {
 #endif
 #include "functional-camera-control.c"
 #include "cp-ee-controls-diagnostic.h"
+#include "cp-parameter-state.h"
 #include "../../../report/functional-camera-core/functional-camera-core.h"
 #include <assert.h>
 #include <stdlib.h>
@@ -1049,6 +1058,7 @@ int main(int argc, char **argv) {
  * frees deterministically and allow deliberate successful allocation reuse. */
 struct kr_packet { unsigned int source, bytes, capacity, live; unsigned char body[]; };
 static struct kr_packet *kr_packets[96];
+static struct cp_parameter_state test_parameters;
 static struct fcam_model *kr_model;
 static const char *kr_case;
 static void *kr_active, *kr_ack, *kr_notice, *kr_reply, *kr_saved_bank_pointer;
@@ -1353,6 +1363,8 @@ int main(int argc, char **argv) {
     assert(!native_functional_camera_control_owner_init()); assert(!native_functional_camera_parameter_owner_init());
     assert(!native_functional_camera_crank_owner_init()); assert(native_functional_camera_crank_owner_init() == -EALREADY);
     assert(!native_cp_ee_controls_diagnostic_owner_init());
+    assert(!cp_parameter_state_init(&test_parameters,true));
+    native_cp_ee_controls_diagnostic_bind_parameter_state(&test_parameters);
     pthread_t thread; assert(!pthread_create(&thread, NULL, kr_strict_boot, NULL)); assert(!pthread_join(thread, NULL));
     native_cp_ee_controls_diagnostic_snapshot(&kr_strict_saved);
     assert(kr_strict_saved.leases[0].attempts == 1 && kr_strict_saved.leases[0].requests == 1 && kr_strict_saved.leases[0].clean_completion);

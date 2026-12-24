@@ -116,6 +116,14 @@ def guest_environment(host):
         if name in allowed and name.startswith('MENU_'):
             need(isinstance(value,str) and re.fullmatch(r'[A-Za-z0-9_./,:=+@-]*',value) is not None,'Unsafe cold guest option: '+name)
             selected[name]=value
+    if host.get('MENU_ISSUE4_SEM_TRACE') is not None:
+        value=host['MENU_ISSUE4_SEM_TRACE']
+        need(value=='1','Unknown issue4 semaphore trace profile')
+        selected['MENU_ISSUE4_SEM_TRACE']=value
+    if host.get('MENU_LENS_POSITION') is not None:
+        value=host['MENU_LENS_POSITION']
+        need(value=='virtual-unavailable-v1','Unknown lens-position profile')
+        selected['MENU_LENS_POSITION']=value
     if host.get('A7C2_VIRTUAL_LENS_HUD')=='0':
         selected['MENU_VIRTUAL_LENS_HUD']='0'
     if host.get('A7C2_AUTO_WAKE')=='0':
@@ -526,6 +534,18 @@ def stage_cp_transport(payload):
     return {target.name:target}
 
 
+def stage_adf_public_config(payload,host):
+    if host.get('MENU_ADF_PROC_PATH')!='virtual-source7-idle-v1':return {}
+    from backup_profile import SEED_SHA
+    source=ANALYSIS/'menu-root/seed-backup.bin'
+    need(source.is_file() and not source.is_symlink() and sha(source)==SEED_SHA,
+         'ADF public configuration seed identity differs')
+    target=Path(payload)/'seed-backup.bin'
+    shutil.copyfile(source,target);target.chmod(0o600)
+    need(sha(target)==SEED_SHA,'ADF public configuration copy readback differs')
+    return {target.name:target}
+
+
 def prepare(instance,output,host_environment):
     from usb_scheduler import runtime_preflight
     runtime_preflight(host_environment)
@@ -577,6 +597,7 @@ def prepare(instance,output,host_environment):
                     need(sha(path)==sha(target),'Cold helper copy differs')
                 helpers[relative]=target
         helpers.update(stage_cp_transport(payload))
+        adf_public_config=stage_adf_public_config(payload,host_environment)
         for name,source in (('audit',audit),('bootin-wrapper',SOURCE/'bootin.sh')):
             if source!=payload/name:shutil.copyfile(source,payload/name)
             (payload/name).chmod(0o755);helpers[name]=payload/name
@@ -630,7 +651,9 @@ def prepare(instance,output,host_environment):
             before.write_bytes(raw_p7_before)
         adapted=output/'p7.ext2';adapted.write_bytes(raw_p7_before)
         empty=payload/'image_mmca';empty.write_bytes(b'');empty.chmod(0o600)
-        p7proof=_patch(adapted,work,{'/sbin/insmod':SOURCE/'insmod.sh','/sbin/freeramdisk':freeram,'/image_mmca':empty},[('/simulation','/dev/qemu-simulation')],verify_sha=verify_sha)
+        p7_files={'/sbin/insmod':SOURCE/'insmod.sh','/sbin/freeramdisk':freeram,'/image_mmca':empty}
+        if adf_public_config:p7_files['/seed-backup.bin']=adf_public_config['seed-backup.bin']
+        p7proof=_patch(adapted,work,p7_files,[('/simulation','/dev/qemu-simulation')],verify_sha=verify_sha)
         raw=adapted.read_bytes();need(len(raw)==p7['bytes'],'Derived p7 capacity changed');need(os.pwrite(leased['fd'],raw,p7['offset'])==len(raw),'Short p7 write');os.fsync(leased['fd'])
         if verify_sha:
             need(disk.hashed(leased['fd'],p7['offset'],p7['bytes'])==sha(adapted),'Derived p7 disk readback differs')

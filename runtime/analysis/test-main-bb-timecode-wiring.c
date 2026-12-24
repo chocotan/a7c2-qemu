@@ -33,8 +33,17 @@ static void *fixture_caller;
 static const char *fixture_module="/lab/appFw.so";
 static unsigned long fixture_module_base=0x10000000UL;
 static int fixture_dladdr_ok=1,ou_chain_ready=1;
+static _Thread_local unsigned int functional_bb_timecode_dispatch_command;
+static _Thread_local unsigned int functional_bb_timecode_episode_guard_passed;
+static int functional_bb_timecode_wake_episode_pid;
+static unsigned int functional_bb_timecode_wake_episode_generation;
+static int invalidate_episode_on_allocate;
+static unsigned int vcmos_wake_in_progress;
 static struct native_functional_camera_ou_crank_snapshot ou;
 static struct native_functional_camera_control_snapshot control;
+static struct native_functional_camera_parameter_snapshot bank;
+static struct native_functional_camera_crank_snapshot crank;
+static struct native_functional_camera_movie_format_snapshot movie;
 static struct full_bb_set_mode_snapshot bb;
 static int resource_rc,resource_calls,resource_held,resource_releases,last_resource;
 static int raw_calls,raw_rc,raw_errno=ENOTTY,raw_null,request_frees,reply_frees,other_frees;
@@ -88,7 +97,14 @@ static unsigned int size_api(void *p){return metadata(p)->bytes;}
 static unsigned int source_api(void *p){return metadata(p)->source;}
 static void set_source_api(void *p,unsigned int source){metadata(p)->source=source;}
 static int raw_allocate(unsigned int id,void **out,unsigned int bytes,unsigned int count){
- (void)id;(void)bytes;(void)count;raw_calls++;if(out)*out=raw_null?NULL:raw_pointer;errno=raw_errno;return raw_rc;
+ (void)id;(void)bytes;(void)count;raw_calls++;
+ if(invalidate_episode_on_allocate){
+  invalidate_episode_on_allocate=0;functional_bb_timecode_wake_episode_pid=0;
+  functional_bb_timecode_wake_episode_generation++;
+ }
+ if(out)*out=raw_null?NULL:raw_pointer;
+ errno=raw_errno;
+ return raw_rc;
 }
 static int raw_free(unsigned int id,void *p){
  assert(id && p);
@@ -132,6 +148,9 @@ static void full_vef_resources_unlock(void){assert(resource_held);resource_held=
 static int functional_cp_ou_crank_control_predecessors_ready(void){return ou_chain_ready;}
 void native_functional_camera_ou_crank_snapshot(struct native_functional_camera_ou_crank_snapshot *out){*out=ou;}
 void native_functional_camera_control_snapshot(struct native_functional_camera_control_snapshot *out){*out=control;}
+void native_functional_camera_parameter_snapshot(struct native_functional_camera_parameter_snapshot *out){*out=bank;}
+void native_functional_camera_crank_snapshot(struct native_functional_camera_crank_snapshot *out){*out=crank;}
+void native_functional_camera_movie_format_snapshot(struct native_functional_camera_movie_format_snapshot *out){*out=movie;}
 void full_bb_set_mode_snapshot(struct full_bb_set_mode_snapshot *out){*out=bb;}
 int full_bb_set_mode_release_reply(unsigned int id,void *p,int (*release)(unsigned int,void *),
  void (*logger)(const char *,const char *),int *result){
@@ -328,6 +347,57 @@ static void check_resource_predecessors(void){
   *errors[i]=-EIO;assert(!functional_bb_timecode_predecessors_ready());*errors[i]=0;
  }
  ou.receipt[0]^=1;assert(!functional_bb_timecode_predecessors_ready());ou=original;
+ struct full_bb_set_mode_snapshot bb_original=bb;
+ struct native_functional_camera_control_snapshot control_original=control;
+ ou=(struct native_functional_camera_ou_crank_snapshot){0};
+ bb.operation_mode_valid=1;bb.operation_mode=0;
+ control.owner_pid=getpid();control.initialized=control.functional_model=control.model_initialized=1;
+ control.business_ready=control.start_complete=control.mode1_complete=control.mode_complete=1;
+ control.notification_ap_consumed=1;functional_bb_timecode_dispatch_command=0x0401;
+ functional_bb_timecode_episode_guard_passed=0;vcmos_wake_in_progress=0;
+ functional_bb_timecode_wake_episode_generation=7;functional_bb_timecode_wake_episode_pid=getpid();
+ assert(functional_bb_timecode_predecessors_ready()==1);
+ assert(functional_bb_timecode_wake_episode_pid==0 && functional_bb_timecode_episode_guard_passed==7);
+ assert(functional_bb_timecode_predecessors_ready()==1);
+ functional_bb_timecode_wake_episode_generation++;functional_bb_timecode_wake_episode_pid=0;
+ assert(!functional_bb_timecode_predecessors_ready());
+ functional_bb_timecode_episode_guard_passed=0;
+ assert(!functional_bb_timecode_predecessors_ready());
+ functional_bb_timecode_wake_episode_generation++;functional_bb_timecode_wake_episode_pid=getpid();
+ assert(functional_bb_timecode_predecessors_ready()==1);
+ functional_bb_timecode_wake_episode_generation++;functional_bb_timecode_wake_episode_pid=getpid();
+ assert(!functional_bb_timecode_predecessors_ready());
+ functional_bb_timecode_episode_guard_passed=0;
+ assert(functional_bb_timecode_predecessors_ready()==1);
+ functional_bb_timecode_episode_guard_passed=0;
+ assert(!functional_bb_timecode_predecessors_ready());
+ functional_bb_timecode_wake_episode_pid=getpid();control.business_ready=0;
+ assert(!functional_bb_timecode_predecessors_ready() && functional_bb_timecode_wake_episode_pid==0);control.business_ready=1;
+ functional_bb_timecode_wake_episode_pid=getpid();control.owner_pid++;
+ assert(!functional_bb_timecode_predecessors_ready() && functional_bb_timecode_wake_episode_pid==0);control.owner_pid--;
+ functional_bb_timecode_wake_episode_pid=getpid();control.faults=1;
+ assert(!functional_bb_timecode_predecessors_ready() && functional_bb_timecode_wake_episode_pid==0);control.faults=0;
+ functional_bb_timecode_wake_episode_pid=getpid();movie.model_called=1;
+ assert(!functional_bb_timecode_predecessors_ready() && functional_bb_timecode_wake_episode_pid==0);
+ movie.model_called=0;movie.faults=1;functional_bb_timecode_wake_episode_pid=getpid();
+ assert(!functional_bb_timecode_predecessors_ready() && functional_bb_timecode_wake_episode_pid==0);movie.faults=0;
+ functional_bb_timecode_dispatch_command=0x0400;functional_bb_timecode_wake_episode_pid=getpid();
+ assert(!functional_bb_timecode_predecessors_ready() && functional_bb_timecode_wake_episode_pid==0);
+ functional_bb_timecode_dispatch_command=0x0401;functional_bb_timecode_wake_episode_pid=getpid()+1;
+ assert(!functional_bb_timecode_predecessors_ready() && functional_bb_timecode_wake_episode_pid==getpid()+1);
+ functional_bb_timecode_wake_episode_pid=0;vcmos_wake_in_progress=1;
+ assert(!functional_bb_timecode_predecessors_ready());vcmos_wake_in_progress=0;
+ functional_bb_timecode_wake_episode_pid=getpid();ou.busy=1;
+ assert(!functional_bb_timecode_predecessors_ready() && functional_bb_timecode_wake_episode_pid==0);
+ ou=(struct native_functional_camera_ou_crank_snapshot){0};ou.model_called=1;
+ functional_bb_timecode_wake_episode_pid=getpid();
+ assert(!functional_bb_timecode_predecessors_ready() && functional_bb_timecode_wake_episode_pid==0);
+ ou=(struct native_functional_camera_ou_crank_snapshot){0};bb.operation_mode=1;
+ functional_bb_timecode_wake_episode_pid=getpid();
+ assert(!functional_bb_timecode_predecessors_ready() && functional_bb_timecode_wake_episode_pid==0);
+ ou=original;bb=bb_original;control=control_original;
+ functional_bb_timecode_dispatch_command=0;functional_bb_timecode_episode_guard_passed=0;
+ functional_bb_timecode_wake_episode_pid=0;vcmos_wake_in_progress=0;
  bb.ap_consumed=0;assert(!functional_bb_timecode_predecessors_ready());bb.ap_consumed=1;
  assert(functional_bb_timecode_predecessors_ready()==1 && !snapshot().applications);
  /* Real route + real owner must propagate reserve refusal without taking request ownership. */
@@ -336,6 +406,28 @@ static void check_resource_predecessors(void){
  resource_rc=0;ou.complete=0;
  assert(actual_send(FULL_BB_TIMECODE_CONTROL_CP,request.wire)==-ENODATA);
  assert(!raw_calls && !request_frees && !send_calls && !resource_held && !snapshot().applications);
+}
+static void check_wake_episode(void){
+ ou=(struct native_functional_camera_ou_crank_snapshot){0};
+ bank=(struct native_functional_camera_parameter_snapshot){0};
+ crank=(struct native_functional_camera_crank_snapshot){0};
+ movie=(struct native_functional_camera_movie_format_snapshot){0};
+ bb.operation_mode_valid=1;bb.operation_mode=0;
+ control.owner_pid=getpid();control.initialized=control.functional_model=control.model_initialized=1;
+ control.business_ready=control.start_complete=control.mode1_complete=control.mode_complete=1;
+ control.notification_ap_consumed=1;vcmos_wake_in_progress=0;
+ functional_bb_timecode_wake_episode_generation=1;functional_bb_timecode_wake_episode_pid=getpid();
+ dispatch_one();
+ assert(functional_bb_timecode_wake_episode_pid==0 && !functional_bb_timecode_episode_guard_passed);
+ finish_one();
+ int allocations=raw_calls,sends=send_calls;
+ assert(actual_send(FULL_BB_TIMECODE_CONTROL_CP,request.wire)==-ENODATA);
+ assert(raw_calls==allocations && send_calls==sends && !snapshot().busy && snapshot().applications==1);
+ functional_bb_timecode_wake_episode_generation++;functional_bb_timecode_wake_episode_pid=getpid();
+ invalidate_episode_on_allocate=1;
+ assert(actual_send(FULL_BB_TIMECODE_CONTROL_CP,request.wire)==-ENODATA);
+ assert(send_calls==sends && !functional_bb_timecode_episode_guard_passed &&
+    !functional_bb_timecode_wake_episode_pid && !snapshot().busy && snapshot().applications==1);
 }
 static void check_shared_guard(void){
  assert(!actual_timecode_shared_guard(36) && !actual_timecode_shared_guard(37));
@@ -419,6 +511,7 @@ int main(int argc,char **argv){
   else if(!strcmp(argv[1],"allocator-return"))check_allocator_return();
   else if(!strcmp(argv[1],"allocator-live-alias"))check_allocator_live_alias();
   else if(!strcmp(argv[1],"shared-guard"))check_shared_guard();
+  else if(!strcmp(argv[1],"wake-episode"))check_wake_episode();
   else {assert(!strcmp(argv[1],"resource-predecessors"));check_resource_predecessors();}
  }
  assert(!resource_held);

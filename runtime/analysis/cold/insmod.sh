@@ -1,4 +1,6 @@
 #!/bin/busybox sh
+backup_profile=
+[ ! -r /dev/qemu-simulation/backup-profile ] || read -r backup_profile < /dev/qemu-simulation/backup-profile
 module=$1
 name=${module##*/}; name=${name%.ko}
 shift
@@ -13,6 +15,8 @@ case "$module" in
             /simulation/persistent-apply-test || exit 78
             /simulation/install-settings.sh || exit 79
             [ ! -r /simulation/environment.sh ] || . /simulation/environment.sh || exit 1
+            printf '%s\n' "${MENU_BACKUP_SYNC:-}" > /dev/qemu-simulation/backup-profile || exit 1
+            backup_profile=${MENU_BACKUP_SYNC:-}
             if [ "${PRODUCT_COLD_SKIP_SHA:-0}" != 1 ]; then
                 /usr/bin/openssl dgst -sha256 /sbin/init2 /sbin/initrc/setup_rootfs /usr/bin/bootin.elf /usr/bin/im.elf /usr/lib/appFw.so || exit 1
                 /bin/busybox sh /simulation/verify-originals.sh || exit 78
@@ -63,11 +67,21 @@ case "$name" in
     osal_uipc)
         /bin/busybox insmod "$module" "$@"; rc=$?
         if [ "$rc" = 0 ]; then
-            /bin/busybox insmod /simulation/sony_virtual_cp_transport.ko || exit 78
-            /bin/busybox grep -q '^sony_virtual_cp_transport ' /proc/modules || exit 78
+            transport_module=sony_virtual_cp_transport
+            backup_arg=
+            if [ "$backup_profile" = virtual-primary-v1 ]; then
+                transport_module=sony_udate_distribution
+                backup_arg=backup_model=1
+            fi
+            /bin/busybox insmod "/simulation/$transport_module.ko" $backup_arg || exit 78
+            /bin/busybox grep -q "^$transport_module " /proc/modules || exit 78
             printf 'virtual-cp-notifications-v1\n' > /dev/qemu-simulation/cp-transport-ready || exit 78
         fi;;
     devno|dma330|osal_utm|utimer|osal_ulogio|ioexp|indctr|udate|stream|stream2|dmm|kikilog|upm|grm_ma)
+        /bin/busybox insmod "$module" "$@"; rc=$?;;
+    pci_ep_cp|pcieatu|pcie-if)
+        [ "$backup_profile" = virtual-primary-v1 ] || {
+            echo "PRODUCT_COLD_MODULE_REFUSED name=$name reason=backup-profile-disabled result=78"; exit 78; }
         /bin/busybox insmod "$module" "$@"; rc=$?;;
     usb_portMonitor|usbg_sen|usb_extcmd)
         [ -r /simulation/environment.sh ] || exit 78

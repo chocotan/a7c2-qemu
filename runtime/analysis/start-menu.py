@@ -185,11 +185,15 @@ def profile_environment(current, menu_key=False, natural_boot=False):
         raise ValueError('A7C2_CP_CAPTURE_FORMAT requires the exact profile and guarded CP notification mode0 predecessor')
     functional_camera = current.get('A7C2_FUNCTIONAL_CAMERA', '')
     functional_guest = current.get('MENU_FUNCTIONAL_CAMERA', '')
+    functional_layout = current.get('MENU_FUNCTIONAL_CAMERA_LAYOUT', '')
     if (functional_camera not in ('', FUNCTIONAL_CAMERA_PROFILE) or
             functional_guest not in ('', functional_camera) or
             (functional_camera and (not natural_boot or (not directory_sd and not ram_media) or
              cp_capture_format != FULL_CP_OWNED_STATE_PROFILE))):
         raise ValueError('A7C2_FUNCTIONAL_CAMERA requires the exact functional profile, natural guarded media boot and owned-state predecessor')
+    if (functional_layout not in ('', 'high-ddr-5g-v1', 'high-ddr-6g-v1') or
+            (functional_layout and not functional_camera)):
+        raise ValueError('MENU_FUNCTIONAL_CAMERA_LAYOUT requires the exact functional profile and validated final DTB')
     if current.get('A7C2_BACKUP_BUILD') and not backup_sync:
         raise ValueError('A7C2_BACKUP_BUILD requires the explicit Backup profile')
     if directory_sd:
@@ -309,6 +313,8 @@ def profile_environment(current, menu_key=False, natural_boot=False):
         if functional_camera:
             env.update(MENU_FUNCTIONAL_CAMERA=functional_camera,
                        MENU_JPEG_REQUEST_TRACE='1', A7C2_FSYS_ASYNC_OBSERVE='1')
+            if functional_layout:
+                env['MENU_FUNCTIONAL_CAMERA_LAYOUT'] = functional_layout
         # Single-slot diagnostic: keep the RM1 mapping opt-in and explicit
         # instead of silently inheriting other research switches.
         if current.get('MENU_RM_SLOT1')=='1':env['MENU_RM_SLOT1']='1'

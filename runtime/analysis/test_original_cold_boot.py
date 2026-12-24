@@ -577,15 +577,47 @@ def test_final_bootin_gate_refuses_ignored_transport_load_failure(tmp_path):
     script=tmp_path/'gate.sh'
     script.write_text(guard.replace('/dev/qemu-simulation',str(guest)).replace('/proc/modules',str(modules))
                       .replace('/bin/busybox grep','grep')+'printf "AP_ADMITTED\\n"\n')
-    marker=guest/'cp-transport-ready'
-    for value,loaded,expected in ((None,False,78),('virtual-cp-notifications-v1',False,78),
-                                  ('wrong-profile',True,78),('virtual-cp-notifications-v1',True,0)):
+    marker=guest/'cp-transport-ready';backup=guest/'backup-profile'
+    cases=((None,'',None,78),('virtual-cp-notifications-v1','',None,78),
+           ('wrong-profile','','sony_virtual_cp_transport',78),
+           ('virtual-cp-notifications-v1','','sony_virtual_cp_transport',0),
+           ('virtual-cp-notifications-v1','','sony_udate_distribution',78),
+           ('virtual-cp-notifications-v1','virtual-primary-v1','sony_udate_distribution',0),
+           ('virtual-cp-notifications-v1','virtual-primary-v1','sony_virtual_cp_transport',78),
+           ('virtual-cp-notifications-v1','virtual-primary-v1',None,78))
+    for value,backup_profile,loaded,expected in cases:
         if value is not None:marker.write_text(value+'\n')
-        modules.write_text('sony_virtual_cp_transport 20480 0 [permanent], Live 0x1000 (O)\n' if loaded else '')
+        backup.write_text(backup_profile+'\n')
+        modules.write_text('' if loaded is None else loaded+' 20480 0 [permanent], Live 0x1000 (O)\n')
         result=subprocess.run(['sh',str(script)],capture_output=True,text=True)
         assert result.returncode==expected,result.stderr
         assert ('AP_ADMITTED' in result.stdout)==(expected==0)
     shim=(cold.SOURCE/'insmod.sh').read_text()
     block=shim.split('    osal_uipc)',1)[1].split(';;',1)[0]
-    assert block.index('insmod "$module"')<block.index('insmod /simulation/sony_virtual_cp_transport.ko')
-    assert block.index('insmod /simulation/sony_virtual_cp_transport.ko')<block.index('cp-transport-ready')
+    assert 'transport_module=sony_virtual_cp_transport' in block
+    assert 'transport_module=sony_udate_distribution' in block
+    assert block.index('insmod "$module"')<block.index('insmod "/simulation/$transport_module.ko"')
+    assert block.index('insmod "/simulation/$transport_module.ko"')<block.index('cp-transport-ready')
+
+
+def test_lens_position_profile_is_explicit_and_validated():
+    enabled=cold.guest_environment({'MENU_LENS_POSITION':'virtual-unavailable-v1'})
+    assert enabled['MENU_LENS_POSITION']=='virtual-unavailable-v1'
+    assert 'MENU_LENS_POSITION' not in cold.guest_environment({})
+    with pytest.raises(ValueError,match='lens-position'):
+        cold.guest_environment({'MENU_LENS_POSITION':'invalid'})
+
+
+def test_adf_public_seed_is_staged_only_for_the_explicit_profile(tmp_path,monkeypatch):
+    analysis=tmp_path/'analysis';source=analysis/'menu-root/seed-backup.bin'
+    source.parent.mkdir(parents=True);source.write_bytes(b'synthetic pinned Backup seed')
+    monkeypatch.setattr(cold,'ANALYSIS',analysis)
+    import backup_profile
+    monkeypatch.setattr(backup_profile,'SEED_SHA',hashlib.sha256(source.read_bytes()).hexdigest())
+    assert cold.stage_adf_public_config(tmp_path,{})=={}
+    staged=cold.stage_adf_public_config(tmp_path,{'MENU_ADF_PROC_PATH':'virtual-source7-idle-v1'})
+    target=staged['seed-backup.bin']
+    assert target.read_bytes()==source.read_bytes()
+    assert hashlib.sha256(target.read_bytes()).hexdigest()==backup_profile.SEED_SHA
+    assert "p7_files['/seed-backup.bin']" in inspect.getsource(cold.prepare)
+    assert 'ln -s /simulation/seed-backup.bin /seed-backup.bin' not in (cold.SOURCE/'bootin.sh').read_text()

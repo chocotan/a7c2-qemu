@@ -16,7 +16,7 @@ CASES = (
     'success', 'input-rejections', 'receive-failure', 'receive-metadata',
     'receive-thread', 'allocator-reuse', 'allocator-return',
     'allocator-live-alias', 'resource-predecessors', 'shared-guard', 'constructor',
-    'preset-pair', 'preset-audit-rejections',
+    'preset-pair', 'preset-audit-rejections', 'wake-episode',
 )
 
 

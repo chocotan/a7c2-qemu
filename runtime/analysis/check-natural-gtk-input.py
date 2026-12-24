@@ -194,7 +194,7 @@ FIRSTBOOT_CONTROLS = {
     'temperature-prompt': ((0x1db,), (50,50,590,235), '09d4c5fdb9e6bca7fe575c918741cc9cc3139842436abf29cfb73575c0a059b7'),
     'temperature-cancel': ((0x431,), (170,100,460,235), 'cc18445617b5d5ac474b854fe6c41a50a20eb594a466e8d4d232266abb67ac9e'),
     'creators-guide': ((0x1f4,), (235,400,405,452), '581af34609bce4146df3f10e78a92cf7d139a14fc931c58d95afdfa1cdc50513'),
-    'touch-guide': ((0x1e6,), (10,310,620,395), '0be8ce575c04091007d45b1e6ef01eb17cca90487e0e66951a1dcc11f0e7034b'),
+    'touch-guide': (((0x1e6,0x29b) if os.environ.get('MENU_FUNCTIONAL_CAMERA_LAYOUT') == 'high-ddr-6g-v1' else (0x1e6,)), (10,310,620,395), '0be8ce575c04091007d45b1e6ef01eb17cca90487e0e66951a1dcc11f0e7034b'),
     # _moj1293 original Auto/Scene choice, selected Intelligent Auto; ENTER confirms it.
     'still-scene-choice': ((0xd4,), (125,0,400,130), '86c43f05c484d3dab19083439f0b1229b4ec877991d01720d1f13b2aafcbcd16'),
     'shooting': ((0,), (145,0,375,34),

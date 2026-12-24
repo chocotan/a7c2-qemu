@@ -5,6 +5,9 @@
 #include <unistd.h>
 
 #define STATE_MAGIC UINT32_C(0x43503436)
+#ifdef CP_PARAMETER_STATE_TEST
+int cp_parameter_state_ee_oneway_test_mismatch;
+#endif
 
 /* BEGIN GENERATED SOURCE TABLE: report/cp-parameter-state/generate.py */
 enum field_mode { COPY, SIGN, CONST, BOOL, EQ, ORBOOL };
@@ -738,6 +741,42 @@ int cp_parameter_state_read_zoom(const struct cp_parameter_state *s, const struc
     if (rc) return rc;
     if (memcmp(readback.fields, s->zoom.fields, sizeof(readback.fields)) ||
         readback.known_mask != CP_PARAMETER_ZOOM_KNOWN_MASK) return -ESTALE;
+    *out = readback;
+    return 0;
+}
+
+int cp_parameter_state_consume_ee_oneway(struct cp_parameter_state *s,
+    uint32_t metadata_source, uint32_t target, const void *input, size_t size,
+    struct cp_parameter_ee_oneway_readback *out) {
+    if (!owner_valid(s) || !span_valid(out, sizeof(*out)) ||
+        (uintptr_t)out % _Alignof(struct cp_parameter_ee_oneway_readback) ||
+        overlaps(s, sizeof(*s), out, sizeof(*out))) return -EINVAL;
+    if (s->magic != STATE_MAGIC) return -EINVAL;
+    if (s->batch.owner_pid != getpid()) return -ECHILD;
+    if (!s->batch.enabled) return -EACCES;
+    if (metadata_source != CP_PARAMETER_BATCH_SOURCE || target != CP_PARAMETER_BATCH_TARGET) return -EPERM;
+    if (!span_valid(input, size) || overlaps(s, sizeof(*s), input, size) ||
+        overlaps(out, sizeof(*out), input, size)) return -EINVAL;
+    if (size != CP_PARAMETER_EE_ONEWAY_BYTES) return -EMSGSIZE;
+    const unsigned char *p = input;
+    if (p[0] != 5 || p[2] != 0x72 || p[3] != 0x40 || p[7] != 0x80) return -EPROTO;
+    uint32_t caller = p[4] | (uint32_t)p[5] << 8 | (uint32_t)p[6] << 16 | (uint32_t)p[7] << 24;
+    struct cp_parameter_state next = *s;
+    next.bytes[CP_PARAMETER_EE_ONEWAY_OFFSET] = p[8];
+    next.bytes[CP_PARAMETER_EE_ONEWAY_OFFSET + 1] = p[9];
+    next.known_mask[CP_PARAMETER_EE_ONEWAY_OFFSET / 8u] |= CP_PARAMETER_EE_ONEWAY_KNOWN_MASK;
+#ifdef CP_PARAMETER_STATE_TEST
+    if (cp_parameter_state_ee_oneway_test_mismatch) next.bytes[CP_PARAMETER_EE_ONEWAY_OFFSET] ^= 0xff;
+#endif
+    struct cp_parameter_ee_oneway_readback readback = {
+        .metadata_source = metadata_source, .target = target, .caller = caller,
+        .known_mask = CP_PARAMETER_EE_ONEWAY_KNOWN_MASK, .config_consumed = 1,
+    };
+    memcpy(readback.wire, p, size);
+    int rc = cp_parameter_state_read(&next, CP_PARAMETER_EE_ONEWAY_OFFSET, readback.fields, 2);
+    if (rc) return rc;
+    if (memcmp(readback.fields, p + 8, 2)) return -EIO;
+    memcpy(s, &next, sizeof(*s));
     *out = readback;
     return 0;
 }

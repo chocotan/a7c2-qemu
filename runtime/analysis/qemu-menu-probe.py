@@ -482,6 +482,10 @@ if (functional_camera_profile not in ('', FUNCTIONAL_CAMERA_PROFILE) or
         os.environ.get('A7C2_FUNCTIONAL_CAMERA', '') != functional_camera_profile or
         (functional_camera_profile and cp_capture_format_profile != FULL_CP_OWNED_STATE_PROFILE)):
     parser.error('Functional camera requires the exact paired profile and owned-state full-connection predecessor')
+functional_camera_layout = os.environ.get('MENU_FUNCTIONAL_CAMERA_LAYOUT', '')
+if (functional_camera_layout not in ('', 'high-ddr-5g-v1', 'high-ddr-6g-v1') or
+        (functional_camera_layout and not functional_camera_profile)):
+    parser.error('Functional-camera layout requires its exact profile and a validated DTB memory window')
 virtual_preview = os.environ.get('MENU_VIRTUAL_PREVIEW', '')
 if virtual_preview not in ('', 'functional-cmos-chart-v1'):
     parser.error('MENU_VIRTUAL_PREVIEW must be functional-cmos-chart-v1 or unset')
@@ -1769,6 +1773,8 @@ with (out / "console.log").open("a" if live_fd else "w") as console, \
                         os.environ.get('A7C2_FUNCTIONAL_CAMERA') == FUNCTIONAL_CAMERA_PROFILE and
                         'export MENU_CP_CAPTURE_FORMAT='+FULL_CP_OWNED_STATE_PROFILE in setup):
                     setup += ['export MENU_FUNCTIONAL_CAMERA='+FUNCTIONAL_CAMERA_PROFILE]
+                    if functional_camera_layout:
+                        setup += ['export MENU_FUNCTIONAL_CAMERA_LAYOUT='+functional_camera_layout]
                 if os.environ.get("MENU_VDF_CONFIG") == "1":
                     setup += ["export MENU_VDF_CONFIG=1"]
                 if os.environ.get("MENU_HDMI_BOOT_CONFIG") == "1":

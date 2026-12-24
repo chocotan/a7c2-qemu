@@ -31,12 +31,15 @@ def executable(tmp_path_factory):
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include "device-models/functional-camera-control.h"
 #include "functional-mpr-codec.h"
 #include "device-models/imaging-device.h"
 static int functional_camera_enabled,functional_camera_setup_error,memory_result,memory_calls,jpeg_calls,jpeg_result,capture_calls,capture_result,imaging_calls,imaging_result;
+static int lens_position_enabled;
+static int same_name(const char *a,const char *b){return a && b && !strcmp(a,b);}
 static int focus_binding_calls,focus_binding_result,query_binding_calls,query_binding_result;
 static int functional_focus_query_read(const unsigned char wire[12],unsigned char state[128]){
  (void)wire;(void)state;assert(0);return -ENOSYS;
@@ -1437,5 +1440,21 @@ def test_actual_main_ou_oneway_ticket_source_boundaries():
     assert 'result || count!=1 || !message || !*message' in observer
     assert observer.index('ticket_pid!=') < observer.index('pthread_mutex_lock')
     assert 'snapshot' not in observer
+
+
+def test_functional_profile_keeps_apo_wake_but_not_other_virtual_input_side_effects():
+    source = (HERE / 'menu-observe.c').read_text()
+    enabled = function(source, 'vcmos_auto_wake_enabled')
+    assert 'functional_camera_enabled' not in enabled and 'cp_owned_state_enabled' not in enabled
+    observed = function(source, 'virtual_input_observed')
+    wake = observed.index('if (vcmos_auto_wake_enabled() && __atomic_load_n(&vcmos_in_apo_sleep')
+    excluded = observed.index('if (functional_camera_enabled || cp_owned_state_enabled) return;')
+    reload = observed.index('vcmos_post_work(64u);')
+    assert wake < excluded < reload
+    assert observed.index('functional_bb_timecode_wake_episode_pid, getpid()') < observed.index('record("APO_WAKE_TRIGGERED')
+    sleep = source[source.index('if (id == 0x309u)'):source.index('} else if (id == 0x308u)', source.index('if (id == 0x309u)'))]
+    assert 'functional_bb_timecode_wake_episode_pid, 0' in sleep
+    upm = source[source.index('if (flags & 16u)'):source.index('if ((flags & 32u)', source.index('if (flags & 16u)'))]
+    assert 'if (rc != 0)' in upm and 'functional_bb_timecode_wake_episode_pid, 0' in upm
 
 

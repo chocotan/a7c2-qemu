@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #define _GNU_SOURCE
 #include "cp-ee-controls-diagnostic.h"
+#include "cp-parameter-state.h"
 #include <pthread.h>
 #include <stdatomic.h>
 #include <sys/syscall.h>
@@ -12,7 +13,12 @@ struct control {
     struct native_cp_ee_controls_diagnostic_lease s;
     struct full_imaging_io io;
     unsigned int bytes, type, fields, releasing, reply_started;
+    struct cp_parameter_ee_oneway_readback parameter_readback;
 };
+static struct cp_parameter_state *parameter_state;
+void native_cp_ee_controls_diagnostic_bind_parameter_state(struct cp_parameter_state *state) {
+    parameter_state=state;
+}
 /* Source contract f3ca0b0e FINAL, public CP raw base0x108000 (Thumb):
  * CP sha256 f5a477588698ef965748903b8959a39ce4f59ffd4aee4d4234ef1670f56a1428;
  * AP appFw ELF sha256 2ea02f7ecbc5bb917316fe8ef4ce5ffd87eb66efaae78ba2ce11420552df539b.
@@ -70,6 +76,16 @@ int native_cp_ee_controls_diagnostic_owner_init(void) {
     pthread_mutex_lock(&mutex);
     if(initialized) { pthread_mutex_unlock(&mutex);return CP_EE_CONTROLS_SOURCE_BLOCKED; }
     initialized=1;pthread_mutex_unlock(&mutex);return 0;
+}
+static void record_4072(struct control *c,void (*logger)(const char *,const char *)) {
+    if(!logger || c->s.opcode!=0x4072 || !c->parameter_readback.config_consumed ||
+       !c->s.oneway_consumed || !c->s.request_freed || !c->s.clean_completion)return;
+    const struct cp_parameter_ee_oneway_readback *r=&c->parameter_readback;
+    char line[640];
+    snprintf(line,sizeof line,
+        "opcode=0x4072 reply=none freed_reply=none parameter_va=0x165aa68,0x165aa69 parameter_bytes=2 known_mask=0x3 fields=%u,%u request_free_rc=0 oneway_consumed=1 parameter_commit_verified=1 original_CP=0 physical_ASIC_verified=0 capture_verified=0 diagnostic_only=1 virtual_padding=1 business_applied=0 source_dependencies_closed=0 configured=0 published=0 generation=0 native_cp=0 EE=0 frame=0 capture=0",
+        r->fields[0],r->fields[1]);
+    logger("NATIVE_CP_EE_DIAGNOSTIC_4072_PARAMETER_COMMIT ",line);
 }
 static void record(struct control *c,void (*logger)(const char *,const char *),const char *event) {
     if(!logger)return;
@@ -201,6 +217,10 @@ int native_cp_ee_controls_diagnostic_dispatch(unsigned int destination,void *req
     pthread_mutex_lock(&mutex);c->s.allocate_rc=rc;
     if(!c->s.oneway)memcpy(c->s.reply_wire,reply_wire,12);
     for(unsigned int i=0;i<CP_EE_CONTROLS_COMMANDS;i++)valid=valid && !controls[i].s.faults;
+    if(valid && c->s.oneway) {
+        rc=cp_parameter_state_consume_ee_oneway(parameter_state,source,destination,copy,bytes,&c->parameter_readback);
+        if(rc)valid=0;
+    }
     if(!valid) {
         fault(c);if(reply && !alias)c->s.retained_cleanup=reply;pthread_mutex_unlock(&mutex);
         if(reply && !alias) { int freed;release_owned(source,reply,io->release,io->record,&freed,1); }
@@ -218,7 +238,8 @@ int native_cp_ee_controls_diagnostic_dispatch(unsigned int destination,void *req
         if(cleanup) { int freed;release_owned(source,reply,io->release,io->record,&freed,1); }
     }
     if(!rc) { int freed;release_owned(destination,request,io->release,io->record,&freed,1); }
-    finish(c,guard);record(c,io->record,rc?"FAULT":"COMPLETE");*result=0;return 1;
+    finish(c,guard);if(!rc && c->s.oneway)record_4072(c,io->record);
+    record(c,io->record,rc?"FAULT":"COMPLETE");*result=0;return 1;
 }
 #ifdef NATIVE_CP_EE_CONTROLS_DIAGNOSTIC_TEST
 void native_cp_ee_controls_diagnostic_test_hold_lock(void) { pthread_mutex_lock(&mutex); }

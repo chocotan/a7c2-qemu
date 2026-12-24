@@ -207,7 +207,10 @@ def run(instance,output,seconds,*,live=False,ram_capture=None,ram_restore=None,b
         if 'A7C2_SINGLE_AP_SOCKETS' in environment or 'A7C2_SINGLE_AP_SOCKET_ROOT' in environment:
             from single_ap_sockets import prepare as prepare_single_ap_sockets
             environment.update(prepare_single_ap_sockets(environment,runtime))
-        command=['bash',str(ANALYSIS/'qemu-kernel-probe.sh'),'4096',str(ANALYSIS/'qemu-virt-board/virt-packed.dtb'),'1','1',built['ram0']]
+        selected_dtb=Path(environment.get('MENU_DTB',str(ANALYSIS/'qemu-virt-board/virt-packed.dtb')))
+        need(selected_dtb.is_absolute() and selected_dtb.is_file() and not selected_dtb.is_symlink(),
+             'Selected original-cold DTB must be an absolute regular file')
+        command=['bash',str(ANALYSIS/'qemu-kernel-probe.sh'),'4096',str(selected_dtb),'1','1',built['ram0']]
         with (runtime/'console.log').open('xb') as console,(runtime/'stderr.log').open('xb') as stderr:
             try:
                 clean_environment={k:v for k,v in os.environ.items() if not k.startswith(('QEMU_','MENU_','SONY_','A7C2_','LD_'))}

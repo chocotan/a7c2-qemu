@@ -33,6 +33,8 @@ def audit_binary(tmp_path_factory):
 static unsigned char payload[5000],before[5000];
 static unsigned int length,size_calls,source_calls,history_calls;
 static int enabled=1,cp302c_no_transition_enabled;
+static int functional_camera_enabled;
+static void *real_allocate_msg,*real_free_msg,*real_set_source,*real_send_msg;
 static int native_cp302c_observe_input(unsigned int id,const void *p,unsigned int source,unsigned int bytes,const char *entry){
  assert(id==NATIVE_CP_BACKGROUND_SID && p==payload && source==0x80020002 && bytes==length && entry);
  history_calls++;errno=EDOM;return -1021;
@@ -46,7 +48,9 @@ static long fixture_syscall(long n){assert(n==178);return 77;}
 static void record(const char *tag,const char *text){printf("%s%s\n",tag,text);errno=EIO;}
 #define getenv fixture_getenv
 #define syscall fixture_syscall
-''' + observer[start:end] + '\n'.join(entries) + r'''
+''' + observer[start:end].replace(
+        'real_set_source,real_send_msg,real_msg_size,real_get_source);',
+        'real_set_source,real_send_msg,(void*)&real_msg_size,(void*)&real_get_source);') + '\n'.join(entries) + r'''
 static const char *entry_kind;
 static void audit(unsigned int id,void *message){
  if(!strcmp(entry_kind,"async"))osal_snd_msg(id,message);

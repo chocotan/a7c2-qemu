@@ -35,7 +35,10 @@ static u32 valid_reason(u32 reason)
     return reason >= UDATE_REASON_MIN && reason <= UDATE_REASON_MAX;
 }
 
-static long (*sender_handle)(u32, void *);
+static struct {
+    long (*async)(u32, void *);
+    long (*sync)(u32, void *);
+} sender_handle;
 static u32 busy, faults, unhandled, remote_valid, done_sent;
 static u8 remote_date[16], remote_timezone[8];
 static u64 remote_before, remote_after, remote_elapsed, generation;
@@ -152,13 +155,19 @@ static long udate_sender(u32 qid, void *message)
     long rc;
 
     if (!message) return -1024;
-    if (qid == BB_TARGET) return bb_sender(message);
+    if ((u64)message & 7) return -1020;
+    if (qid == BB_TARGET) {
+        long rc = bb_sender(message);
+        if (rc != -1020) return rc;
+        rc = osal_free_msg(qid, message);
+        if (rc) retain(qid, message);
+        return 0;
+    }
     if (qid == BACKUP_TARGET && backup_enabled) return backup_sender(qid, message);
     if (qid != UDATE_TARGET1) {
-        if (__sync_fetch_and_add(&unhandled, 1) < 16)
-            printk("\0016UDATE_K_UNSERVED: destination=%#x rc=-1020 caller_owns=1 virtual_completion=0\n",
-                   qid);
-        return -1020;
+        long rc = osal_free_msg(qid, message);
+        if (rc) retain(qid, message);
+        return 0;
     }
     size = ((u32 *)message)[-2];
     source = osal_get_msg_src(message);
@@ -306,6 +315,13 @@ cleanup:
     return fail(stage, rc ? rc : -1021);
 }
 
+static long reject_sync(u32 qid, void *message)
+{
+    (void)qid;
+    if (!message) return -1024;
+    return -1020;
+}
+
 int __attribute__((section(".init.text"))) init_module(void)
 {
     long rc;
@@ -322,7 +338,8 @@ int __attribute__((section(".init.text"))) init_module(void)
 #endif
         return (int)rc;
     }
-    sender_handle = udate_sender;
+    sender_handle.async = udate_sender;
+    sender_handle.sync = reject_sync;
     rc = osal_reg_public((long)&sender_handle);
     if (rc) bb_cancel();
     else bb_start();
