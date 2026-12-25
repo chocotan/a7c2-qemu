@@ -673,6 +673,53 @@ static void test_cp_dfs_transactions(void)
     CHECK(cp_scu_init(&s, CP_SCU_PROFILE) == 0 && !s.dfs_initialized && !s.dfs_busy);
 }
 
+static void test_clksel5_candidate(void)
+{
+    struct cp_scu s;
+    uint32_t v = 0x11223344;
+
+    CHECK(cp_scu_init(&s, CP_SCU_PROFILE) == 0);
+    CHECK(s.clksel5 == 0u);  /* model reset only; physical reset is unknown */
+    CHECK(cp_scu_read(&s, 0x250, &v) == 0 && v == 0u);
+    /* r85b actual CLR=3, followed by static SET=1 and selector6 CLR=0xc/SET=4. */
+    CHECK(cp_scu_write(&s, 0x258, 3) == 0);
+    CHECK(cp_scu_read(&s, 0x250, &v) == 0 && v == 0u);
+    CHECK(cp_scu_write(&s, 0x254, 1) == 0);
+    CHECK(cp_scu_read(&s, 0x250, &v) == 0 && v == 1u);
+    CHECK(cp_scu_write(&s, 0x258, 0xc) == 0);
+    CHECK(cp_scu_read(&s, 0x250, &v) == 0 && v == 1u);
+    CHECK(cp_scu_write(&s, 0x254, 4) == 0);
+    CHECK(cp_scu_read(&s, 0x250, &v) == 0 && v == 5u);
+    /* Generic full-width storage, independent of the candidate sequence. */
+    CHECK(cp_scu_write(&s, 0x250, 0xdeadbeef) == 0);
+    CHECK(cp_scu_read(&s, 0x250, &v) == 0 && v == 0xdeadbeefu);
+    CHECK(cp_scu_write(&s, 0x254, 0x11111111) == 0);
+    CHECK(cp_scu_read(&s, 0x250, &v) == 0 && v == 0xdfbdbfffu);
+    CHECK(cp_scu_write(&s, 0x258, 0x22222222) == 0);
+    CHECK(cp_scu_read(&s, 0x250, &v) == 0 && v == 0xdd9d9dddu);
+    CHECK(cp_scu_write(&s, 0x250, 0) == 0);
+    CHECK(cp_scu_write(&s, 0x254, 0x80000001) == 0);
+    CHECK(cp_scu_read(&s, 0x250, &v) == 0 && v == 0x80000001u);
+    CHECK(cp_scu_write(&s, 0x258, 1) == 0);
+    CHECK(cp_scu_read(&s, 0x250, &v) == 0 && v == 0x80000000u);
+    /* SET/CLR reads and unknown/unaligned/sub-word accesses remain rejected. */
+    v = 0x11223344;
+    CHECK(cp_scu_read(&s, 0x254, &v) == -1 && v == 0x11223344u);
+    CHECK(cp_scu_read(&s, 0x258, &v) == -1 && v == 0x11223344u);
+    CHECK(cp_scu_read(&s, 0x25c, &v) == -1 && v == 0x11223344u);
+    CHECK(cp_scu_read(&s, 0x251, &v) == -1 && v == 0x11223344u);
+    CHECK(cp_scu_write(&s, 0x25c, 1) == -1);
+    CHECK(cp_scu_write(&s, 0x251, 1) == -1);
+    CHECK(cp_scu_read(&s, 0x260, &v) == -1 && v == 0x11223344u);
+    CHECK(cp_scu_write(&s, 0x260, 1) == -1);
+    /* Existing SCU groups are not aliases of the new latch. */
+    s.clock34 = 0x28;
+    s.clock35 = 0x28;
+    CHECK(cp_scu_write(&s, 0x254, 1) == 0);
+    CHECK(s.clock34 == 0x28 && s.clock35 == 0x28);
+    CHECK(cp_scu_init(&s, CP_SCU_PROFILE) == 0 && s.clksel5 == 0u);
+}
+
 int main(void)
 {
     test_init_profile();
@@ -691,6 +738,7 @@ int main(void)
     test_pll_pending_cancel();
     test_pll_family_independent();
     test_pll_word9();
+    test_clksel5_candidate();
     test_pll3_original_sequence();
     test_pll4_original_sequence();
     test_set_clr_reads_reject();

@@ -27,6 +27,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(CpScuState, CP_SCU)
 #define DFS_REGION (TIMER_RESET_REGION + 1)
 #define CLK34_REGION (DFS_REGION + 1) /* appended; earlier indices keep their meanings */
 #define PLL_WORD9_REGION (CLK34_REGION + 1) /* appended; earlier indices keep their meanings */
+#define CLKSEL5_REGION (PLL_WORD9_REGION + 1) /* r86: appended CLKSEL(5), index31 */
 #define DFS_DELAY_NS 1000u
 #define PLL_DELAY_NS 1000u /* explicit virtual delay; not physical calibration */
 #define WDT_RESET_BIT (1u << 18)
@@ -40,8 +41,8 @@ struct CpScuPllTimer {
 };
 struct CpScuState {
     SysBusDevice parent_obj;
-    MemoryRegion regions[SCU_REGIONS + BUS_BANKS + 4];
-    struct CpScuRegion contexts[SCU_REGIONS + BUS_BANKS + 4];
+    MemoryRegion regions[SCU_REGIONS + BUS_BANKS + 5];
+    struct CpScuRegion contexts[SCU_REGIONS + BUS_BANKS + 5];
     struct cp_scu state;
     QEMUTimer *dfs_timer;
     struct CpScuPllTimer pll_timer[CP_SCU_PLL_WORDS];
@@ -374,6 +375,11 @@ static void scu_realize(DeviceState *dev, Error **errp)
     memory_region_init_io(&s->regions[PLL_WORD9_REGION], OBJECT(dev), &scu_ops,
         &s->contexts[PLL_WORD9_REGION], "cp-scu-registers-pll-word9", 0x4);
     sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regions[PLL_WORD9_REGION]);
+    /* r86 candidate public CLKSEL(5): independent latch at SCU+0x250, appended as index31. */
+    s->contexts[CLKSEL5_REGION] = (struct CpScuRegion){s, 0x250, -1};
+    memory_region_init_io(&s->regions[CLKSEL5_REGION], OBJECT(dev), &scu_ops,
+        &s->contexts[CLKSEL5_REGION], "cp-scu-registers-clksel5", 0x10);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regions[CLKSEL5_REGION]);
 }
 static void scu_finalize(Object *obj)
 {

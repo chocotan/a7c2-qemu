@@ -23,6 +23,7 @@
 #define EXTRA_CLK_32 32u
 #define EXTRA_CLK_34 34u /* r60 original CP SET/CLR write+read at group 0x220 */
 #define EXTRA_CLK_35 35u
+#define EXTRA_CLKSEL5 37u /* r86 candidate public CLKSEL(5) group at SCU+0x250 */
 #define NSRST        6u
 #define SRST_WDT_CH  4u /* watchdog-owned group, never mapped */
 #define PLL_CONTROL (CP_SCU_PLL_PREPARE | CP_SCU_PLL_ON)
@@ -76,7 +77,7 @@ static int cp_scu_decode(uint32_t offset, int *is_reset, unsigned *idx,
         *idx = offset / GROUP_STRIDE;
         return (*idx < NCLK || *idx == EXTRA_CLK_21 ||
                 *idx == EXTRA_CLK_32 || *idx == EXTRA_CLK_34 ||
-                *idx == EXTRA_CLK_35) ? 0 : -1;
+                *idx == EXTRA_CLK_35 || *idx == EXTRA_CLKSEL5) ? 0 : -1;
     }
     *is_reset = 1;
     *idx = (offset - SRST_BASE) / GROUP_STRIDE;
@@ -114,7 +115,8 @@ int cp_scu_read(struct cp_scu *s, uint32_t offset, uint32_t *out)
     if (cp_scu_decode(offset, &is_reset, &idx, &sub)) {
         return -1; /* unknown/unaligned: *out and state stay untouched */
     }
-    if (sub != 0u && (is_reset || (idx != 0u && idx != EXTRA_CLK_7 &&
+    if (sub != 0u && (is_reset || idx == EXTRA_CLKSEL5 ||
+                      (idx != 0u && idx != EXTRA_CLK_7 &&
                       idx != EXTRA_CLK_21 && idx != EXTRA_CLK_32 &&
                       idx != EXTRA_CLK_34 && idx != EXTRA_CLK_35))) {
         return -1; /* only observed-channel SET/CLR read */
@@ -126,7 +128,8 @@ int cp_scu_read(struct cp_scu *s, uint32_t offset, uint32_t *out)
            idx == EXTRA_CLK_21 ? s->clock21 :
            idx == EXTRA_CLK_32 ? s->clock32 :
            idx == EXTRA_CLK_34 ? s->clock34 :
-           idx == EXTRA_CLK_35 ? s->clock35 : s->clock[idx];
+           idx == EXTRA_CLK_35 ? s->clock35 :
+           idx == EXTRA_CLKSEL5 ? s->clksel5 : s->clock[idx];
     return 0;
 }
 
@@ -158,7 +161,8 @@ int cp_scu_write(struct cp_scu *s, uint32_t offset, uint32_t value)
         idx == EXTRA_CLK_21 ? &s->clock21 :
         idx == EXTRA_CLK_32 ? &s->clock32 :
         idx == EXTRA_CLK_34 ? &s->clock34 :
-        idx == EXTRA_CLK_35 ? &s->clock35 : &s->clock[idx];
+        idx == EXTRA_CLK_35 ? &s->clock35 :
+        idx == EXTRA_CLKSEL5 ? &s->clksel5 : &s->clock[idx];
     switch (sub) {
     case 0u:
         *r = value; /* full 32-bit retention; no mask proven physical */

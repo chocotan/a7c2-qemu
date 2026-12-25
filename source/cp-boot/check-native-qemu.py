@@ -2397,6 +2397,121 @@ def scu_i2c(cp):
     need('CP_SCU' not in logfile.read_bytes()[before:].decode(errors='replace'),
          'The ch34 window leaked onto the unmapped ch33 at 0xf1388210')
     need(cp.read(0xf1388230)==0x28,'SCU clock35 changed next to clock34')
+    # r86: independent CLKSEL(5) group at SCU+0x250. Candidate and generic storage stay separate.
+    base5=0xf1388250
+    pattern5=re.compile(r'op=(read|write) bank=(-?\d+) offset=(0x[0-9a-f]+) value=(0x[0-9a-f]+) result=(-?[0-9]+)')
+    def lines5(start):
+        return ['op=%s bank=%s offset=%s value=%s result=%s'%m.groups()
+                for m in pattern5.finditer(logfile.read_bytes()[start:].decode(errors='replace'))]
+    c5=logfile.stat().st_size
+    cp.write(base5+8,3);need(cp.read(base5)==0,'CLKSEL5 CLR=3 did not leave reset latch zero')
+    cp.write(base5+4,1);need(cp.read(base5)==1,'CLKSEL5 SET=1 candidate readback differs')
+    cp.write(base5+8,0xc);need(cp.read(base5)==1,'CLKSEL5 selector6 CLR=0xc candidate readback differs')
+    cp.write(base5+4,4);need(cp.read(base5)==5,'CLKSEL5 selector6 SET=4 candidate readback differs')
+    candidate5=lines5(c5)
+    need(len(candidate5)==8,'CLKSEL5 candidate transaction count differs')
+    g5=logfile.stat().st_size
+    for address,value,expected in ((base5,0xdeadbeef,0xdeadbeef),(base5+4,0x11111111,0xdfbdbfff),
+                                   (base5+8,0x22222222,0xdd9d9ddd),(base5,0,0),
+                                   (base5+4,0x80000001,0x80000001),(base5+8,1,0x80000000)):
+        cp.write(address,value)
+        need(cp.read(base5)==expected,'CLKSEL5 generic DATA readback differs at '+hex(address))
+    generic5=lines5(g5)
+    need(len(generic5)==12,'CLKSEL5 generic transaction count differs')
+    clksel5_set_read=rejected(cp,base5+4,'CP_SCU')
+    clksel5_clr_read=rejected(cp,base5+8,'CP_SCU')
+    clksel5_unknown_sub=rejected(cp,base5+0xc,'CP_SCU')
+    clksel5_unaligned=rejected(cp,base5+1,'CP_SCU')
+    before=logfile.stat().st_size
+    cp.qtest('writeb %#x 0xff'%base5);cp.qtest('writew %#x 0xffff'%base5);cp.qtest('writel %#x 0xdeadbeef'%(base5+2))
+    clksel5_subword_segment=logfile.read_bytes()[before:].decode(errors='replace')
+    need(re.search(r'result=(?:[1-9][0-9]*|-[1-9][0-9]*)',clksel5_subword_segment) is not None,'CLKSEL5 sub-word access was not rejected')
+    before=logfile.stat().st_size
+    clksel5_neighbor_unmapped=cp.read(0xf1388260)
+    need('CP_SCU' not in logfile.read_bytes()[before:].decode(errors='replace'),'CLKSEL5 leaked onto the neighboring group')
+    clksel5_existing_groups_unchanged=cp.read(0xf1388220)==0x28 and cp.read(0xf1388230)==0x28
+    # r90: independent port1-bit1 A state latch 0xf1388990 (#735/#736). Reset read and host state
+    # injection are separate; neither 0 nor 0x08000000 is a normal/real hardware value.
+    base_a=0xf1388990;mask_a=0x08000000
+    pattern_a=re.compile(r'op=(read|write) offset=(0x[0-9a-f]+) value=(0x[0-9a-f]+) result=(-?[0-9]+)')
+    def lines_a(start):
+        text=logfile.read_bytes()[start:].decode(errors='replace')
+        return ['op=%s offset=%s value=%s result=%s'%m.groups()
+                for m in pattern_a.finditer(text) if 'word=bit1 ' in text[max(0,m.start()-120):m.start()]]
+    ca=logfile.stat().st_size
+    need(cp.read(base_a)==0,'SCU A model reset read is not zero')
+    candidate_a=lines_a(ca);need(len(candidate_a)==1,'SCU A candidate transaction count differs')
+    ga=logfile.stat().st_size
+    injected_a=(0x08000000,1,0xffffffff,0xdeadbeef,0)
+    for value in injected_a:
+        cp.write(base_a,value);need(cp.read(base_a)==value,'SCU A host-injected readback differs at '+hex(value))
+    generic_a=lines_a(ga);need(len(generic_a)==10,'SCU A generic transaction count differs')
+    # A and CLKSEL5 are independent storage. Restore the old latch so the later SCU checks are unchanged.
+    ia=logfile.stat().st_size;old_clksel5=cp.read(base5)
+    cp.write(base_a,mask_a);need(cp.read(base5)==old_clksel5,'SCU A write aliased CLKSEL5')
+    cp.write(base5,0x12345678);need(cp.read(base_a)==mask_a,'CLKSEL5 write aliased SCU A')
+    cp.write(base5,old_clksel5);need(cp.read(base_a)==mask_a,'CLKSEL5 restore aliased SCU A')
+    cp.write(base_a,0)
+    isolation_a=lines_a(ia);need(len(isolation_a)==4,'SCU A isolation transaction count differs')
+    # B, bit5 A/B, neighbours, unaligned and subword accesses stay rejected; there is no device log.
+    before=logfile.stat().st_size
+    a_unaligned_value=cp.read(base_a+1)
+    cp.qtest('writeb %#x 0xff'%base_a);cp.qtest('writew %#x 0xffff'%base_a);cp.qtest('writel %#x 0xdeadbeef'%(base_a+2))
+    need('CP_SCU_STATE_A' not in logfile.read_bytes()[before:].decode(errors='replace'),'SCU A unaligned/subword access reached the device')
+    before=logfile.stat().st_size
+    # r91: 0xf13889c0 is now the bit5 A window, so it leaves the rejection list (4 remain: two neighbours, B1, B5).
+    scu_state_outside=[cp.read(base_a-4),cp.read(base_a+4),cp.read(0xf1388ae0),cp.read(0xf1388b10)]
+    need('CP_SCU_STATE_A' not in logfile.read_bytes()[before:].decode(errors='replace'),'SCU A leaked onto B/neighbors')
+    # Static host-only truth-table self-check (#735/#736), not guest execution or an MMIO read of B.
+    def state_truth(a_value,b_value):
+        if (a_value & mask_a) == 0:
+            return -1,False
+        return (1 if b_value else 0),True
+    a_zero_result,a_zero_b_read=state_truth(0,None)
+    a_one_b_zero_result,a_one_b_zero_read=state_truth(mask_a,0)
+    a_one_b_one_result,a_one_b_one_read=state_truth(mask_a,1)
+    need((a_zero_result,a_zero_b_read,a_one_b_zero_result,a_one_b_zero_read,a_one_b_one_result,a_one_b_one_read)==(-1,False,0,True,1,True),
+         'SCU A/B host static truth table differs')
+    # r91: independent port1-bit5 A state latch 0xf13889c0 (#735/#736: id10/off0x80/status bit1). Reset read and
+    # host injection are separate; neither 0 nor 2 is a normal/real hardware value. Bit1 A stays untouched.
+    base_5=0xf1388990+0x30;mask_5=0x00000002
+    pattern_5=re.compile(r'op=(read|write) offset=(0x[0-9a-f]+) value=(0x[0-9a-f]+) result=(-?[0-9]+)')
+    def lines_5(start):
+        text=logfile.read_bytes()[start:].decode(errors='replace')
+        return ['op=%s offset=%s value=%s result=%s'%m.groups()
+                for m in pattern_5.finditer(text) if 'word=bit5 ' in text[max(0,m.start()-120):m.start()]]
+    bit1_before=cp.read(base_a)
+    c5a=logfile.stat().st_size
+    need(cp.read(base_5)==0,'SCU bit5 A model reset read is not zero')
+    candidate_5=lines_5(c5a);need(len(candidate_5)==1,'SCU bit5 A candidate transaction count differs')
+    need(cp.read(base_a)==bit1_before,'bit5 A reset read aliased bit1 A')
+    g5a=logfile.stat().st_size
+    injected_5=(0x00000002,1,0xffffffff,0xdeadbeef,0)
+    for value in injected_5:
+        cp.write(base_5,value);need(cp.read(base_5)==value,'SCU bit5 A host-injected readback differs at '+hex(value))
+    generic_5=lines_5(g5a);need(len(generic_5)==10,'SCU bit5 A generic transaction count differs')
+    # bit5 and bit1 are independent storage; writing one never changes the other.
+    i5a=logfile.stat().st_size
+    cp.write(base_5,mask_5);need(cp.read(base_a)==bit1_before,'bit5 A write aliased bit1 A')
+    cp.write(base_a,mask_a);need(cp.read(base_5)==mask_5,'bit1 A write aliased bit5 A')
+    cp.write(base_a,0);need(cp.read(base_5)==mask_5 and cp.read(base_a)==0,'bit1/bit5 A isolation readback differs')
+    cp.write(base_5,0);need(cp.read(base_5)==0 and cp.read(base_a)==0,'SCU A final reset-state readback differs')
+    isolation_5=lines_5(i5a);need(len(isolation_5)==5,'SCU bit5 A isolation transaction count differs')
+    before=logfile.stat().st_size
+    a5_unaligned_value=cp.read(base_5+1)
+    cp.qtest('writeb %#x 0xff'%base_5);cp.qtest('writew %#x 0xffff'%base_5);cp.qtest('writel %#x 0xdeadbeef'%(base_5+2))
+    need('CP_SCU_STATE_A' not in logfile.read_bytes()[before:].decode(errors='replace'),'SCU bit5 A unaligned/subword access reached the device')
+    need(cp.read(base_5)==0 and cp.read(base_a)==0,'SCU A latch changed by bit5 unaligned/sub-word access')
+    # Static host-only truth table for bit5 (same helper; mask 2), not guest execution or an MMIO read of B5.
+    def state_truth_5(a_value,b_value):
+        if (a_value & mask_5) == 0:
+            return -1,False
+        return (1 if b_value else 0),True
+    b5_zero_result,b5_zero_b_read=state_truth_5(0,None)
+    b5_one_b_zero_result,b5_one_b_zero_read=state_truth_5(mask_5,0)
+    b5_one_b_one_result,b5_one_b_one_read=state_truth_5(mask_5,1)
+    need((b5_zero_result,b5_zero_b_read,b5_one_b_zero_result,b5_one_b_zero_read,b5_one_b_one_result,b5_one_b_one_read)==(-1,False,0,True,1,True),
+         'SCU bit5 A/B host static truth table differs')
     cp.write(0xf1388220,0)
     cp.write(0xf1388078,0x400000)
     need(cp.read(0xf1388078)==0,'Original SCU clock7 CLR/readback was not consumed')
@@ -2464,6 +2579,40 @@ def scu_i2c(cp):
                 clock34_unaligned_rejected=clock34_unaligned,
                 clock33_unmapped=clock33_unmapped,
                 clock35_unchanged_next_to_clock34=True,
+                clksel5=dict(candidate=dict(path='r85b CLKSEL5 CLR=3; static SET=1 and selector6 CLR=0xc/SET=4',fresh_actual=False,transactions=candidate5),
+                             generic=dict(claims_original_values=False,transactions=generic5),
+                             data_read_write=True,set_clr_read_rejected=True,set_read_rejected=clksel5_set_read,clr_read_rejected=clksel5_clr_read,
+                             unknown_sub_rejected=clksel5_unknown_sub,unaligned_rejected=clksel5_unaligned,subword_rejected=True,
+                             neighbor_unmapped=clksel5_neighbor_unmapped,existing_groups_unchanged=clksel5_existing_groups_unchanged,
+                             physical_reset_known=False,side_effects=False,ready_or_ack=False,irq=False,clock_reset=False,
+                             dmmcfg_side_effect=False,physical_compatible=False),
+                scu_state_a=dict(device='a7c2-cp-scu-state-a',address=hex(base_a),bytes=4,model_reset=0,physical_reset_known=False,
+                                 descriptor_offset=0x50,status_bit=27,status_mask=mask_a,conditional_b='0xf1388ae0',
+                                 candidate=dict(path='model reset read 0 only',fresh_actual=False,transactions=candidate_a,normal_value_claimed=False),
+                                 generic=dict(path='host-only synthetic state injection/readback',fresh_actual=False,claims_original_values=False,
+                                              injected_values=[hex(v) for v in injected_a],transactions=generic_a,normal_value_claimed=False),
+                                 clksel5_isolation=dict(transactions=isolation_a,old_clksel5_restored=True),
+                                 static_truth_table=dict(host_only=True,guest_execution=False,mmio_transactions=False,
+                                                         a_zero=dict(wrapper_result=a_zero_result,b_read=a_zero_b_read),
+                                                         a_one_b_zero=dict(result=a_one_b_zero_result,b_read=a_one_b_zero_read),
+                                                         a_one_b_one=dict(result=a_one_b_one_result,b_read=a_one_b_one_read)),
+                                 unaligned_rejected=dict(address=hex(base_a+1),value=a_unaligned_value,device_log=False),
+                                 subword_rejected=True,outside_rejected=scu_state_outside,b_rejected=True,bit5_a_mapped=True,
+                                 bit5=dict(address=hex(base_5),bytes=4,model_reset=0,physical_reset_known=False,
+                                           descriptor_offset=0x80,status_bit=1,status_mask=mask_5,conditional_b='0xf1388b10',
+                                           candidate=dict(path='model reset read 0 only',fresh_actual=False,transactions=candidate_5,normal_value_claimed=False),
+                                           generic=dict(path='host-only synthetic state injection/readback',fresh_actual=False,claims_original_values=False,
+                                                        injected_values=[hex(v) for v in injected_5],transactions=generic_5,normal_value_claimed=False),
+                                           bit1_isolation=dict(transactions=isolation_5,bit1_unchanged_by_reset_read=True),
+                                           static_truth_table=dict(host_only=True,guest_execution=False,mmio_transactions=False,
+                                                                   a_zero=dict(wrapper_result=b5_zero_result,b_read=b5_zero_b_read),
+                                                                   a_one_b_zero=dict(result=b5_one_b_zero_result,b_read=b5_one_b_zero_read),
+                                                                   a_one_b_one=dict(result=b5_one_b_one_result,b_read=b5_one_b_one_read)),
+                                           unaligned_rejected=dict(address=hex(base_5+1),value=a5_unaligned_value,device_log=False),
+                                           subword_rejected=True,b_rejected=True,read_returns_latch=True,side_effects=False,
+                                           ready_or_ack=False,irq=False,clock=False,reset=False,dmmcfg_side_effect=False,physical_compatible=False),
+                                 read_returns_latch=True,side_effects=False,ready_or_ack=False,irq=False,clock=False,reset=False,
+                                 dmmcfg_side_effect=False,physical_compatible=False),
                 original_clock7_clr_zero_readback_consumed=True,
                 clock7_data_set_clr_readback=True,
                 clock6_set_read_rejected=clock6_set_read,
@@ -2566,6 +2715,472 @@ def peer_low_alias(ap,cp):
                 original_ap_consumption_verified=False,original_cp_consumption_verified=False)
 
 
+def f493_config(cp):
+    """r81 independent F493 0xec word: model reset=0, physical_reset_known=false; no side effects."""
+    ec=0xf49300ec
+    logfile=cp.out/(cp.side+'.stderr')
+    pattern=re.compile(r'op=(read|write) offset=(0x[0-9a-f]+) value=(0x[0-9a-f]+) result=(-?[0-9]+)')
+    def lines(start):
+        return ['op=%s offset=%s value=%s result=%s'%m.groups()
+                for m in pattern.finditer(logfile.read_bytes()[start:].decode(errors='replace'))]
+    # Candidate: reset state plus the exact 7a7262 write-zero path (read-back is model storage only).
+    s0=logfile.stat().st_size
+    need(cp.read(ec)==0,'F493 model reset is not zero')
+    cp.write(ec,0);need(cp.read(ec)==0,'F493 candidate write-zero read-back differs')
+    candidate=lines(s0)
+    need(candidate==['op=read offset=0x0 value=0x0 result=0','op=write offset=0x0 value=0x0 result=0',
+                    'op=read offset=0x0 value=0x0 result=0'],'F493 candidate transactions differ: '+repr(candidate))
+    # r82 candidates are separate from generic storage: e4=0 and the static e8=0x17 value.
+    c4=logfile.stat().st_size
+    need(cp.read(0xf49300e4)==0,'F493 e4 reset is not zero')
+    cp.write(0xf49300e4,0);need(cp.read(0xf49300e4)==0,'F493 e4 write-zero read-back differs')
+    candidate_e4=lines(c4)
+    need(len(candidate_e4)==3,'F493 e4 candidate transaction count differs')
+    c8=logfile.stat().st_size
+    need(cp.read(0xf49300e8)==0,'F493 e8 reset is not zero')
+    cp.write(0xf49300e8,0x17);need(cp.read(0xf49300e8)==0x17,'F493 e8 candidate 0x17 read-back differs')
+    candidate_e8=lines(c8)
+    need(len(candidate_e8)==3,'F493 e8 candidate transaction count differs')
+    # Generic full-width storage for ec/e4/e8, including 1 then 0; no original hardware values are claimed.
+    g0=logfile.stat().st_size
+    for v in (0,1,0xffffffff,0xdeadbeef,1,0):
+        cp.write(ec,v);need(cp.read(ec)==v,'F493 generic read-back differs at '+hex(v))
+    generic=lines(g0)
+    need(len(generic)==12,'F493 generic transaction count differs')
+    g4=logfile.stat().st_size
+    for v in (0,1,0xffffffff,0xdeadbeef,1,0):
+        cp.write(0xf49300e4,v);need(cp.read(0xf49300e4)==v,'F493 e4 generic read-back differs at '+hex(v))
+    generic_e4=lines(g4)
+    need(len(generic_e4)==12,'F493 e4 generic transaction count differs')
+    g8=logfile.stat().st_size
+    for v in (0,1,0xffffffff,0xdeadbeef,1,0):
+        cp.write(0xf49300e8,v);need(cp.read(0xf49300e8)==v,'F493 e8 generic read-back differs at '+hex(v))
+    generic_e8=lines(g8)
+    need(len(generic_e8)==12,'F493 e8 generic transaction count differs')
+    # r83/r84: bank0/bank1 +0x100/+0xf8. Candidates remain separate from generic storage; bank2 is rejected.
+    b100=0xf4830100;bf8=0xf48300f8
+    c100=logfile.stat().st_size
+    need(cp.read(b100)==0,'F493 bank0 +0x100 reset is not zero')
+    cp.write(b100,0);need(cp.read(b100)==0,'F493 bank0 +0x100 write-zero read-back differs')
+    candidate_bank0_100=lines(c100)
+    need(len(candidate_bank0_100)==3,'F493 bank0 +0x100 candidate transaction count differs')
+    cf8=logfile.stat().st_size
+    need(cp.read(bf8)==0,'F493 bank0 +0xf8 reset is not zero')
+    cp.write(bf8,0x3ff);need(cp.read(bf8)==0x3ff,'F493 bank0 +0xf8 candidate read-back differs')
+    candidate_bank0_f8=lines(cf8)
+    need(len(candidate_bank0_f8)==3,'F493 bank0 +0xf8 candidate transaction count differs')
+    g100=logfile.stat().st_size
+    for v in (0,1,0xffffffff,0xdeadbeef,1,0):
+        cp.write(b100,v);need(cp.read(b100)==v,'F493 bank0 +0x100 generic read-back differs at '+hex(v))
+    generic_bank0_100=lines(g100)
+    need(len(generic_bank0_100)==12,'F493 bank0 +0x100 generic transaction count differs')
+    gf8=logfile.stat().st_size
+    for v in (0,1,0xffffffff,0xdeadbeef,1,0):
+        cp.write(bf8,v);need(cp.read(bf8)==v,'F493 bank0 +0xf8 generic read-back differs at '+hex(v))
+    generic_bank0_f8=lines(gf8)
+    need(len(generic_bank0_f8)==12,'F493 bank0 +0xf8 generic transaction count differs')
+    b1_100=0xf4840100;b1_f8=0xf48400f8
+    c1_100=logfile.stat().st_size
+    need(cp.read(b1_100)==0,'F493 bank1 +0x100 reset is not zero')
+    cp.write(b1_100,0);need(cp.read(b1_100)==0,'F493 bank1 +0x100 write-zero read-back differs')
+    candidate_bank1_100=lines(c1_100)
+    need(len(candidate_bank1_100)==3,'F493 bank1 +0x100 candidate transaction count differs')
+    c1_f8=logfile.stat().st_size
+    need(cp.read(b1_f8)==0,'F493 bank1 +0xf8 reset is not zero')
+    cp.write(b1_f8,0x3ff);need(cp.read(b1_f8)==0x3ff,'F493 bank1 +0xf8 candidate read-back differs')
+    candidate_bank1_f8=lines(c1_f8)
+    need(len(candidate_bank1_f8)==3,'F493 bank1 +0xf8 candidate transaction count differs')
+    g1_100=logfile.stat().st_size
+    for v in (0,1,0xffffffff,0xdeadbeef,1,0):
+        cp.write(b1_100,v);need(cp.read(b1_100)==v,'F493 bank1 +0x100 generic read-back differs at '+hex(v))
+    generic_bank1_100=lines(g1_100)
+    need(len(generic_bank1_100)==12,'F493 bank1 +0x100 generic transaction count differs')
+    g1_f8=logfile.stat().st_size
+    for v in (0,1,0xffffffff,0xdeadbeef,1,0):
+        cp.write(b1_f8,v);need(cp.read(b1_f8)==v,'F493 bank1 +0xf8 generic read-back differs at '+hex(v))
+    generic_bank1_f8=lines(g1_f8)
+    need(len(generic_bank1_f8)==12,'F493 bank1 +0xf8 generic transaction count differs')
+    # Bank0 must not be changed by bank1 generic storage.
+    need(cp.read(b100)==0 and cp.read(bf8)==0,'F493 bank0 changed by bank1 generic storage')
+    bank0_isolation=dict(bank0_100=0,bank0_f8=0,verified_after_bank1_generic=True)
+    b2_100=0xf4850100;b2_f8=0xf48500f8
+    c2_100=logfile.stat().st_size
+    need(cp.read(b2_100)==0,'F493 bank2 +0x100 reset is not zero')
+    cp.write(b2_100,0);need(cp.read(b2_100)==0,'F493 bank2 +0x100 write-zero read-back differs')
+    candidate_bank2_100=lines(c2_100)
+    need(len(candidate_bank2_100)==3,'F493 bank2 +0x100 candidate transaction count differs')
+    c2_f8=logfile.stat().st_size
+    need(cp.read(b2_f8)==0,'F493 bank2 +0xf8 reset is not zero')
+    cp.write(b2_f8,0x3ff);need(cp.read(b2_f8)==0x3ff,'F493 bank2 +0xf8 candidate read-back differs')
+    candidate_bank2_f8=lines(c2_f8)
+    need(len(candidate_bank2_f8)==3,'F493 bank2 +0xf8 candidate transaction count differs')
+    g2_100=logfile.stat().st_size
+    for v in (0,1,0xffffffff,0xdeadbeef,1,0):
+        cp.write(b2_100,v);need(cp.read(b2_100)==v,'F493 bank2 +0x100 generic read-back differs at '+hex(v))
+    generic_bank2_100=lines(g2_100)
+    need(len(generic_bank2_100)==12,'F493 bank2 +0x100 generic transaction count differs')
+    g2_f8=logfile.stat().st_size
+    for v in (0,1,0xffffffff,0xdeadbeef,1,0):
+        cp.write(b2_f8,v);need(cp.read(b2_f8)==v,'F493 bank2 +0xf8 generic read-back differs at '+hex(v))
+    generic_bank2_f8=lines(g2_f8)
+    need(len(generic_bank2_f8)==12,'F493 bank2 +0xf8 generic transaction count differs')
+    # All three banks remain independent after bank2 generic storage.
+    need(cp.read(b100)==0 and cp.read(bf8)==0 and cp.read(b1_100)==0 and cp.read(b1_f8)==0,
+         'F493 bank0/bank1 changed by bank2 generic storage')
+    three_bank_isolation=dict(bank0_100=0,bank0_f8=0,bank1_100=0,bank1_f8=0,verified_after_bank2_generic=True)
+    # Other neighbours/out-of-window or sub-word accesses must not reach the device.
+    before=logfile.stat().st_size
+    outside=[cp.read(ec+4),cp.read(ec+1),cp.read(ec+2),
+             cp.read(0xf49300e0),cp.read(0xf49300f0),cp.read(0xf49300f4),
+             cp.read(0xf4860100),cp.read(0xf48600f8)]  # bank2 is now valid; bank3 is outside
+    cp.write(0xf49300e0,0xdeadbeef);cp.write(ec+4,0xdeadbeef)  # ec-4 is the valid e8 window, not an outside neighbour
+    cp.write(0xf49300e0,1);cp.write(0xf49300f0,1);cp.write(0xf49300f4,1)
+    cp.write(0xf4860100,0xdeadbeef);cp.write(0xf48600f8,0xdeadbeef)  # bank3 remains unmapped
+    cp.qtest('writeb %#x 0xff'%b100);cp.qtest('writew %#x 0xffff'%b100);cp.qtest('writel %#x 0xdeadbeef'%(b100+2))
+    cp.qtest('writeb %#x 0xff'%bf8);cp.qtest('writew %#x 0xffff'%bf8);cp.qtest('writel %#x 0xdeadbeef'%(bf8+2))
+    cp.qtest('writeb %#x 0xff'%b1_100);cp.qtest('writew %#x 0xffff'%b1_100);cp.qtest('writel %#x 0xdeadbeef'%(b1_100+2))
+    cp.qtest('writeb %#x 0xff'%b1_f8);cp.qtest('writew %#x 0xffff'%b1_f8);cp.qtest('writel %#x 0xdeadbeef'%(b1_f8+2))
+    cp.qtest('writeb %#x 0xff'%b2_100);cp.qtest('writew %#x 0xffff'%b2_100);cp.qtest('writel %#x 0xdeadbeef'%(b2_100+2))
+    cp.qtest('writeb %#x 0xff'%b2_f8);cp.qtest('writew %#x 0xffff'%b2_f8);cp.qtest('writel %#x 0xdeadbeef'%(b2_f8+2))
+    cp.qtest('writeb %#x 0xff'%ec);cp.qtest('writew %#x 0xffff'%ec)
+    cp.qtest('writeb %#x 0xff'%(ec+1));cp.qtest('writew %#x 0xffff'%(ec+2));cp.qtest('writel %#x 0xdeadbeef'%(ec+2))
+    after_reject=logfile.stat().st_size
+    need(cp.read(ec)==0 and cp.read(0xf49300e4)==0 and cp.read(0xf49300e8)==0 and
+         cp.read(b100)==0 and cp.read(bf8)==0 and cp.read(b1_100)==0 and cp.read(b1_f8)==0 and
+         cp.read(b2_100)==0 and cp.read(b2_f8)==0,'F493 rejected access changed a stored word')
+    # The final read-backs are valid evidence, not rejected accesses; exclude them from the rejection segment.
+    rejected_segment=logfile.read_bytes()[before:after_reject].decode(errors='replace')
+    need('CP_F493_CONFIG' not in rejected_segment,'F493 rejected access reached the independent device')
+    return dict(profile='virtual-cp-f493-config-v1',address=hex(ec),bytes=4,model_reset=0,physical_reset_known=False,
+                candidate=dict(path='7a7262 write 0 completes',fresh_actual=False,transactions=candidate),
+                candidate_e4=dict(path='7a7240 write 0 completes',fresh_actual=False,transactions=candidate_e4),
+                candidate_e8=dict(path='7a724a write 0x17 (static candidate only)',fresh_actual=False,transactions=candidate_e8),
+                generic=dict(claims_original_values=False,transactions=generic),
+                generic_e4=dict(claims_original_values=False,transactions=generic_e4),
+                generic_e8=dict(claims_original_values=False,transactions=generic_e8),
+                candidate_bank0_100=dict(path='7a72e8 write 0 at bank0 +0x100',fresh_actual=False,transactions=candidate_bank0_100),
+                candidate_bank0_f8=dict(path='7a72f0 write 0x3ff at bank0 +0xf8 (static candidate only)',fresh_actual=False,transactions=candidate_bank0_f8),
+                generic_bank0_100=dict(claims_original_values=False,transactions=generic_bank0_100),
+                generic_bank0_f8=dict(claims_original_values=False,transactions=generic_bank0_f8),
+                candidate_bank1_100=dict(path='7a72e8 write 0 at bank1 +0x100',fresh_actual=False,transactions=candidate_bank1_100),
+                candidate_bank1_f8=dict(path='7a72f0 write 0x3ff at bank1 +0xf8 (static candidate only)',fresh_actual=False,transactions=candidate_bank1_f8),
+                generic_bank1_100=dict(claims_original_values=False,transactions=generic_bank1_100),
+                generic_bank1_f8=dict(claims_original_values=False,transactions=generic_bank1_f8),
+                bank0_isolation=bank0_isolation,
+                candidate_bank2_100=dict(path='7a72e8 write 0 at bank2 +0x100',fresh_actual=False,transactions=candidate_bank2_100),
+                candidate_bank2_f8=dict(path='7a72f0 write 0x3ff at bank2 +0xf8 (static candidate only)',fresh_actual=False,transactions=candidate_bank2_f8),
+                generic_bank2_100=dict(claims_original_values=False,transactions=generic_bank2_100),
+                generic_bank2_f8=dict(claims_original_values=False,transactions=generic_bank2_f8),
+                three_bank_isolation=three_bank_isolation,
+                descriptor_layout=dict(bytes_per_record=0x20,records_per_bank=10,bank_stride=0x140,
+                                       bank0_first_ram=0x17a8868,bank1_first_ram=0x17a89a8,bank2_first_ram=0x17a8ae8,
+                                       descriptor36_bytes=0x24,descriptor36_records_per_bank=8,descriptor36_bank_stride=0x120,
+                                       descriptor36_bank0_first_ram=0x17a8508,descriptor36_bank1_first_ram=0x17a8628,descriptor36_bank2_first_ram=0x17a8748,
+                                       registration_ids=[0x26,0x28,0x2a,0x25,0x27,0x29],registration_not_irq=True,ec1_static_candidate=True,
+                                       note='static layout metadata only; ordinary CP RAM descriptors are not a device model'),
+                outside_window=dict(values=outside,rejected_without_device_log=True,other_offsets_remain_rejected=True,bank3_rejected=True,bank1_mapped=True,bank2_mapped=True,bank3_mapped=False),
+                subword_unaligned_rejected=True,side_effects=False,ready_or_ack=False,irq=False,clock=False,reset=False,
+                dmmcfg_side_effect=False,physical_compatible=False,bank1_mapped=True,bank2_mapped=True,bank3_mapped=False)
+
+
+def gpio1_func(cp):
+    """r87: one aligned 4-byte opaque latch at GPIO1_FUNC 0xf101e030; synthetic values only."""
+    base=0xf101e030;dir_base=0xf101e000;inen_base=0xf101e020
+    logfile=cp.out/(cp.side+'.stderr')
+    pattern=re.compile(r'op=(read|write) offset=(0x[0-9a-f]+) value=(0x[0-9a-f]+) result=(-?[0-9]+)')
+    def lines(start,word='func'):
+        text=logfile.read_bytes()[start:].decode(errors='replace')
+        return ['op=%s offset=%s value=%s result=%s'%m.groups()
+                for m in pattern.finditer(text) if ('word='+word+' ') in text[max(0,m.start()-160):m.start()]]
+    # r88: DIR candidate reset read 0 and generic synthetic write/read are separate; 0 is not a normal direction.
+    cd=logfile.stat().st_size
+    need(cp.read(dir_base)==0,'GPIO1_DIR model reset read is not zero')
+    candidate_dir=lines(cd,'dir')
+    need(len(candidate_dir)==1,'GPIO1_DIR candidate transaction count differs')
+    gd=logfile.stat().st_size
+    for v in (1,0xffffffff,0xdeadbeef,0):
+        cp.write(dir_base,v);need(cp.read(dir_base)==v,'GPIO1_DIR generic readback differs at '+hex(v))
+    generic_dir=lines(gd,'dir')
+    need(len(generic_dir)==8,'GPIO1_DIR generic transaction count differs')
+    # r89: INEN candidate reset read 0 and generic synthetic write/read are separate; 0 is not a normal enable value.
+    ci=logfile.stat().st_size
+    need(cp.read(inen_base)==0,'GPIO1_INEN model reset read is not zero')
+    candidate_inen=lines(ci,'inen')
+    need(len(candidate_inen)==1,'GPIO1_INEN candidate transaction count differs')
+    gi=logfile.stat().st_size
+    for v in (1,0xffffffff,0xdeadbeef,0):
+        cp.write(inen_base,v);need(cp.read(inen_base)==v,'GPIO1_INEN generic readback differs at '+hex(v))
+    generic_inen=lines(gi,'inen')
+    need(len(generic_inen)==8,'GPIO1_INEN generic transaction count differs')
+    # Candidate: reset read 0, then synthetic 0 and 2 writes/reads. These are model inputs only; the real FUNC
+    # value and the bit-1 requirement are UNKNOWN, and neither 0 nor 2 is called a normal value.
+    c0=logfile.stat().st_size
+    need(cp.read(base)==0,'GPIO1_FUNC model reset read is not zero')
+    for v in (0,2):
+        cp.write(base,v);need(cp.read(base)==v,'GPIO1_FUNC candidate write/read differs at '+str(v))
+    candidate=lines(c0)
+    need(len(candidate)==5,'GPIO1_FUNC candidate transaction count differs')
+    # Generic storage: full 32-bit words, still synthetic and not original hardware values.
+    g0=logfile.stat().st_size
+    for v in (0xffffffff,0xdeadbeef,0):
+        cp.write(base,v);need(cp.read(base)==v,'GPIO1_FUNC generic readback differs at '+hex(v))
+    generic=lines(g0)
+    need(len(generic)==6,'GPIO1_FUNC generic transaction count differs')
+    need(cp.read(base)==0,'GPIO1_FUNC final generic readback differs')
+    # Unaligned/sub-word accesses inside the 4-byte region are refused before the model is called:
+    # no CP_GPIO1_FUNC log line may appear and the latch must stay unchanged. This is a transport-level
+    # rejection, so the device-marker based rejected() helper is intentionally not used here.
+    before=logfile.stat().st_size
+    unaligned_value=cp.read(base+1);subword_low_value=cp.read(base+2)
+    cp.qtest('writeb %#x 0xff'%base);cp.qtest('writew %#x 0xffff'%base);cp.qtest('writel %#x 0xdeadbeef'%(base+2))
+    cp.qtest('writeb %#x 0xff'%(base+1));cp.qtest('writew %#x 0xffff'%(base+2))
+    cp.qtest('readb %#x'%base);cp.qtest('readw %#x'%(base+2))
+    segment=logfile.read_bytes()[before:].decode(errors='replace')
+    need('CP_GPIO1' not in segment,'GPIO1 unaligned/sub-word access reached the device')
+    need(cp.read(base)==0 and cp.read(dir_base)==0,'GPIO1 latch changed by unaligned/sub-word access')
+    unaligned=dict(address=hex(base+1),value=unaligned_value,device_log=False)
+    subword_low=dict(address=hex(base+2),value=subword_low_value,device_log=False)
+    # +0x34/+0x38 and other GPIO ports are unmapped: the access never reaches this device, so the
+    # marker-based rejected() helper cannot apply. Record values and prove no device log appeared.
+    before=logfile.stat().st_size
+    lower_value=cp.read(0xf101e034);upper_value=cp.read(0xf101e038)
+    lower=dict(address='0xf101e034',value=lower_value,device_log=False);upper=dict(address='0xf101e038',value=upper_value,device_log=False)
+    before=logfile.stat().st_size
+    # r89: INEN 0xf101e020 is now a mapped word, so it leaves the rejected list (7 remain: +4/+8/RDATA/+0x34/+0x38/WDATA/other port).
+    other=[cp.read(0xf101e004),cp.read(0xf101e008),cp.read(0xf101e010),cp.read(0xf101e034),cp.read(0xf101e038),cp.read(0xf101e040),cp.read(0xf101e100)]
+    need('CP_GPIO1' not in logfile.read_bytes()[before:].decode(errors='replace'),'GPIO1 window leaked onto RDATA/WDATA/other registers/ports')
+    need(cp.read(base)==0 and cp.read(dir_base)==0,'GPIO1 latch changed during rejection checks')
+    # DIR/FUNC isolation: writing one word never changes the other.
+    cp.write(dir_base,0x5a5a5a5a);need(cp.read(base)==0,'DIR write aliased FUNC')
+    cp.write(base,0xa5a5a5a5);need(cp.read(dir_base)==0x5a5a5a5a,'FUNC write aliased DIR')
+    cp.write(base,0);cp.write(dir_base,0)
+    need(cp.read(base)==0 and cp.read(dir_base)==0,'GPIO1 final reset-state readback differs')
+    # r89: INEN is an independent third word; DIR/FUNC writes never alias INEN.
+    cp.write(inen_base,0x5a5a5a5a)
+    need(cp.read(dir_base)==0 and cp.read(base)==0,'INEN write aliased DIR/FUNC')
+    cp.write(dir_base,0x11111111)
+    need(cp.read(inen_base)==0x5a5a5a5a,'DIR write aliased INEN')
+    cp.write(base,0xa5a5a5a5)
+    need(cp.read(inen_base)==0x5a5a5a5a,'FUNC write aliased INEN')
+    cp.write(inen_base,0)
+    need(cp.read(dir_base)==0x11111111 and cp.read(base)==0xa5a5a5a5 and cp.read(inen_base)==0,
+         'GPIO1 INEN final reset-state readback differs')
+    return dict(profile='virtual-cp-gpio1-func-v1',address=hex(base),bytes=4,model_reset=0,physical_reset_known=False,
+                candidate=dict(path='reset read 0; synthetic 0 and 2 write/read',fresh_actual=False,transactions=candidate,real_bit1_value='UNKNOWN',normal_value_claimed=False),
+                generic=dict(claims_original_values=False,transactions=generic),
+                unaligned_rejected=unaligned,subword_low_rejected=subword_low,subword_rejected=True,lower_neighbor_rejected=lower,upper_neighbor_rejected=upper,
+                other_gpio_unmapped=other,pin_direction=False,function_switch=False,irq=False,ready=False,clock=False,reset=False,dmmcfg_side_effect=False,
+                gpio18_state_copied=False,side_effects=False,physical_compatible=False,
+                dir=dict(address=hex(dir_base),bytes=4,model_reset=0,physical_reset_known=False,
+                         candidate=dict(path='reset read 0 (synthetic model input)',fresh_actual=False,transactions=candidate_dir,real_direction='UNKNOWN',normal_value_claimed=False),
+                         generic=dict(claims_original_values=False,transactions=generic_dir),
+                         rdata_wdata_rejected=True,set_clr_companions_rejected=True,func_isolated=True,pin_direction=False,irq=False,ready=False,
+                         clock=False,reset=False,dmmcfg_side_effect=False,gpio18_state_copied=False,side_effects=False,physical_compatible=False),
+                inen=dict(address=hex(inen_base),bytes=4,model_reset=0,physical_reset_known=False,
+                          candidate=dict(path='reset read 0 (synthetic model input)',fresh_actual=False,transactions=candidate_inen,real_input_enable='UNKNOWN',normal_value_claimed=False),
+                          generic=dict(claims_original_values=False,transactions=generic_inen),
+                          rdata_wdata_rejected=True,set_clr_companions_rejected=True,dir_func_isolated=True,pin_direction=False,irq=False,ready=False,
+                          clock=False,reset=False,dmmcfg_side_effect=False,gpio18_state_copied=False,side_effects=False,physical_compatible=False))
+
+
+def srst_misc_clr(cp):
+    """r92: write-only SRST_MISC CLR 0xf1388368; no MMIO read-back is used to prove a value."""
+    base=0xf1388368
+    logfile=cp.out/(cp.side+'.stderr')
+    pattern=re.compile(r'op=(read|write) offset=(0x[0-9a-f]+) value=(0x[0-9a-f]+) result=(-?[0-9]+)')
+    def lines(start):
+        text=logfile.read_bytes()[start:].decode(errors='replace')
+        return ['op=%s offset=%s value=%s result=%s'%m.groups()
+                for m in pattern.finditer(text) if 'CP_SRST_MISC_CLR ' in text[max(0,m.start()-140):m.start()]]
+    # Candidate and generic host write transactions are separate; no read-back follows either group.
+    c0=logfile.stat().st_size
+    cp.write(base,0x00100000)
+    candidate=lines(c0)
+    need(len(candidate)==1 and candidate[0].startswith('op=write ') and candidate[0].endswith('result=0'),
+         'SRST_MISC CLR candidate write transaction differs')
+    g0=logfile.stat().st_size
+    for value in (0,0xffffffff,0xdeadbeef):
+        cp.write(base,value)
+    generic=lines(g0)
+    need(len(generic)==3 and all(x.startswith('op=write ') and x.endswith('result=0') for x in generic),
+         'SRST_MISC CLR generic write transactions differ')
+    # The only read issued here proves rejection, not a stored value or a physical reset state.
+    r0=logfile.stat().st_size
+    rejected_read_value=cp.read(base)
+    read_rejections=lines(r0)
+    need(len(read_rejections)==1 and read_rejections[0].startswith('op=read ') and not read_rejections[0].endswith('result=0'),
+         'SRST_MISC CLR guest read was not rejected')
+    # DATA/SET/+0x36c/LOGIC/SERIAL neighbours and unaligned/sub-word accesses are not this device.
+    before=logfile.stat().st_size
+    neighbor_values=[cp.read(0xf1388360),cp.read(0xf1388364),cp.read(0xf138836c),cp.read(0xf1388370),
+                     cp.read(0xf1388374),cp.read(0xf1388378),cp.read(0xf1388358)]
+    need('CP_SRST_MISC_CLR' not in logfile.read_bytes()[before:].decode(errors='replace'),
+         'SRST_MISC CLR leaked onto DATA/SET/LOGIC/SERIAL')
+    before=logfile.stat().st_size
+    unaligned_value=cp.read(base+1)
+    cp.qtest('writeb %#x 0xff'%base);cp.qtest('writew %#x 0xffff'%base);cp.qtest('writel %#x 0xdeadbeef'%(base+2))
+    need('CP_SRST_MISC_CLR' not in logfile.read_bytes()[before:].decode(errors='replace'),
+         'SRST_MISC CLR unaligned/sub-word access reached the device')
+    return dict(device='a7c2-cp-srst-misc-clr',address=hex(base),bytes=4,write_only=True,physical_reset_known=False,
+                candidate=dict(value='0x00100000',fresh_actual=False,normal_value_claimed=False,transactions=candidate),
+                generic=dict(values=['0x0','0xffffffff','0xdeadbeef'],fresh_actual=False,claims_original_values=False,transactions=generic),
+                guest_read_rejected=dict(value=rejected_read_value,transactions=read_rejections,mmio_readback_used=False),
+                diagnostic_last_write='host core selftest only; never exposed as physical reset or guest read-back',
+                bit20_static_adc0_only=True,dynamic_caller='UNKNOWN',bit20_cleared_claimed=False,adc_reset_claimed=False,
+                neighbors_rejected=neighbor_values,unaligned_rejected=dict(address=hex(base+1),value=unaligned_value,device_log=False),
+                subword_rejected=True,side_effects=False,ready_or_ack=False,irq=False,clock=False,reset=False,
+                dmmcfg_side_effect=False,physical_compatible=False)
+
+
+def adc_clkctl(cp):
+    """r99: four independent ADC CLKCTL configuration latches at 0xf104000c/0xf1040044/0xf1040048/0xf104004c."""
+    base0c=0xf104000c;base44=0xf1040044;base48=0xf1040048;base4c=0xf104004c
+    logfile=cp.out/(cp.side+'.stderr')
+    pattern=re.compile(r'op=(read|write) offset=(0x[0-9a-f]+) value=(0x[0-9a-f]+) result=(-?[0-9]+)')
+    def lines(start,word):
+        text=logfile.read_bytes()[start:].decode(errors='replace')
+        return ['op=%s offset=%s value=%s result=%s'%m.groups()
+                for line in text.splitlines() if line.startswith('CP_ADC_CLKCTL ') and ('word=%s '%word) in line
+                for m in pattern.finditer(line)]
+    def half(address):
+        # QEMU qtest 16-bit access is readw/writew (there is no readh/writeh command).
+        reply=cp.qtest('readw %#x'%address)
+        value=int(reply[0],16) if len(reply)==1 and re.fullmatch(r'0x[0-9a-fA-F]{1,16}',reply[0] or '') else None
+        need(value is not None and value<=0xffff,'Malformed qtest readw response: '+repr(reply))
+        return value
+    def put(address,value):
+        cp.qtest('writew %#x %#x'%(address,value))
+    def rmw(base,word,mask,rows,expected):
+        result=[]
+        for start,low in rows:
+            put(base,start)
+            old=half(base)
+            new=(old&(0xffff^mask))|(low&mask)
+            put(base,new)
+            back=half(base)
+            need(back==new and (back&mask)==(low&mask) and (back&(0xffff^mask))==(start&(0xffff^mask)),
+                 'ADC CLKCTL host RMW differs at '+hex(base))
+            result.append(dict(start=hex(start),low=low,old=hex(old),written=hex(new),read_back=hex(back)))
+        need([r['read_back'] for r in result]==expected,'ADC CLKCTL host RMW expected values differ at '+hex(base))
+        return result
+    # Independent candidate reset reads. Zero is only the model configuration reset, never a normal value.
+    c48=logfile.stat().st_size
+    need(half(base48)==0,'ADC CLKCTL 48 model reset read is not zero')
+    candidate48=lines(c48,'48');need(len(candidate48)==1,'ADC CLKCTL 48 candidate transaction count differs')
+    c4c=logfile.stat().st_size
+    need(half(base4c)==0,'ADC CLKCTL 4c model reset read is not zero')
+    candidate4c=lines(c4c,'4c');need(len(candidate4c)==1,'ADC CLKCTL 4c candidate transaction count differs')
+    c44=logfile.stat().st_size
+    need(half(base44)==0,'ADC CLKCTL 44 model reset read is not zero')
+    candidate44=lines(c44,'44');need(len(candidate44)==1,'ADC CLKCTL 44 candidate transaction count differs')
+    c0c=logfile.stat().st_size
+    need(half(base0c)==0,'ADC CLKCTL 0c model reset read is not zero')
+    candidate0c=lines(c0c,'0c');need(len(candidate0c)==1,'ADC CLKCTL 0c candidate transaction count differs')
+    # Generic host write/read of complete 16-bit values, independently for each word.
+    g48=logfile.stat().st_size
+    for value in (0,2,7,0xffff,0x1234):
+        put(base48,value);need(half(base48)==value,'ADC CLKCTL 48 generic readback differs at '+hex(value))
+    generic48=lines(g48,'48');need(len(generic48)==10,'ADC CLKCTL 48 generic transaction count differs')
+    g4c=logfile.stat().st_size
+    for value in (0,2,7,0xffff,0x1234):
+        put(base4c,value);need(half(base4c)==value,'ADC CLKCTL 4c generic readback differs at '+hex(value))
+    generic4c=lines(g4c,'4c');need(len(generic4c)==10,'ADC CLKCTL 4c generic transaction count differs')
+    g44=logfile.stat().st_size
+    for value in (0,1,3,0xffff,0x1234):
+        put(base44,value);need(half(base44)==value,'ADC CLKCTL 44 generic readback differs at '+hex(value))
+    generic44=lines(g44,'44');need(len(generic44)==10,'ADC CLKCTL 44 generic transaction count differs')
+    g0c=logfile.stat().st_size
+    for value in (0,0x10,0x110,0xffff,0x1234):
+        put(base0c,value);need(half(base0c)==value,'ADC CLKCTL 0c generic readback differs at '+hex(value))
+    generic0c=lines(g0c,'0c');need(len(generic0c)==10,'ADC CLKCTL 0c generic transaction count differs')
+    # bit0 is storage only: a bit0 write/read never proves conversion/power/ready (mixed-word guard).
+    b0=logfile.stat().st_size
+    put(base0c,1);bit0_value=half(base0c);need(bit0_value==1,'ADC CLKCTL 0c bit0 storage readback differs')
+    bit0=lines(b0,'0c');need(len(bit0)==2,'ADC CLKCTL 0c bit0 storage transaction count differs')
+    # Host-only RMW helpers mirror the CP low-3 and low-4 configuration sequences; they are not guest execution.
+    m48=logfile.stat().st_size
+    rows48=rmw(base48,'48',0x7,[(0x1234,2),(0xabcd,7),(0xffff,0),(0x0000,5),(0x8001,3)],
+               ['0x1232','0xabcf','0xfff8','0x5','0x8003'])
+    log48=lines(m48,'48');need(len(log48)==20,'ADC CLKCTL 48 RMW transaction count differs')
+    m4c=logfile.stat().st_size
+    rows4c=rmw(base4c,'4c',0xf,[(0x1234,2),(0xabcd,7),(0xffff,0),(0x0000,5),(0x8001,3)],
+               ['0x1232','0xabc7','0xfff0','0x5','0x8003'])
+    log4c=lines(m4c,'4c');need(len(log4c)==20,'ADC CLKCTL 4c RMW transaction count differs')
+    m44=logfile.stat().st_size
+    rows44=rmw(base44,'44',0x1,[(0x1234,1),(0xabcd,0),(0xffff,0),(0x0000,1),(0x8000,1)],
+               ['0x1235','0xabcc','0xfffe','0x1','0x8001'])
+    log44=lines(m44,'44');need(len(log44)==20,'ADC CLKCTL 44 RMW transaction count differs')
+    # OR-bit4 configuration: the CP does old|0x10, then reads bit4 back. Upper bits preserved, bit4 ends set.
+    o0c=logfile.stat().st_size
+    rows0c=[]
+    for start in (0x0000,0xabcc,0xabcd,0x8000,0x1234):
+        put(base0c,start)
+        old=half(base0c)
+        put(base0c,old|0x10)
+        back=half(base0c)
+        need(back==(old|0x10) and (back&0x10)==0x10 and (back&0xffef)==(start&0xffef),'ADC CLKCTL 0c OR-bit4 differs at '+hex(start))
+        rows0c.append(dict(start=hex(start),old=hex(old),written=hex(old|0x10),read_back=hex(back),bit4=1))
+    need([r['read_back'] for r in rows0c]==['0x10','0xabdc','0xabdd','0x8010','0x1234'],'ADC CLKCTL 0c OR-bit4 expected values differ')
+    log0c=lines(o0c,'0c');need(len(log0c)==20,'ADC CLKCTL 0c OR-bit4 transaction count differs')
+    # Odd addresses, byte and neighbour/status/bank1 accesses are rejected without a device line.
+    before=logfile.stat().st_size
+    odd_value=cp.read(base48+1)
+    cp.qtest('readb %#x'%base48);cp.qtest('readb %#x'%(base48+1));cp.qtest('writeb %#x 0xff'%base48)
+    cp.qtest('readw %#x'%(base48+2));cp.qtest('writew %#x 0xffff'%(base48+2))
+    cp.qtest('readw 0xf104004a');cp.qtest('writew 0xf104004a 0xffff')
+    segment=logfile.read_bytes()[before:].decode(errors='replace')
+    need('CP_ADC_CLKCTL' not in segment,'ADC CLKCTL odd/byte/neighbour-halfword access reached the device')
+    before=logfile.stat().st_size
+    # Do not use a 32-bit read at 0x4a for the rejection list: it spans 0x4a/0x4c and QEMU can split it.
+    # The halfword probes above already reject 0x4a itself. Use only aligned 32-bit neighbours here.
+    outside=[cp.read(0xf1040040),cp.read(0xf104003c),cp.read(0xf1040050),cp.read(0xf104000c),cp.read(0xf1040010),cp.read(0xf1041048),cp.read(0xf1040054)]
+    need('CP_ADC_CLKCTL' not in logfile.read_bytes()[before:].decode(errors='replace'),'ADC CLKCTL leaked onto neighbours/bank1/status words')
+    # valid.max_access_size = 4 presents the original 32-bit access to accepts, which rejects it whole.
+    # There must be no successful device transaction and no partial state change; a qtest cannot split it now.
+    before=logfile.stat().st_size
+    cp.qtest('readl %#x'%base48);cp.qtest('writel %#x 0xffffffff'%base48)
+    cp.qtest('readl %#x'%base4c);cp.qtest('writel %#x 0xffffffff'%base4c)
+    cp.qtest('readl %#x'%base44);cp.qtest('writel %#x 0xffffffff'%base44)
+    cp.qtest('readl %#x'%base0c);cp.qtest('writel %#x 0xffffffff'%base0c)
+    wide_reject_log=lines(before,'48')+lines(before,'4c')+lines(before,'44')+lines(before,'0c')
+    need(not wide_reject_log,'ADC CLKCTL 32-bit access produced a successful device transaction')
+    need(half(base48)==0x8003 and half(base4c)==0x8003 and half(base44)==0x8001 and half(base0c)==0x1234,'ADC CLKCTL 32-bit probe changed state')
+    after_wide=lines(before,'48')+lines(before,'4c')+lines(before,'44')+lines(before,'0c')
+    need(len(after_wide)==4,'ADC CLKCTL post-rejection state read-back differs')
+    # Final reset-state writes and reads for the three words.
+    f0=logfile.stat().st_size
+    put(base48,0);need(half(base48)==0,'ADC CLKCTL 48 final reset-state readback differs')
+    put(base4c,0);need(half(base4c)==0,'ADC CLKCTL 4c final reset-state readback differs')
+    put(base44,0);need(half(base44)==0,'ADC CLKCTL 44 final reset-state readback differs')
+    put(base0c,0);need(half(base0c)==0,'ADC CLKCTL 0c final reset-state readback differs')
+    final=lines(f0,'48')+lines(f0,'4c')+lines(f0,'44')+lines(f0,'0c');need(len(final)==8,'ADC CLKCTL final transaction count differs')
+    return dict(device='a7c2-cp-adc-clkctl',address0c=hex(base0c),address44=hex(base44),address48=hex(base48),address4c=hex(base4c),bytes=2,access='aligned-halfword',
+                model_reset=0,physical_reset_known=False,valid_max_access_size=4,impl_max_access_size=4,
+                candidate0c=dict(path='model reset read 0 only',fresh_actual=False,normal_value_claimed=False,transactions=candidate0c),
+                candidate44=dict(path='model reset read 0 only',fresh_actual=False,normal_value_claimed=False,transactions=candidate44),
+                candidate48=dict(path='model reset read 0 only',fresh_actual=False,normal_value_claimed=False,transactions=candidate48),
+                candidate4c=dict(path='model reset read 0 only',fresh_actual=False,normal_value_claimed=False,transactions=candidate4c),
+                generic0c=dict(values=['0x0','0x10','0x110','0xffff','0x1234'],fresh_actual=False,claims_original_values=False,transactions=generic0c),
+                generic44=dict(values=['0x0','0x1','0x3','0xffff','0x1234'],fresh_actual=False,claims_original_values=False,transactions=generic44),
+                generic48=dict(values=['0x0','0x2','0x7','0xffff','0x1234'],fresh_actual=False,claims_original_values=False,transactions=generic48),
+                generic4c=dict(values=['0x0','0x2','0x7','0xffff','0x1234'],fresh_actual=False,claims_original_values=False,transactions=generic4c),
+                host_rmw_low3=dict(rule='(old & ~7) | (value & 7)',host_only=True,guest_execution=False,rows=rows48,transactions=log48),
+                host_rmw_low4=dict(rule='(old & ~0xf) | (value & 0xf)',host_only=True,guest_execution=False,rows=rows4c,transactions=log4c),
+                host_or_bit4=dict(rule='old | 0x10, then bit4 read back',host_only=True,guest_execution=False,rows=rows0c,transactions=log0c),
+                bit0_storage_only=dict(value=bit0_value,transactions=bit0,status_producer=False,conversion_or_ready_proven=False,
+                                       note='0c bit0 write/read is storage only; bf536e reads this same halfword bit0 as a status consumer and the address-level device cannot distinguish it'),
+                host_rmw_low1=dict(rule='(old & ~1) | (value & 1)',host_only=True,guest_execution=False,rows=rows44,transactions=log44),
+                odd_rejected=dict(address=hex(base48+1),value=odd_value,device_log=False),byte_rejected=True,
+                outside_rejected=outside,neighbors=[0xf104003c,0xf1040040,0xf104004a,0xf1040050,0xf1040054],
+                bank1_rejected=True,status_words_rejected=[0xf1040010,0xf1040050],mixed_word_status_guard=dict(address='0xf104000c',bit0_status_consumer_pc='0xbf5376',config_helper_pc='0xbf537e',status_model_unimplemented_required=True,bus_cannot_distinguish=True,real_bit0_producer='UNKNOWN'),
+                word32_qtest_observable=True,word32_whole_access_rejected=True,partial_success=0,
+                word32_rejection_probe=wide_reject_log,word32_state_after=after_wide,
+                word32_note='valid.max_access_size=4 lets a whole 32-bit access reach accepts and be rejected before any device callback; no successful transaction and no partial write',
+                ready_or_complete=False,clock_switch=False,conversion=False,sampling=False,irq=False,pcie=False,clock=False,reset=False,
+                dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
+
+
+
 def pl330(cp):
     helper=runpy.run_path(str(HERE.parents[1]/'report/virtual-dma330/sony-pl330/test_hardware.py'))
     rows=[]
@@ -2628,7 +3243,7 @@ def record_check(result,name,operation):
 
 
 def run(binary,output,only=None):
-    need(only in (None,'scu_i2c','htp','peer_low_alias'),'Unknown component selection')
+    need(only in (None,'scu_i2c','htp','peer_low_alias','f493_config','gpio1_func','srst_misc_clr','adc_clkctl'),'Unknown component selection')
     output=Path(output).absolute();binary=Path(binary).resolve(strict=True)
     need(not str(output).startswith('/tmp/') and not output.exists(),'Use a new project output directory')
     output.mkdir(mode=0o700);pair=output/'pair';devices=output/'devices';devices.mkdir(mode=0o700)
@@ -2659,7 +3274,7 @@ def run(binary,output,only=None):
             pending_or_irq_synthesized=False,group1_is_component_test_prerequisite=True)
         for name,operation in (('gpio',lambda:gpio(ap,cp)),('keyboard',lambda:keyboard(cp)),
                                ('p1_spi_component',lambda:p1_spi_component(ap,cp)),('scu_i2c',lambda:scu_i2c(cp)),
-                               ('htp',lambda:htp_reg5d4_transactions(cp)),
+                               ('htp',lambda:htp_reg5d4_transactions(cp)),('f493_config',lambda:f493_config(cp)),('gpio1_func',lambda:gpio1_func(cp)),('srst_misc_clr',lambda:srst_misc_clr(cp)),('adc_clkctl',lambda:adc_clkctl(cp)),
                                ('tpu_watchdog',lambda:tpu_watchdog(cp)),('dma',lambda:dma(ap,cp)),
                                ('pl080',lambda:pl080(cp)),('pl330',lambda:pl330(cp)),('peer_low_alias',lambda:peer_low_alias(ap,cp)),('uart',lambda:uart(cp,devices)),
                                ('keyboard_reset',lambda:keyboard_reset(cp))):
@@ -2695,7 +3310,7 @@ def run(binary,output,only=None):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--binary',required=True,type=Path);parser.add_argument('--output',required=True,type=Path)
-    parser.add_argument('--only',choices=('scu_i2c','htp','peer_low_alias'),help='Run only the specified component group; not full-batch acceptance')
+    parser.add_argument('--only',choices=('scu_i2c','htp','peer_low_alias','f493_config','gpio1_func','srst_misc_clr','adc_clkctl'),help='Run only the specified component group; not full-batch acceptance')
     args=parser.parse_args();result=run(args.binary,args.output,args.only)
     print(json.dumps(dict(verified=result['verified'],selected_checks_verified=result['selected_checks_verified'],output=str(args.output),error=result.get('error'))))
     raise SystemExit(0 if result['selected_checks_verified'] else 1)

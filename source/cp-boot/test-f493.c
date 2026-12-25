@@ -1,0 +1,148 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "f493.h"
+
+#include <stdio.h>
+
+static unsigned checks;
+static unsigned failures;
+#define CHECK(cond) do { \
+        checks++; \
+        if (!(cond)) { \
+            fprintf(stderr, "CHECK failed at line %d: %s\n", __LINE__, #cond); \
+            failures++; \
+        } \
+    } while (0)
+
+int main(void)
+{
+    struct f493_config s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(F493_CONFIG_EC_ADDRESS == 0xf49300ecu);
+    CHECK(F493_CONFIG_WINDOW_SIZE == 0x4u);
+    CHECK(f493_config_init(NULL) == F493_CONFIG_ERR_ACCESS);
+    CHECK(f493_config_init(&s) == F493_CONFIG_OK);
+    CHECK(s.ec_last_write == 0u);  /* model reset only; physical reset is unknown */
+    CHECK(f493_config_read(&s, 0, &value) == F493_CONFIG_OK);
+    CHECK(value == 0u);
+    CHECK(f493_config_read(NULL, 0, &value) == F493_CONFIG_ERR_ACCESS);
+    CHECK(f493_config_read(&s, 0, NULL) == F493_CONFIG_ERR_ACCESS);
+    CHECK(f493_config_write(NULL, 0, 0) == F493_CONFIG_ERR_ACCESS);
+    CHECK(f493_config_write(&s, 0, 0) == F493_CONFIG_OK);
+    CHECK(f493_config_read(&s, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_write(&s, 0, 1) == F493_CONFIG_OK);
+    CHECK(f493_config_read(&s, 0, &value) == F493_CONFIG_OK && value == 1u);
+    CHECK(f493_config_write(&s, 0, 0) == F493_CONFIG_OK);  /* 1 then 0, the 7a7262 candidate path */
+    CHECK(f493_config_read(&s, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_write(&s, 0, 0xffffffffu) == F493_CONFIG_OK);
+    CHECK(f493_config_read(&s, 0, &value) == F493_CONFIG_OK && value == 0xffffffffu);
+    CHECK(f493_config_write(&s, 0, 0xdeadbeefu) == F493_CONFIG_OK);
+    CHECK(f493_config_read(&s, 0, &value) == F493_CONFIG_OK && value == 0xdeadbeefu);
+    /* r82: e4=0 and the e8=0x17 candidate, then generic full-width storage and independence. */
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_E4, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_E4, 0, 0) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_E4, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_E8, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_E8, 0, 0x17) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_E8, 0, &value) == F493_CONFIG_OK && value == 0x17u);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_E4, 0, 0xffffffffu) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_E4, 0, &value) == F493_CONFIG_OK && value == 0xffffffffu);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_E8, 0, 0xdeadbeefu) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_E8, 0, &value) == F493_CONFIG_OK && value == 0xdeadbeefu);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_E4, 0, 1) == F493_CONFIG_OK);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_E4, 0, 0) == F493_CONFIG_OK);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_E8, 0, 1) == F493_CONFIG_OK);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_E8, 0, 0) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_E4, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_E8, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_read(&s, 0, &value) == F493_CONFIG_OK && value == 0xdeadbeefu);
+    /* r83: bank0-only +0x100/+0xf8, with independent state and no bank1/bank2 mapping. */
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK0_100, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK0_100, 0, 0) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK0_100, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK0_F8, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK0_F8, 0, 0x3ff) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK0_F8, 0, &value) == F493_CONFIG_OK && value == 0x3ffu);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK0_100, 0, 0xffffffffu) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK0_100, 0, &value) == F493_CONFIG_OK && value == 0xffffffffu);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK0_F8, 0, 0xdeadbeefu) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK0_F8, 0, &value) == F493_CONFIG_OK && value == 0xdeadbeefu);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK0_100, 0, 1) == F493_CONFIG_OK);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK0_100, 0, 0) == F493_CONFIG_OK);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK0_F8, 0, 1) == F493_CONFIG_OK);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK0_F8, 0, 0) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK0_100, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK0_F8, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_read(&s, 0, &value) == F493_CONFIG_OK && value == 0xdeadbeefu);
+    /* r84: bank1 +0x100/+0xf8 are independent of bank0; bank2 remains unmapped. */
+    CHECK(F493_CONFIG_BANK1_100_ADDRESS == 0xf4840100u);
+    CHECK(F493_CONFIG_BANK1_F8_ADDRESS == 0xf48400f8u);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK1_100, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK1_100, 0, 0) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK1_100, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK1_F8, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK1_F8, 0, 0x3ff) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK1_F8, 0, &value) == F493_CONFIG_OK && value == 0x3ffu);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK1_100, 0, 0xffffffffu) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK1_100, 0, &value) == F493_CONFIG_OK && value == 0xffffffffu);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK1_F8, 0, 0xdeadbeefu) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK1_F8, 0, &value) == F493_CONFIG_OK && value == 0xdeadbeefu);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK1_100, 0, 0xaaaaaaaau) == F493_CONFIG_OK);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK1_F8, 0, 0xbbbbbbbbu) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK0_100, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK0_F8, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK1_100, 0, 1) == F493_CONFIG_OK);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK1_100, 0, 0) == F493_CONFIG_OK);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK1_F8, 0, 1) == F493_CONFIG_OK);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK1_F8, 0, 0) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK1_100, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK1_F8, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_read(&s, 0, &value) == F493_CONFIG_OK && value == 0xdeadbeefu);
+    /* r85: bank2 +0x100/+0xf8, with bank0/bank1 isolation; bank3 remains unmapped. */
+    CHECK(F493_CONFIG_BANK2_100_ADDRESS == 0xf4850100u);
+    CHECK(F493_CONFIG_BANK2_F8_ADDRESS == 0xf48500f8u);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK2_100, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK2_100, 0, 0) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK2_100, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK2_F8, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK2_F8, 0, 0x3ff) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK2_F8, 0, &value) == F493_CONFIG_OK && value == 0x3ffu);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK2_100, 0, 0xffffffffu) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK2_100, 0, &value) == F493_CONFIG_OK && value == 0xffffffffu);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK2_F8, 0, 0xdeadbeefu) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK2_F8, 0, &value) == F493_CONFIG_OK && value == 0xdeadbeefu);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK2_100, 0, 0xaaaaaaaau) == F493_CONFIG_OK);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK2_F8, 0, 0xbbbbbbbbu) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK0_100, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK0_F8, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK1_100, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK1_F8, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK2_100, 0, 1) == F493_CONFIG_OK);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK2_100, 0, 0) == F493_CONFIG_OK);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK2_F8, 0, 1) == F493_CONFIG_OK);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK2_F8, 0, 0) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK2_100, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BANK2_F8, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_read(&s, 0, &value) == F493_CONFIG_OK && value == 0xdeadbeefu);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_COUNT, 0, &value) == F493_CONFIG_ERR_ACCESS);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_COUNT, 0, 1) == F493_CONFIG_ERR_ACCESS);
+    /* Other neighbours and unaligned core offsets are rejected and preserve state. */
+    for (uint32_t offset = 1; offset <= 8; offset++) {
+        value = 0x11223344u;
+        CHECK(f493_config_read(&s, offset, &value) == F493_CONFIG_ERR_ACCESS);
+        CHECK(value == 0x11223344u);
+        CHECK(f493_config_write(&s, offset, offset) == F493_CONFIG_ERR_ACCESS);
+    }
+    CHECK(f493_config_read(&s, 0, &value) == F493_CONFIG_OK && value == 0xdeadbeefu);
+    CHECK(f493_config_init(&s) == F493_CONFIG_OK);
+    CHECK(s.ec_last_write == 0u && s.e4_last_write == 0u && s.e8_last_write == 0u &&
+          s.bank0_100_last_write == 0u && s.bank0_f8_last_write == 0u &&
+          s.bank1_100_last_write == 0u && s.bank1_f8_last_write == 0u &&
+          s.bank2_100_last_write == 0u && s.bank2_f8_last_write == 0u);
+    if (failures) {
+        fprintf(stderr, "F493 core: %u/%u CHECKS FAILED\n", failures, checks);
+        return 1;
+    }
+    printf("F493 core: ALL %u CHECKS PASSED\n", checks);
+    return 0;
+}

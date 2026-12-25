@@ -4,7 +4,9 @@
 
 ## Native CP 实验候选边界
 
-当前 HTP/SCU/native-peer/low-alias 改动仅为实验性 native CP 模型，host/qtest 或合成配对结果不升级为正式修复。诊断中使用的人工 Backup 布局和 synthetic DmmCfg 注入只属于测试夹具，不是正式输入，也不证明 guest/DMA producer。
+当前 HTP/SCU/F493/GPIO1/SRST/ADC/native-peer/low-alias 改动仅为实验性 native CP 模型，host/qtest 或合成配对结果不升级为正式修复。诊断中使用的人工 Backup 布局和 synthetic DmmCfg 注入只属于测试夹具，不是正式输入，也不证明 guest/DMA producer。
+
+ADC `0xf104000c` 的混合配置/状态字实验必须保持 `valid.max=4`，whole32 访问整体拒绝且 `partial_success=0`；同址 bit0 状态消费者的真实 producer/极性不能由配置 latch 推出。地址级设备不能区分同址同位宽访问；若实际到达该状态消费者，必须标记 `status_model_unimplemented` 并停止状态推进验收，不得消费 latch bit0=0/1 继续或加入 PC 特判。
 
 因此 `real_producer_verified=false`、`physical_compatible=false`，且 `full_boot=false`、`original_ap_consumption=false`、`capture=false`。权威寄存器语义、真实 DmmCfg producer 与原固件完整业务链仍需独立证据。
 

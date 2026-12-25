@@ -63,6 +63,7 @@ struct cp_scu {
     uint32_t clock32; /* Original-CP-observed CLK ch32 (group 0x200). */
     uint32_t clock35; /* Original-CP-observed CLK ch35 (group 0x230). */
     uint32_t clock34; /* r60-observed CLK ch34 (group 0x220). */
+    uint32_t clksel5; /* r86 candidate CLKSEL(5) latch at SCU+0x250; physical semantics UNKNOWN. */
     struct cp_scu_pll pll[CP_SCU_PLL_WORDS]; /* SCU+0x100..0x110 */
     uint32_t pll_word9; /* SCU+0x124: plain storage, no status bit, no lock logic */
     uint32_t dfs_request, dfs_init, dfs_trigger, dfs_target, dfs_status;
@@ -85,10 +86,11 @@ int cp_scu_init(struct cp_scu *s, const char *profile);
 
 /*
  * Read DATA for clock 0x00..0x80, ch21 0x150, ch32 0x200, ch34 0x220, ch35 0x230,
- * PLL words 0x100..0x110, or SRST 0x300..0x330/0x350. The original CP also
+ * CLKSEL5 0x250, PLL words 0x100..0x110, or SRST 0x300..0x330/0x350. The original CP also
  * reads ch0/ch7 SET/CLR and the observed extra channels' SET/CLR; all return
  * the same DATA latch only for those observed channels. Other SET (+4) and CLR (+8)
- * registers are write-only companions: reads fail. SRST group 4
+ * registers are write-only companions: reads fail. CLKSEL5 SET/CLR reads likewise fail.
+ * SRST group 4
  * (0x340/0x344/0x348) always
  * fails: the original watchdog owns that group with real semantics and
  * this model must not shadow it; 0x3a0 (WDT_MISC) likewise fails.

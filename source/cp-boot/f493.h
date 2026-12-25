@@ -1,0 +1,65 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef A7C2_CP_F493_CONFIG_H
+#define A7C2_CP_F493_CONFIG_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/* ec/e4/e8 have independent exact 4-byte windows; all other neighbours stay unmapped. */
+#define F493_CONFIG_E4_ADDRESS 0xf49300e4u
+#define F493_CONFIG_E8_ADDRESS 0xf49300e8u
+#define F493_CONFIG_EC_ADDRESS 0xf49300ecu
+/* r83/r84/r85: bank0/bank1/bank2 only; bank3 and all other offsets remain unmapped. */
+#define F493_CONFIG_BANK0_100_ADDRESS 0xf4830100u
+#define F493_CONFIG_BANK0_F8_ADDRESS 0xf48300f8u
+#define F493_CONFIG_BANK1_100_ADDRESS 0xf4840100u
+#define F493_CONFIG_BANK1_F8_ADDRESS 0xf48400f8u
+#define F493_CONFIG_BANK2_100_ADDRESS 0xf4850100u
+#define F493_CONFIG_BANK2_F8_ADDRESS 0xf48500f8u
+#define F493_CONFIG_WINDOW_SIZE 0x4u
+#define F493_CONFIG_WORD_COUNT 9u
+#define F493_CONFIG_LOG_CAP 192u
+
+enum f493_config_word {
+    F493_CONFIG_WORD_EC = 0,
+    F493_CONFIG_WORD_E4 = 1,
+    F493_CONFIG_WORD_E8 = 2,
+    F493_CONFIG_WORD_BANK0_100 = 3,
+    F493_CONFIG_WORD_BANK0_F8 = 4,
+    F493_CONFIG_WORD_BANK1_100 = 5,
+    F493_CONFIG_WORD_BANK1_F8 = 6,
+    F493_CONFIG_WORD_BANK2_100 = 7,
+    F493_CONFIG_WORD_BANK2_F8 = 8,
+};
+
+enum f493_config_result {
+    F493_CONFIG_OK = 0,
+    F493_CONFIG_ERR_ACCESS = -1,
+};
+
+struct f493_config {
+    /* Explicit model reset=0 for each word; physical reset values are UNKNOWN. */
+    uint32_t e4_last_write;
+    uint32_t e8_last_write;
+    uint32_t ec_last_write;
+    /* Independent bank0/bank1/bank2 state, never shared with ordinary RAM descriptors. */
+    uint32_t bank0_100_last_write;
+    uint32_t bank0_f8_last_write;
+    uint32_t bank1_100_last_write;
+    uint32_t bank1_f8_last_write;
+    uint32_t bank2_100_last_write;
+    uint32_t bank2_f8_last_write;
+};
+
+int f493_config_init(struct f493_config *s);
+/* The only valid core offset is zero (each exact 4-byte window). No other side effect exists. */
+int f493_config_read_word(const struct f493_config *s, unsigned word, uint32_t offset, uint32_t *out);
+int f493_config_write_word(struct f493_config *s, unsigned word, uint32_t offset, uint32_t value);
+/* r81 ec-only entry points retained as wrappers around WORD_EC. */
+int f493_config_read(const struct f493_config *s, uint32_t offset, uint32_t *out);
+int f493_config_write(struct f493_config *s, uint32_t offset, uint32_t value);
+
+/* QEMU adapter: nine independent exact aligned 4-byte windows, including bank0/bank1/bank2.
+ * Full-width last-write storage only: no read-back comparison, DSB, ACK, IRQ, clock,
+ * reset or DmmCfg side effect. Sub-word/unaligned/out-of-window accesses are rejected. */
+#endif

@@ -146,9 +146,70 @@ HTP_R80_GROUPS=[
       candidate_value=None,candidate_source='static base0 selector-104 order e30 -> 630 (#662); not reached/consumed unless a fresh run proves it',
       mask=None,ready_or_ack=False,physical_reset_known=False),
 ]
+# r81: independent F493 0xec word (NOT an HTP or SCU register). Only the r80 stop is authorized;
+# e4/e8 and every neighbour remain unmapped. model_reset=0 is not a physical-reset claim.
+F493_CONFIG_DEVICE='a7c2-cp-f493-config'
+F493_CONFIG=dict(device=F493_CONFIG_DEVICE,window=[0xf49300ec,0x4],windows=[[0xf49300e4,0x4],[0xf49300e8,0x4],[0xf49300ec,0x4]],bank0=dict(windows=[[0xf4830100,0x4],[0xf48300f8,0x4]],model_reset=0,physical_reset_known=False,pending=False,irq=False,counter=False,ready=False,clock=False,reset=False,dmmcfg_side_effect=False,bank1_bank2_mapped=False),bank1=dict(windows=[[0xf4840100,0x4],[0xf48400f8,0x4]],model_reset=0,physical_reset_known=False,pending=False,irq=False,counter=False,ready=False,clock=False,reset=False,dmmcfg_side_effect=False,bank2_mapped=False),bank2=dict(windows=[[0xf4850100,0x4],[0xf48500f8,0x4]],model_reset=0,physical_reset_known=False,pending=False,irq=False,counter=False,ready=False,clock=False,reset=False,dmmcfg_side_effect=False,bank3_mapped=False),bank2_mapped=True,bank3_mapped=False,model_reset=0,physical_reset_known=False,
+                 semantics='last-write-32bit-storage',readback_comparison=False,dsb=False,ready_or_ack=False,
+                 irq=False,clock=False,reset=False,dmmcfg_side_effect=False,side_effects=False)
+# r86: independent CLKSEL(5) latch at SCU+0x250; only DATA/SET/CLR aligned-4 accesses are modeled.
+SCU_CLKSEL5=dict(base=0xf1388250,bytes=0x10,index=31,model_reset=0,physical_reset_known=False,
+                 data_read_write='replace',set_write='or',clr_write='and-not',set_clr_read='reject',
+                 unknown_sub_rejected=True,unaligned_subword_rejected=True,neighbor_rejected=True,
+                 side_effects=False,ready_or_ack=False,irq=False,clock_reset=False,dmmcfg_side_effect=False,
+                 physical_compatible=False)
+# r90/r91: independent port1-bit1/bit5 A state words at 0xf1388990/0xf13889c0 (#735/#736). Only these two
+# aligned-4 windows are modeled as separate latches. B1=0xf1388ae0, B5=0xf1388b10, neighbours and all other
+# SCU state words stay unmapped.
+SCU_STATE_A=dict(device='a7c2-cp-scu-state-a',window=[0xf1388990,0x4],index=0,model_reset=0,physical_reset_known=False,
+                 read_returns_latch=True,write_saves_latch='host/qtest state injection candidate only; real A value/producer UNKNOWN',
+                 descriptor_offset=0x50,status_bit=27,status_mask=0x08000000,conditional_b=0xf1388ae0,
+                 normal_value_claimed=False,b_and_bit5_rejected=True,other_state_and_neighbors_rejected=True,
+                 unaligned_subword_rejected=True,side_effects=False,ready_or_ack=False,irq=False,clock=False,reset=False,
+                 dmmcfg_side_effect=False,physical_compatible=False,
+                 bit5_window=[0xf13889c0,0x4],bit5_index=1,bit5_model_reset=0,bit5_physical_reset_known=False,
+                 bit5_read_returns_latch=True,bit5_descriptor_offset=0x80,bit5_status_bit=1,bit5_status_mask=0x00000002,
+                 bit5_conditional_b=0xf1388b10,bit5_normal_value_claimed=False,bit5_write_saves_latch='host/qtest state injection candidate only; real bit5 A value/producer UNKNOWN',
+                 bit1_bit5_isolated=True)
+# r92: independent write-only SRST_MISC CLR candidate at 0xf1388368 (public RESET(6) CLR bit20).
+# All guest reads, including this address, are rejected. Diagnostic last-write is host-only.
+SRST_MISC_CLR=dict(device='a7c2-cp-srst-misc-clr',window=[0xf1388368,0x4],index=0,physical_reset_known=False,
+                   write_only=True,aligned_full32_write_only=True,guest_read_rejected=True,mmio_readback=False,
+                   diagnostic_last_write='host core selftest only; not a physical reset or read-back value',
+                   candidate_value=0x00100000,candidate_fresh_actual=False,generic_values=[0,0xffffffff,0xdeadbeef],
+                   bit20_static_adc0_only=True,dynamic_caller='UNKNOWN',bit20_cleared_claimed=False,adc_reset_claimed=False,
+                   data_set_logic_neighbors_rejected=True,unaligned_subword_rejected=True,
+                   side_effects=False,ready_or_ack=False,irq=False,clock=False,reset=False,dmmcfg_side_effect=False,
+                   physical_compatible=False)
+# r93: ADC bank0 CLKCTL configuration RMW at 0xf1040048 (#775): one aligned halfword opaque latch.
+# Only offset 0 with size 2 is accepted; it is a configuration word, not a status/ready register.
+ADC_CLKCTL=dict(device='a7c2-cp-adc-clkctl',window=[0xf1040048,0x2],window_4c=[0xf104004c,0x2],window_44=[0xf1040044,0x2],window_0c=[0xf104000c,0x2],region_base=0xf1040000,region_bytes=0x1000,index=0,model_reset=0,physical_reset_known=False,
+                 access='aligned-halfword',read_returns_latch=True,write_saves_latch='full 16-bit opaque storage only',
+                 low_field_mask=0x7,low4_field_mask=0xf,low1_field_mask=0x1, bit4_or_mask=0x10,
+                 observed_or_bit4='old | 0x10, then bit4 read back; upper bits kept, bit4 to RAM 0x1a80b4c',
+                 mixed_word_status_guard='0c bit0 is storage only; bf536e reads this same halfword bit0 as a status consumer and the address-level device cannot distinguish it; a bf536e hit requires status_model_unimplemented and stops status-progress acceptance',
+                 observed_rmw_44='(old & ~1) | (value & 1): upper bits kept, bit0 read back to the same RAM 0x1a80b4c',
+                 observed_rmw='(old & ~7) | (value & 7): upper bits kept, low 3 bits read back to RAM 0x1a80b4c',
+                 observed_rmw_4c='(old & ~0xf) | (value & 0xf): upper bits kept, low 4 bits read back to the same RAM',
+                 valid_max_access_size=4,impl_max_access_size=4,word32_qtest_observable=True,word32_whole_access_rejected=True,partial_success=0,
+                 normal_value_claimed=False,ready_or_complete=False,clock_switch=False,conversion=False,sampling=False,
+                 odd_byte_32bit_rejected=True,bank1_f1041048_rejected=True,neighbors_rejected=[0xf104003c,0xf1040040,0xf104004a,0xf1040050,0xf1040054],
+                 status_words_rejected=[0xf1040010,0xf1040050],irq=False,pcie=False,clock=False,reset=False,dmmcfg_side_effect=False,
+                 mini_ldr_note='mini writes 32-bit 2 at +0x48; that is not the CP halfword read value and the model is not widened',
+                 side_effects=False,physical_compatible=False)
+# r87: independent GPIO1_FUNC opaque latch at 0xf101e030; only this 4-byte word is modeled.
+GPIO1_FUNC=dict(device='a7c2-cp-gpio1-func',window=[0xf101e030,0x4],dir_window=[0xf101e000,0x4],inen_window=[0xf101e020,0x4],inen_model_reset=0,inen_physical_reset_known=False,
+                inen_read_returns_latch=True,inen_write_saves_latch='model/qtest candidate only; real input enable UNKNOWN',inen_normal_value_claimed=False,inen_index=2,
+                dir_model_reset=0,dir_physical_reset_known=False,
+                dir_read_returns_latch=True,dir_write_saves_latch='model/qtest candidate only; real direction UNKNOWN',dir_normal_value_claimed=False,
+                dir_index=0,func_index=1,dir_rdata_wdata_ab_rejected=True,model_reset=0,physical_reset_known=False,
+                read_returns_latch=True,write_saves_latch='model/qtest candidate only; real bit1 value UNKNOWN',
+                neighbors_rejected=[0xf101e034,0xf101e038],other_registers_rejected=True,other_ports_rejected=True,
+                pin_direction=False,function_switch=False,irq=False,ready=False,clock=False,reset=False,dmmcfg_side_effect=False,
+                gpio18_state_copied=False,side_effects=False,physical_compatible=False)
 # QDEV_MAX_MMIO is 32: no 33rd HTP region exists. The adjacent r67 windows are extended instead.
 HTP_R68_COVERED_BY=[[25,0xf54101b8,0x10],[26,0xf54109a0,0x10],[27,0xf5410170,0x10],[28,0xf5410910,0x20]]
-FILES=('scu.h','scu.c','scu-qemu.c','htp.h','htp.c','htp-qemu.c',
+FILES=('scu.h','scu.c','scu-qemu.c','scu-state-a-qemu.c','srst-misc-clr.h','srst-misc-clr.c','srst-misc-clr-qemu.c','adc-clkctl.h','adc-clkctl.c','adc-clkctl-qemu.c','htp.h','htp.c','htp-qemu.c','f493.h','f493.c','f493-qemu.c','gpio1-func.h','gpio1-func.c','gpio1-func-qemu.c',
        'pl080-route-qemu.c','tpu.h','tpu.c','tpu-qemu.c',
        'native-edma-qemu.c','native-peer-ram-qemu.c','native-link-board.h',
        'native-link-cp.inc','native-link-ap.inc','native-notify-qemu.c','component-gic-groups-qemu.c',
@@ -262,6 +323,21 @@ INSERT='''    const char *peripherals = g_getenv("QEMU_CP_BOOT_PERIPHERALS");
         sysbus_mmio_map(htp_ext_bus, 4, 0xf5400630);
         sysbus_mmio_map(htp_ext_bus, 5, 0xf5400e20);
         sysbus_mmio_map(htp_ext_bus, 6, 0xf5400e30);
+        /* r81: independent F493 0xec word; e4/e8 and neighbours are deliberately not mapped. */
+        DeviceState *f493 = qdev_new("a7c2-cp-f493-config");
+        SysBusDevice *f493_bus = SYS_BUS_DEVICE(f493);
+        sysbus_realize_and_unref(f493_bus, &error_fatal);
+        sysbus_mmio_map(f493_bus, 0, 0xf49300ec);
+        /* r82: e4/e8 are independent exact windows of the same device; ec is unchanged. */
+        sysbus_mmio_map(f493_bus, 1, 0xf49300e4);
+        sysbus_mmio_map(f493_bus, 2, 0xf49300e8);
+        /* r83/r84/r85: bank0/bank1/bank2 +0x100/+0xf8; bank3 and other offsets stay unmapped. */
+        sysbus_mmio_map(f493_bus, 3, 0xf4830100);
+        sysbus_mmio_map(f493_bus, 4, 0xf48300f8);
+        sysbus_mmio_map(f493_bus, 5, 0xf4840100);
+        sysbus_mmio_map(f493_bus, 6, 0xf48400f8);
+        sysbus_mmio_map(f493_bus, 7, 0xf4850100);
+        sysbus_mmio_map(f493_bus, 8, 0xf48500f8);
         DeviceState *scu = qdev_new("a7c2-cp-scu");
         for (unsigned bank = 0; bank < 5; bank++) {
             char property[8];
@@ -307,6 +383,33 @@ INSERT='''    const char *peripherals = g_getenv("QEMU_CP_BOOT_PERIPHERALS");
         sysbus_mmio_map(bus, 29, 0xf1388220);
         /* r61-observed original CP PLL word 9; appended region index 30. */
         sysbus_mmio_map(bus, 30, 0xf1388124);
+        /* r86 candidate CLKSEL(5), appended as index31. */
+        sysbus_mmio_map(bus, 31, 0xf1388250);
+        /* r90/r91: independent SCU A state words; B1/B5 and every other SCU state word stay unmapped. */
+        DeviceState *scu_state_a = qdev_new("a7c2-cp-scu-state-a");
+        SysBusDevice *scu_state_a_bus = SYS_BUS_DEVICE(scu_state_a);
+        sysbus_realize_and_unref(scu_state_a_bus, &error_fatal);
+        sysbus_mmio_map(scu_state_a_bus, 0, 0xf1388990);
+        /* r91: port1-bit5 A is index1 (bit1 A absolute address and behaviour unchanged). */
+        sysbus_mmio_map(scu_state_a_bus, 1, 0xf13889c0);
+        /* r92: independent write-only SRST_MISC CLR; all reads, DATA/SET/LOGIC and neighbours stay rejected. */
+        DeviceState *srst_misc_clr = qdev_new("a7c2-cp-srst-misc-clr");
+        SysBusDevice *srst_misc_clr_bus = SYS_BUS_DEVICE(srst_misc_clr);
+        sysbus_realize_and_unref(srst_misc_clr_bus, &error_fatal);
+        sysbus_mmio_map(srst_misc_clr_bus, 0, 0xf1388368);
+        /* r93: independent ADC bank0 CLKCTL configuration latch (aligned halfword only); status words stay unmapped. */
+        DeviceState *adc_clkctl = qdev_new("a7c2-cp-adc-clkctl");
+        SysBusDevice *adc_clkctl_bus = SYS_BUS_DEVICE(adc_clkctl);
+        sysbus_realize_and_unref(adc_clkctl_bus, &error_fatal);
+        sysbus_mmio_map(adc_clkctl_bus, 0, 0xf1040000);  /* page region; only +0x0c/+0x44/+0x48/+0x4c size 2 accepted */
+        /* r87/r88/r89: independent GPIO1 FUNC (0xf101e030), DIR (0xf101e000) and INEN (0xf101e020) 4-byte opaque latches; not part of SCU/HTP/F493 or GPIO18. */
+        DeviceState *gpio1_func = qdev_new("a7c2-cp-gpio1-func");
+        SysBusDevice *gpio1_func_bus = SYS_BUS_DEVICE(gpio1_func);
+        sysbus_realize_and_unref(gpio1_func_bus, &error_fatal);
+        /* r87 FUNC is index1 (absolute address unchanged); r88 DIR is index0; r89 INEN is index2. */
+        sysbus_mmio_map(gpio1_func_bus, 0, 0xf101e000);
+        sysbus_mmio_map(gpio1_func_bus, 1, 0xf101e030);
+        sysbus_mmio_map(gpio1_func_bus, 2, 0xf101e020);
         Clock *uart_clock = clock_new(OBJECT(mch), "cp-functional-uart-clock");
         clock_set_hz(uart_clock, 12000000);
         for (unsigned i = 0; i < 5; i++) {
@@ -742,6 +845,8 @@ def validate_receipt(proof,inherited):
         proof.get('htp_r69_groups')!=HTP_R69_GROUPS or
         proof.get('htp_r79_groups')!=HTP_R79_GROUPS or
         proof.get('htp_r80_groups')!=HTP_R80_GROUPS or
+        proof.get('f493_config')!=F493_CONFIG or
+        proof.get('scu_clksel5')!=SCU_CLKSEL5 or proof.get('scu_state_a')!=SCU_STATE_A or proof.get('srst_misc_clr')!=SRST_MISC_CLR or proof.get('adc_clkctl')!=ADC_CLKCTL or proof.get('gpio1_func')!=GPIO1_FUNC or
         proof.get('htp_r68_physical_reset_known') is not False or
         proof.get('htp_r68_ready_or_ack') is not False or
         proof.get('p1_spi_component_profile')!='virtual-p1-pl022-component-v1' or
@@ -889,7 +994,7 @@ def stage(tree):
     if config.count(config_anchor)!=1:raise ValueError('Unknown ARM_VIRT Kconfig anchor')
     planned={'hw/core/null-machine.c':board.encode(),'hw/arm/virt.c':virt.encode(),
         'hw/arm/Kconfig':config.replace(config_anchor,config_anchor+'    select DESIGNWARE_I2C\n    select PL330\n    select PL080\n    select PL011\n').encode(),
-        'hw/misc/meson.build':originals['hw/misc/meson.build']+b"system_ss.add(when: 'CONFIG_ARM_VIRT', if_true: files('a7c2-cp/scu.c', 'a7c2-cp/scu-qemu.c', 'a7c2-cp/htp.c', 'a7c2-cp/htp-qemu.c', 'a7c2-cp/pl080-route-qemu.c', 'a7c2-cp/tpu.c', 'a7c2-cp/tpu-qemu.c', 'a7c2-cp/native-edma-qemu.c', 'a7c2-cp/native-peer-ram-qemu.c', 'a7c2-cp/registers.c', 'a7c2-cp/lli.c', 'a7c2-cp/sony_atu.c', 'a7c2-cp/atu_core.c', 'a7c2-cp/component-gic-groups-qemu.c', 'a7c2-cp/native-key-gpio-qemu.c'))\n"}
+        'hw/misc/meson.build':originals['hw/misc/meson.build']+b"system_ss.add(when: 'CONFIG_ARM_VIRT', if_true: files('a7c2-cp/scu.c', 'a7c2-cp/scu-qemu.c', 'a7c2-cp/scu-state-a-qemu.c', 'a7c2-cp/srst-misc-clr.c', 'a7c2-cp/srst-misc-clr-qemu.c', 'a7c2-cp/adc-clkctl.c', 'a7c2-cp/adc-clkctl-qemu.c', 'a7c2-cp/htp.c', 'a7c2-cp/htp-qemu.c', 'a7c2-cp/f493.c', 'a7c2-cp/f493-qemu.c', 'a7c2-cp/gpio1-func.c', 'a7c2-cp/gpio1-func-qemu.c', 'a7c2-cp/pl080-route-qemu.c', 'a7c2-cp/tpu.c', 'a7c2-cp/tpu-qemu.c', 'a7c2-cp/native-edma-qemu.c', 'a7c2-cp/native-peer-ram-qemu.c', 'a7c2-cp/registers.c', 'a7c2-cp/lli.c', 'a7c2-cp/sony_atu.c', 'a7c2-cp/atu_core.c', 'a7c2-cp/component-gic-groups-qemu.c', 'a7c2-cp/native-key-gpio-qemu.c'))\n"}
     sources={}
     for name in FILES:
         target='hw/gpio/notify-qemu.c' if name=='native-notify-qemu.c' else 'hw/misc/a7c2-cp/'+name
@@ -1121,6 +1226,12 @@ def stage(tree):
         htp_r69_groups=[dict(g) for g in HTP_R69_GROUPS],
         htp_r79_groups=[dict(g) for g in HTP_R79_GROUPS],
         htp_r80_groups=[dict(g) for g in HTP_R80_GROUPS],
+        f493_config=dict(F493_CONFIG),
+        scu_clksel5=dict(SCU_CLKSEL5),
+        scu_state_a=dict(SCU_STATE_A),
+        srst_misc_clr=dict(SRST_MISC_CLR),
+        adc_clkctl=dict(ADC_CLKCTL),
+        gpio1_func=dict(GPIO1_FUNC),
         htp_r68_physical_reset_known=False,htp_r68_ready_or_ack=False,
         p1_spi_component_profile='virtual-p1-pl022-component-v1',p1_spi_component_default_off=True,p1_spi_peer_verified=False,
         p1_dma_max_bytes=24*1024*1024,
