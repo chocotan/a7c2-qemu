@@ -2,8 +2,8 @@
 /*
  * Virtual SCU clock/SRST latch bank, profile virtual-cp-scu-i2c-v1.
  *
- * Functional model only: pure 32-bit storage with SET/CLR companions.
- * No side effects, no IRQ, no clock-ready/ACK, no real clock gating.
+ * Functional clock/reset latches plus generation-checked PLL lock state.
+ * No IRQ, guest-writable lock, real clock gating or calibrated timing.
  * Virtual reset is defined all-zero, NOT the Sony physical reset value.
  *
  * SRST group 4 (0x340/0x344/0x348) is deliberately unreachable: the
@@ -18,8 +18,46 @@
 #define SRST_BASE    0x300u
 #define GROUP_STRIDE 0x10u
 #define NCLK         9u
+#define EXTRA_CLK_7  7u  /* r14 original CP CLR read; DATA/SET/CLR share clock[7] */
+#define EXTRA_CLK_21 21u
+#define EXTRA_CLK_32 32u
+#define EXTRA_CLK_34 34u /* r60 original CP SET/CLR write+read at group 0x220 */
+#define EXTRA_CLK_35 35u
 #define NSRST        6u
 #define SRST_WDT_CH  4u /* watchdog-owned group, never mapped */
+#define PLL_CONTROL (CP_SCU_PLL_PREPARE | CP_SCU_PLL_ON)
+#define PLL_CONFIG (~(CP_SCU_PLL_LOCK | PLL_CONTROL))
+
+static int cp_scu_pll_index(uint32_t offset)
+{
+    if (offset < CP_SCU_PLL_BASE || (offset & 3u) ||
+        offset >= CP_SCU_PLL_BASE + 4u * CP_SCU_PLL_WORDS) {
+        return -1;
+    }
+    return (offset - CP_SCU_PLL_BASE) / 4u;
+}
+
+static void cp_scu_pll_write(struct cp_scu_pll *p, uint32_t value)
+{
+    uint32_t old = p->control;
+    uint32_t next = value & ~CP_SCU_PLL_LOCK;
+    int config_changed = ((old ^ next) & PLL_CONFIG) != 0;
+    int start = !config_changed && (old & CP_SCU_PLL_PREPARE) &&
+                !(old & CP_SCU_PLL_ON) &&
+                (next & PLL_CONTROL) == PLL_CONTROL;
+
+    p->generation++;
+    p->control = next;
+    if (config_changed || (next & PLL_CONTROL) != PLL_CONTROL) {
+        p->pending = 0;
+        p->locked = 0;
+    }
+    if (start) {
+        p->pending = 1;
+        p->locked = 0;
+        p->pending_control = next;
+    }
+}
 
 /* Decode offset -> bank/index/sub-offset. Only aligned4 offsets with sub
  * in {0x0 DATA, 0x4 SET, 0x8 CLR} inside the modeled groups decode. */
@@ -36,7 +74,9 @@ static int cp_scu_decode(uint32_t offset, int *is_reset, unsigned *idx,
     if (offset < SRST_BASE) {
         *is_reset = 0;
         *idx = offset / GROUP_STRIDE;
-        return *idx < NCLK ? 0 : -1;
+        return (*idx < NCLK || *idx == EXTRA_CLK_21 ||
+                *idx == EXTRA_CLK_32 || *idx == EXTRA_CLK_34 ||
+                *idx == EXTRA_CLK_35) ? 0 : -1;
     }
     *is_reset = 1;
     *idx = (offset - SRST_BASE) / GROUP_STRIDE;
@@ -61,16 +101,32 @@ int cp_scu_read(struct cp_scu *s, uint32_t offset, uint32_t *out)
     if (s == NULL || out == NULL) {
         return -1;
     }
+    int pll = cp_scu_pll_index(offset);
+    if (offset == CP_SCU_PLL_WORD9) {
+        *out = s->pll_word9; /* plain configuration word; nothing is synthesized */
+        return 0;
+    }
+    if (pll >= 0) {
+        *out = s->pll[pll].control |
+               (s->pll[pll].locked ? CP_SCU_PLL_LOCK : 0u);
+        return 0;
+    }
     if (cp_scu_decode(offset, &is_reset, &idx, &sub)) {
         return -1; /* unknown/unaligned: *out and state stay untouched */
     }
-    if (sub != 0u) {
-        return -1; /* SET/CLR are write-only companions */
+    if (sub != 0u && (is_reset || (idx != 0u && idx != EXTRA_CLK_7 &&
+                      idx != EXTRA_CLK_21 && idx != EXTRA_CLK_32 &&
+                      idx != EXTRA_CLK_34 && idx != EXTRA_CLK_35))) {
+        return -1; /* only observed-channel SET/CLR read */
     }
     if (is_reset && idx == SRST_WDT_CH) {
         return -1; /* watchdog-owned group, never mapped */
     }
-    *out = is_reset ? s->reset[idx] : s->clock[idx]; /* real latch */
+    *out = is_reset ? s->reset[idx] :
+           idx == EXTRA_CLK_21 ? s->clock21 :
+           idx == EXTRA_CLK_32 ? s->clock32 :
+           idx == EXTRA_CLK_34 ? s->clock34 :
+           idx == EXTRA_CLK_35 ? s->clock35 : s->clock[idx];
     return 0;
 }
 
@@ -83,13 +139,26 @@ int cp_scu_write(struct cp_scu *s, uint32_t offset, uint32_t value)
     if (s == NULL) {
         return -1;
     }
+    int pll = cp_scu_pll_index(offset);
+    if (offset == CP_SCU_PLL_WORD9) {
+        s->pll_word9 = value; /* plain storage: no bit interpreted, no lock */
+        return 0;
+    }
+    if (pll >= 0) {
+        cp_scu_pll_write(&s->pll[pll], value);
+        return 0;
+    }
     if (cp_scu_decode(offset, &is_reset, &idx, &sub)) {
         return -1; /* unknown/unaligned: state stays untouched */
     }
     if (is_reset && idx == SRST_WDT_CH) {
         return -1; /* watchdog-owned group, never mapped */
     }
-    r = is_reset ? &s->reset[idx] : &s->clock[idx];
+    r = is_reset ? &s->reset[idx] :
+        idx == EXTRA_CLK_21 ? &s->clock21 :
+        idx == EXTRA_CLK_32 ? &s->clock32 :
+        idx == EXTRA_CLK_34 ? &s->clock34 :
+        idx == EXTRA_CLK_35 ? &s->clock35 : &s->clock[idx];
     switch (sub) {
     case 0u:
         *r = value; /* full 32-bit retention; no mask proven physical */
@@ -104,6 +173,22 @@ int cp_scu_write(struct cp_scu *s, uint32_t offset, uint32_t value)
         return -1; /* unreachable: decode already filtered other subs */
     }
     return 0;
+}
+
+int cp_scu_pll_complete(struct cp_scu *s, unsigned index, uint64_t generation)
+{
+    struct cp_scu_pll *p;
+
+    if (!s || index >= CP_SCU_PLL_WORDS) return -1;
+    p = &s->pll[index];
+    if (!p->pending || p->generation != generation ||
+        p->control != p->pending_control ||
+        (p->control & PLL_CONTROL) != PLL_CONTROL) {
+        return 0;
+    }
+    p->pending = 0;
+    p->locked = 1;
+    return 1;
 }
 
 int cp_scu_dfs_read(struct cp_scu *s, uint32_t offset, uint32_t *out)

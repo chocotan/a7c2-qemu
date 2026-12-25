@@ -80,6 +80,15 @@ def rejected(machine,address,marker):
     return dict(address=hex(address),raw_log=text)
 
 
+def rejected_write(machine,address,value,marker):
+    logfile=machine.out/(machine.side+'.stderr');offset=logfile.stat().st_size
+    machine.write(address,value)
+    text=logfile.read_bytes()[offset:].decode(errors='replace')
+    need(marker in text and re.search(r'result=[1-9][0-9]*|result=-[1-9][0-9]*',text),
+         'No actual rejected MMIO write evidence: '+text[-2000:])
+    return dict(address=hex(address),value=hex(value),raw_log=text)
+
+
 def connected(ap,cp):
     deadline=time.monotonic()+5
     while True:
@@ -339,7 +348,2068 @@ def dfs_transactions(cp):
                 raise QtestTransportError('CP DFS fixture did not restore paused state')
 
 
+def pll_transactions(cp):
+    base=0xf1388100;lock=1<<24;on=1<<27;prepare=1<<28;delay=1000
+    config=0x16b00;pending=config|prepare|on;locked=pending|lock
+    if cp.command('query-status').get('running') is not False:
+        raise QtestTransportError('CP PLL fixture must start paused')
+    running=False
+    try:
+        cp.command('cont');running=True
+        cp.write(base,lock);cp.qtest(f'clock_step {delay}')
+        need(cp.read(base)==0,'Guest directly wrote PLL lock/ready')
+        cp.write(base,on);cp.qtest(f'clock_step {delay}')
+        need(cp.read(base)==on,'PLL completed without PREPARE')
+        cp.write(base,on|prepare);cp.qtest(f'clock_step {delay}')
+        need(cp.read(base)==on|prepare,'PLL completed without the original on sequence')
+        cp.write(base,0)
+        cp.write(base,config);cp.write(base,config|prepare);cp.write(base,pending)
+        need(cp.read(base)==pending,'PLL did not enter pending with configuration intact')
+        cp.qtest(f'clock_step {delay}')
+        need(cp.read(base)==locked,'PLL virtual lock did not publish 0x19016b00')
+        cp.write(base,locked)
+        need(cp.read(base)==locked,'RMW did not preserve an already-published lock')
+        cp.write(base,config|prepare);cp.qtest(f'clock_step {delay}')
+        need(cp.read(base)==config|prepare,'PLL off did not clear completed lock')
+        cp.write(base,pending)
+        need(cp.read(base)==pending,'PLL did not restart after off')
+        cp.write(base,config|prepare);cp.qtest(f'clock_step {delay}')
+        need(cp.read(base)==config|prepare,'Off did not cancel pending lock')
+        cp.write(base,pending);cp.write(base,pending^0x100);cp.qtest(f'clock_step {delay}')
+        need(cp.read(base)==(pending^0x100),'Reconfigure did not cancel pending lock')
+        for index in range(5):cp.write(base+4*index,0)
+        configs=[0x2000+4*index for index in range(5)]
+        for index,value in enumerate(configs):
+            address=base+4*index
+            cp.write(address,value);cp.write(address,value|prepare)
+            cp.write(address,value|prepare|on)
+        cp.qtest(f'clock_step {delay}')
+        family=[cp.read(base+4*index) for index in range(5)]
+        need(family==[value|prepare|on|lock for value in configs],
+             'Five PLL words did not complete independently')
+        cp.write(base+4,configs[1]|prepare)
+        need(cp.read(base+4)==configs[1]|prepare and cp.read(base+8)==family[2],
+             'PLL1 off polluted independent PLL2 state')
+        for index in range(5):cp.write(base+4*index,0)
+    finally:
+        if running:
+            cp.command('stop')
+            if cp.command('query-status').get('running') is not False:
+                raise QtestTransportError('CP PLL fixture did not restore paused state')
+    return dict(direct_lock_write_ignored=True,on_prerequisite_required=True,
+                pending_off_cancelled=True,pending_reconfigure_cancelled=True,
+                completed_off_clears_lock=True,five_words_independent=True,
+                pending_value=pending,locked_value=locked,family_locked_values=family,
+                virtual_delay_ns=delay,physical_timing_calibrated=False,irq_generated=False)
+
+
+def htp_reg5d4_transactions(cp):
+    base=0xf54005d4
+    before_write=rejected(cp,base,'CP_HTP')
+    values=(1,4,0x10,0x100,0x400,0x1000,0x4000)
+    for value in values:
+        cp.write(base,value)
+        need(cp.read(base)==value,'HTP +0x5d4 original write/read sequence differs')
+    upper=rejected(cp,base+4,'CP_HTP')
+    need(cp.read(base)==values[-1],'HTP unknown-neighbor read changed +0x5d4')
+    cp.write(base,0xdeadbeef)
+    need(cp.read(base)==0xdeadbeef,'HTP +0x5d4 is not a full 32-bit latch')
+
+    second=0xf54005e4
+    second_before_write=rejected(cp,second,'CP_HTP')
+    second_values=(1,4,0x10,0x40)
+    for value in second_values:
+        cp.write(second,value)
+        need(cp.read(second)==value,'HTP +0x5e4 original write/read sequence differs')
+    second_upper=rejected(cp,second+4,'CP_HTP')
+    need(cp.read(second)==second_values[-1],'HTP unknown-neighbor read changed +0x5e4')
+    cp.write(second,0x90abcdef)
+    need(cp.read(second)==0x90abcdef,'HTP +0x5e4 is not a full 32-bit latch')
+    need(cp.read(base)==0xdeadbeef,'HTP +0x5e4 polluted +0x5d4')
+
+    third=0xf5400dd4
+    third_before_write=rejected(cp,third,'CP_HTP')
+    third_values=(1,0x10)
+    for value in third_values:
+        cp.write(third,value)
+        need(cp.read(third)==value,'HTP +0xdd4 original write/read sequence differs')
+    third_upper=rejected(cp,third+4,'CP_HTP')
+    need(cp.read(third)==third_values[-1],'HTP unknown-neighbor read changed +0xdd4')
+    cp.write(third,0x13579bdf)
+    need(cp.read(third)==0x13579bdf,'HTP +0xdd4 is not a full 32-bit latch')
+    need(cp.read(base)==0xdeadbeef and cp.read(second)==0x90abcdef,
+         'HTP +0xdd4 polluted an earlier observed word')
+
+    fourth=0xf5400dd0
+    fourth_before_write=rejected(cp,fourth,'CP_HTP')
+    cp.write(fourth,1)
+    need(cp.read(fourth)==1,'HTP +0xdd0 original write/read sequence differs')
+    fourth_lower=rejected(cp,fourth-4,'CP_HTP')
+    need(cp.read(fourth)==1,'HTP unknown-neighbor read changed +0xdd0')
+    need(cp.read(third)==0x13579bdf,'HTP +0xdd0 polluted its upper neighbor +0xdd4')
+    cp.write(fourth,0x2468ace0)
+    need(cp.read(fourth)==0x2468ace0,'HTP +0xdd0 is not a full 32-bit latch')
+    need(cp.read(base)==0xdeadbeef and cp.read(second)==0x90abcdef and
+         cp.read(third)==0x13579bdf,'HTP +0xdd0 polluted an earlier observed word')
+
+    fifth=0xf54005d0
+    fifth_before_write=rejected(cp,fifth,'CP_HTP')
+    cp.write(fifth,1)
+    need(cp.read(fifth)==1,'HTP +0x5d0 original write/read sequence differs')
+    fifth_lower=rejected(cp,fifth-4,'CP_HTP')
+    need(cp.read(fifth)==1,'HTP unknown-neighbor read changed +0x5d0')
+    need(cp.read(base)==0xdeadbeef,'HTP +0x5d0 polluted its upper neighbor +0x5d4')
+    cp.write(fifth,0x0f0f0f0f)
+    need(cp.read(fifth)==0x0f0f0f0f,'HTP +0x5d0 is not a full 32-bit latch')
+    need(cp.read(base)==0xdeadbeef and cp.read(second)==0x90abcdef and
+         cp.read(third)==0x13579bdf and cp.read(fourth)==0x2468ace0,
+         'HTP +0x5d0 polluted an earlier observed word')
+
+    sixth=0xf54005e0
+    sixth_before_write=rejected(cp,sixth,'CP_HTP')
+    cp.write(sixth,1)
+    need(cp.read(sixth)==1,'HTP +0x5e0 original write/read sequence differs')
+    sixth_lower=rejected(cp,sixth-4,'CP_HTP')
+    need(cp.read(sixth)==1,'HTP unknown-neighbor read changed +0x5e0')
+    need(cp.read(second)==0x90abcdef,'HTP +0x5e0 polluted its upper neighbor +0x5e4')
+    cp.write(sixth,0x33cc55aa)
+    need(cp.read(sixth)==0x33cc55aa,'HTP +0x5e0 is not a full 32-bit latch')
+    need(cp.read(base)==0xdeadbeef and cp.read(second)==0x90abcdef and
+         cp.read(third)==0x13579bdf and cp.read(fourth)==0x2468ace0 and
+         cp.read(fifth)==0x0f0f0f0f,'HTP +0x5e0 polluted an earlier observed word')
+
+    seventh=0xf5408038
+    initial=cp.read(seventh)
+    need(initial==0,'FRC RTG2 functional initial value differs')
+    cp.write(seventh,initial|0x4000)
+    need(cp.read(seventh)==0x4000,'FRC RTG2 bit14 set path differs')
+    # r66: 0x8034 is an accepted opaque configuration word, not a rejected neighbour.
+    seventh_lower=cp.read(seventh-4)
+    need(seventh_lower==0,'0x8034 initial value differs')
+    seventh_upper=rejected(cp,seventh+4,'CP_HTP')
+    unsupported_write=rejected_write(cp,seventh,0x4001,'CP_HTP')
+    need(cp.read(seventh)==0x4000,'FRC RTG2 unsupported write changed bit14')
+    current=cp.read(seventh)
+    cp.write(seventh,current&~0x4000)
+    need(cp.read(seventh)==0,'FRC RTG2 bit14 clear path differs')
+    need(cp.read(base)==0xdeadbeef and cp.read(second)==0x90abcdef and
+         cp.read(third)==0x13579bdf and cp.read(fourth)==0x2468ace0 and
+         cp.read(fifth)==0x0f0f0f0f and cp.read(sixth)==0x33cc55aa,
+         'FRC RTG2 polluted an earlier observed word')
+
+    # r66: opaque 0x8030/0x8034 configuration words and the expanded 0x8038 mask.
+    r8030=seventh-8
+    r8034=seventh-4
+    logfile=cp.out/(cp.side+'.stderr');before=logfile.stat().st_size
+    reg803x_lower=cp.read(r8030-4)
+    # 0x803c is inside the window but rejected by the core; only the lower and
+    # unaligned addresses must produce no core log at all.
+    reg803x_upper=rejected(cp,seventh+4,'CP_HTP')
+    reg803x_unaligned=cp.read(r8030+1)
+    segment=logfile.read_bytes()[before:].decode(errors='replace')
+    need('offset=0x7a6c ' not in segment and 'offset=0x7a71 ' not in segment,
+         'The 0x803x configuration window leaked onto a lower or unaligned word')
+    # b746e0: bit22 clear, then bit25 set; prove a set bit22 can be cleared too.
+    need(cp.read(r8030)==0,'0x8030 initial value differs')
+    cp.write(r8030,0)
+    need(cp.read(r8030)==0,'0x8030 bit22 clear differs')
+    cp.write(r8030,0x02000000)
+    need(cp.read(r8030)==0x02000000,'0x8030 bit25 set differs')
+    cp.write(r8030,0x02000000)
+    need(cp.read(r8030)==0x02000000,'0x8030 bit22 second clear differs')
+    reg8030_bad_writes=[rejected_write(cp,r8030,1,'CP_HTP'),
+                        rejected_write(cp,r8030,0x00800000,'CP_HTP'),
+                        rejected_write(cp,r8030,0x80000000,'CP_HTP')]
+    need(cp.read(r8030)==0x02000000,'0x8030 rejected write changed configuration')
+    # b74708: bit21 then bit24.
+    need(cp.read(r8034)==0,'0x8034 initial value differs')
+    cp.write(r8034,0x00200000)
+    need(cp.read(r8034)==0x00200000,'0x8034 bit21 set differs')
+    cp.write(r8034,0x01200000)
+    need(cp.read(r8034)==0x01200000,'0x8034 bit24 set differs')
+    reg8034_bad_writes=[rejected_write(cp,r8034,1,'CP_HTP'),
+                        rejected_write(cp,r8034,0x00400000,'CP_HTP'),
+                        rejected_write(cp,r8034,0x80000000,'CP_HTP')]
+    need(cp.read(r8034)==0x01200000,'0x8034 rejected write changed configuration')
+    # b74730: old bit14 base, then bit15 and bit16.
+    need(cp.read(seventh)==0,'0x8038 initial value differs')
+    cp.write(seventh,0x00004000)
+    need(cp.read(seventh)==0x00004000,'0x8038 bit14 base differs')
+    cp.write(seventh,0x0000c000)
+    need(cp.read(seventh)==0x0000c000,'0x8038 bit15 set differs')
+    cp.write(seventh,0x0001c000)
+    need(cp.read(seventh)==0x0001c000,'0x8038 bit16 set differs')
+    reg8038_bad_writes=[rejected_write(cp,seventh,1,'CP_HTP'),
+                        rejected_write(cp,seventh,0x00020000,'CP_HTP'),
+                        rejected_write(cp,seventh,0x80000000,'CP_HTP')]
+    need(cp.read(seventh)==0x0001c000,'0x8038 rejected write changed configuration')
+    cp.write(seventh,0)
+    need(cp.read(seventh)==0,'0x8038 clear after r66 checks differs')
+    reg8030_result=dict(mask=0x02400000,value=0x02000000,bit22_clear=True,bit25_set=True,
+                        unsupported_writes_rejected=reg8030_bad_writes,
+                        physical_reset_known=False,ready_or_ack=False)
+    reg8034_result=dict(mask=0x01200000,value=0x01200000,bit21_set=True,bit24_set=True,
+                        unsupported_writes_rejected=reg8034_bad_writes,
+                        physical_reset_known=False,ready_or_ack=False)
+    reg8038_result=dict(mask=0x0001c000,value=0x0001c000,bit14_base=True,bit15_16_set=True,
+                        unsupported_writes_rejected=reg8038_bad_writes,
+                        physical_reset_known=False,ready_or_ack=False)
+    reg803x_neighbors=dict(lower=reg803x_lower,upper=reg803x_upper,unaligned=reg803x_unaligned,
+                           physical_reset_known=False,ready_or_ack=False)
+
+    eighth=0xf5411000
+    need(cp.read(eighth)==0,'MTG_SEL functional initial value differs')
+    for mode in (0,1,2,3):
+        cp.write(eighth,mode)
+        need(cp.read(eighth)==mode,'MTG_SEL mode readback differs')
+    eighth_lower=rejected(cp,eighth-4,'CP_HTP')
+    eighth_upper=rejected(cp,eighth+4,'CP_HTP')
+    mtg_sel_bad_write=rejected_write(cp,eighth,4,'CP_HTP')
+    need(cp.read(eighth)==3,'MTG_SEL unsupported write changed mode3')
+    need(cp.read(seventh)==0 and cp.read(base)==0xdeadbeef and
+         cp.read(second)==0x90abcdef and cp.read(third)==0x13579bdf and
+         cp.read(fourth)==0x2468ace0 and cp.read(fifth)==0x0f0f0f0f and
+         cp.read(sixth)==0x33cc55aa,'MTG_SEL polluted an earlier observed word')
+
+    ninth=0xf5411010
+    ninth_before=rejected(cp,ninth,'CP_HTP')
+    cp.write(ninth,0x1b7e47)
+    need(cp.read(ninth)==0x1b7e47,'MTG_SEL_HD_PERIOD original write/readback differs')
+    ninth_lower=rejected(cp,ninth-4,'CP_HTP')
+    period24=ninth+4
+    period24_before=rejected(cp,period24,'CP_HTP')
+    cp.write(period24,0x225dd9)
+    need(cp.read(period24)==0x225dd9,'MTG_SEL_24_PERIOD original write/readback differs')
+    period24_upper=rejected(cp,period24+4,'CP_HTP')
+    period24_upper_write=rejected_write(cp,period24+4,0,'CP_HTP')
+    need(cp.read(ninth)==0x1b7e47,'MTG_SEL_HD_PERIOD neighbor access changed its value')
+    cp.write(ninth,0xa5c35a7e)
+    need(cp.read(ninth)==0xa5c35a7e,'MTG_SEL_HD_PERIOD is not a full 32-bit latch')
+    cp.write(period24,0x5aa5c33c)
+    need(cp.read(period24)==0x5aa5c33c,'MTG_SEL_24_PERIOD is not a full 32-bit latch')
+    need(cp.read(ninth)==0xa5c35a7e and cp.read(period24)==0x5aa5c33c and
+         cp.read(eighth)==3 and cp.read(seventh)==0 and
+         cp.read(base)==0xdeadbeef and cp.read(second)==0x90abcdef and
+         cp.read(third)==0x13579bdf and cp.read(fourth)==0x2468ace0 and
+         cp.read(fifth)==0x0f0f0f0f and cp.read(sixth)==0x33cc55aa,
+         'MTG_SEL_HD_PERIOD polluted an earlier observed word')
+
+    refdet=0xf5410004
+    need(cp.read(refdet)==0,'MTG_REF_DET functional initial value differs')
+    current=cp.read(refdet)
+    cp.write(refdet,(current&~0x3)|1)
+    need(cp.read(refdet)==1,'MTG_REF_DET selector0 RMW differs')
+    current=cp.read(refdet)
+    cp.write(refdet,(current&~(0x3<<8))|(2<<8))
+    need(cp.read(refdet)==0x201,'MTG_REF_DET selector1 RMW differs')
+    current=cp.read(refdet)
+    cp.write(refdet,(current&~(0x3<<16))|(1<<16))
+    need(cp.read(refdet)==0x10201,'MTG_REF_DET selector2 RMW differs')
+    # r69: refdet-4 is the 0xf5410000 strobe word (core 0xfa40, mask bit0): reads are legal now,
+    # so the lower-word guard keeps a real core rejection of an illegal bit instead.
+    refdet_lower=rejected_write(cp,refdet-4,0x2,'CP_HTP')
+    refhd=refdet+4
+    refhd_before=rejected(cp,refhd,'CP_HTP')
+    cp.write(refhd,0x1b7e47)
+    need(cp.read(refhd)==0x1b7e47,'MTG_REF_HD original write/readback differs')
+    ref24=refhd+4
+    ref24_before=rejected(cp,ref24,'CP_HTP')
+    cp.write(ref24,0x225dd9)
+    need(cp.read(ref24)==0x225dd9,'MTG_REF_24 original write/readback differs')
+    ref24_upper=rejected(cp,ref24+4,'CP_HTP')
+    ref24_upper_write=rejected_write(cp,ref24+4,0,'CP_HTP')
+    refdet_bad_write=rejected_write(cp,refdet,0x10211,'CP_HTP')
+    need(cp.read(refdet)==0x10201 and cp.read(refhd)==0x1b7e47 and
+         cp.read(ref24)==0x225dd9,
+         'MTG_REF_DET/HD/24 rejected access changed configuration')
+    cp.write(refhd,0xc35aa55c)
+    need(cp.read(refhd)==0xc35aa55c,'MTG_REF_HD is not a full 32-bit latch')
+    cp.write(ref24,0x3cc55aa3)
+    need(cp.read(ref24)==0x3cc55aa3,'MTG_REF_24 is not a full 32-bit latch')
+    need(cp.read(ninth)==0xa5c35a7e and cp.read(period24)==0x5aa5c33c and
+         cp.read(refdet)==0x10201 and cp.read(refhd)==0xc35aa55c and
+         cp.read(ref24)==0x3cc55aa3 and cp.read(eighth)==3 and cp.read(seventh)==0 and
+         cp.read(base)==0xdeadbeef and cp.read(second)==0x90abcdef and
+         cp.read(third)==0x13579bdf and cp.read(fourth)==0x2468ace0 and
+         cp.read(fifth)==0x0f0f0f0f and cp.read(sixth)==0x33cc55aa,
+         'MTG_REF_HD polluted an earlier observed word')
+
+    recvsel=0xf5410210
+    need(cp.read(recvsel)==0,'MTG_CDC_RECV_SEL functional initial value differs')
+    current=cp.read(recvsel)
+    cp.write(recvsel,(current&~0xf)|1)
+    need(cp.read(recvsel)==1,'MTG_CDC_RECV_SEL normal RMW value differs')
+    cp.write(recvsel,0xf)
+    need(cp.read(recvsel)==0xf,'MTG_CDC_RECV_SEL low-four-bit readback differs')
+    need(cp.read(recvsel-4)==0,'MTG_CDC_AUD_OFST below RECV_SEL differs before its own block')
+    recvofst=recvsel+4
+    need(cp.read(recvofst)==0,'MTG_CDC_RECV_OFST functional initial value differs')
+    cp.write(recvofst,0)
+    need(cp.read(recvofst)==0,'MTG_CDC_RECV_OFST normal zero write/readback differs')
+    cp.write(recvofst,0x003fffff)
+    need(cp.read(recvofst)==0x003fffff,'MTG_CDC_RECV_OFST low-22-bit readback differs')
+    cp.write(recvofst,0x803fffff)
+    need(cp.read(recvofst)==0x803fffff,'MTG_CDC_RECV_OFST bit31 readback differs')
+    recvofst_upper=rejected(cp,recvofst+4,'CP_HTP')
+    recvofst_upper_write=rejected_write(cp,recvofst+4,0,'CP_HTP')
+    recvofst_bad_write=rejected_write(cp,recvofst,0x80400000,'CP_HTP')
+    recvsel_bad_write=rejected_write(cp,recvsel,0x11,'CP_HTP')
+    need(cp.read(recvsel)==0xf and cp.read(recvofst)==0x803fffff,
+         'MTG_CDC_RECV_SEL/OFST rejected write changed configuration')
+    need(cp.read(ninth)==0xa5c35a7e and cp.read(period24)==0x5aa5c33c and
+         cp.read(refdet)==0x10201 and cp.read(refhd)==0xc35aa55c and
+         cp.read(ref24)==0x3cc55aa3 and cp.read(eighth)==3 and cp.read(seventh)==0 and
+         cp.read(base)==0xdeadbeef and cp.read(second)==0x90abcdef and
+         cp.read(third)==0x13579bdf and cp.read(fourth)==0x2468ace0 and
+         cp.read(fifth)==0x0f0f0f0f and cp.read(sixth)==0x33cc55aa,
+         'MTG_CDC_RECV_SEL polluted an earlier observed word')
+
+    recvperiod=0xf5410a30
+    need(cp.read(recvperiod)==0,'MTG_SYN_RECV_PERIOD functional initial value differs')
+    current=cp.read(recvperiod)
+    cp.write(recvperiod,(current&~0x003fffff)|0x000dbf23)
+    need(cp.read(recvperiod)==0x000dbf23,'MTG_SYN_RECV_PERIOD normal RMW value differs')
+    cp.write(recvperiod,0x003fffff)
+    need(cp.read(recvperiod)==0x003fffff,'MTG_SYN_RECV_PERIOD low-22-bit readback differs')
+    cp.write(recvperiod,0x803fffff)
+    need(cp.read(recvperiod)==0x803fffff,'MTG_SYN_RECV_PERIOD bit31 set/readback differs')
+    cp.write(recvperiod,0x003fffff)
+    need(cp.read(recvperiod)==0x003fffff,'MTG_SYN_RECV_PERIOD bit31 clear/readback differs')
+    need(cp.read(recvperiod-4)==0,'MTG_SYN_AUD_HALFPERIOD below RECV_PERIOD differs before its own block')
+    recvwindow=recvperiod+4
+    need(cp.read(recvwindow)==0,'MTG_SYN_RECV_WINDOW functional initial value differs')
+    current=cp.read(recvwindow)
+    cp.write(recvwindow,(current&~0x003fffff)|2)
+    need(cp.read(recvwindow)==2,'MTG_SYN_RECV_WINDOW normal RMW value differs')
+    cp.write(recvwindow,0x003fffff)
+    need(cp.read(recvwindow)==0x003fffff,'MTG_SYN_RECV_WINDOW low-22-bit readback differs')
+    recvhsmode=recvwindow+4
+    need(cp.read(recvhsmode)==0,'MTG_SYN_RECV_HSMODE functional initial value differs')
+    current=cp.read(recvhsmode)
+    cp.write(recvhsmode,current&~0x003f003f)
+    need(cp.read(recvhsmode)==0,'MTG_SYN_RECV_HSMODE normal zero RMW differs')
+    cp.write(recvhsmode,0x3f)
+    need(cp.read(recvhsmode)==0x3f,'MTG_SYN_RECV_HSMODE low-six-bit readback differs')
+    cp.write(recvhsmode,0x003f003f)
+    need(cp.read(recvhsmode)==0x003f003f,'MTG_SYN_RECV_HSMODE high-field readback differs')
+    recvhsperiod=recvhsmode+4
+    need(cp.read(recvhsperiod)==0,'MTG_SYN_RECV_HSPERIOD functional initial value differs')
+    current=cp.read(recvhsperiod)
+    cp.write(recvhsperiod,(current&~0x003fffff)|0x000dbf23)
+    need(cp.read(recvhsperiod)==0x000dbf23,'MTG_SYN_RECV_HSPERIOD normal RMW value differs')
+    cp.write(recvhsperiod,0x003fffff)
+    need(cp.read(recvhsperiod)==0x003fffff,'MTG_SYN_RECV_HSPERIOD low-22-bit readback differs')
+    recvhsperiod_upper=rejected(cp,recvhsperiod+4,'CP_HTP')
+    recvhsperiod_upper_write=rejected_write(cp,recvhsperiod+4,0,'CP_HTP')
+    recvhsperiod_bad_write=rejected_write(cp,recvhsperiod,0x00400000,'CP_HTP')
+    recvhsmode_bad_write=rejected_write(cp,recvhsmode,0x40,'CP_HTP')
+    recvwindow_bad_write=rejected_write(cp,recvwindow,0x00400000,'CP_HTP')
+    recvperiod_bad_write=rejected_write(cp,recvperiod,0x00400000,'CP_HTP')
+    need(cp.read(recvperiod)==0x003fffff and cp.read(recvwindow)==0x003fffff and
+         cp.read(recvhsmode)==0x003f003f and cp.read(recvhsperiod)==0x003fffff,
+         'MTG_SYN_RECV_PERIOD/WINDOW/HSMODE/HSPERIOD rejected write changed configuration')
+    need(cp.read(ninth)==0xa5c35a7e and cp.read(period24)==0x5aa5c33c and
+         cp.read(refdet)==0x10201 and cp.read(refhd)==0xc35aa55c and
+         cp.read(ref24)==0x3cc55aa3 and cp.read(recvsel)==0xf and
+         cp.read(recvofst)==0x803fffff and cp.read(eighth)==3 and cp.read(seventh)==0 and
+         cp.read(base)==0xdeadbeef and cp.read(second)==0x90abcdef and
+         cp.read(third)==0x13579bdf and cp.read(fourth)==0x2468ace0 and
+         cp.read(fifth)==0x0f0f0f0f and cp.read(sixth)==0x33cc55aa,
+         'MTG_SYN_RECV_PERIOD polluted an earlier observed word')
+
+    finv1=0xf5410808
+    need(cp.read(finv1)==0,'MTG_SYN_FINV_1 functional initial value differs')
+    current=cp.read(finv1)
+    cp.write(finv1,current&~0x00100000)
+    need(cp.read(finv1)==0,'MTG_SYN_FINV_1 normal finv-zero RMW differs')
+    cp.write(finv1,0x00100000)
+    need(cp.read(finv1)==0x00100000,'MTG_SYN_FINV_1 bit20 set/readback differs')
+    cp.write(finv1,0)
+    need(cp.read(finv1)==0,'MTG_SYN_FINV_1 bit20 clear/readback differs')
+    # r63: bit0 is a group bit (IIF0); bit2 stays outside the mask.
+    finv1_bad_write=rejected_write(cp,finv1,4,'CP_HTP')
+    need(cp.read(finv1)==0,'MTG_SYN_FINV_1 rejected write changed configuration')
+
+    async0=finv1+4
+    need(cp.read(async0)==0,'MTG_SYN_ASYNC_0 functional initial value differs')
+    current=cp.read(async0)
+    cp.write(async0,current&~0x01000000)
+    need(cp.read(async0)==0,'MTG_SYN_ASYNC_0 normal async-zero RMW differs')
+    cp.write(async0,0x01000000)
+    need(cp.read(async0)==0x01000000,'MTG_SYN_ASYNC_0 bit24 set/readback differs')
+    cp.write(async0,0)
+    need(cp.read(async0)==0,'MTG_SYN_ASYNC_0 bit24 clear/readback differs')
+    async0_bad_write=rejected_write(cp,async0,0x00100000,'CP_HTP')
+    need(cp.read(async0)==0,'MTG_SYN_ASYNC_0 bit20 was incorrectly accepted')
+
+    async1=async0+4
+    need(cp.read(async1)==0,'MTG_SYN_ASYNC_1 functional initial value differs')
+    current=cp.read(async1)
+    cp.write(async1,current&~0x00100000)
+    need(cp.read(async1)==0,'MTG_SYN_ASYNC_1 normal async-zero RMW differs')
+    cp.write(async1,0x00100000)
+    need(cp.read(async1)==0x00100000,'MTG_SYN_ASYNC_1 bit20 set/readback differs')
+    cp.write(async1,0)
+    need(cp.read(async1)==0,'MTG_SYN_ASYNC_1 bit20 clear/readback differs')
+    async1_bad_write=rejected_write(cp,async1,4,'CP_HTP')
+
+    async2=async1+4
+    need(cp.read(async2)==0,'MTG_SYN_ASYNC_2 functional initial value differs')
+    current=cp.read(async2)
+    cp.write(async2,current&~0x01000000)
+    need(cp.read(async2)==0,'MTG_SYN_ASYNC_2 normal async-zero RMW differs')
+    cp.write(async2,0x01000000)
+    need(cp.read(async2)==0x01000000,'MTG_SYN_ASYNC_2 bit24 set/readback differs')
+    cp.write(async2,0)
+    need(cp.read(async2)==0,'MTG_SYN_ASYNC_2 bit24 clear/readback differs')
+    # r67: 0x818 is a real zero-valued VPH_PNL configuration word, not an unknown neighbour.
+    async2_upper=cp.read(async2+4)
+    need(async2_upper==0,'0x818 initial value differs')
+    cp.write(async2+4,0)
+    async2_upper_write=True
+    async2_bad_write=rejected_write(cp,async2,0x00100000,'CP_HTP')
+    need(cp.read(finv1)==0 and cp.read(async0)==0 and cp.read(async1)==0 and
+         cp.read(async2)==0,
+         'MTG_SYN_FINV_1/ASYNC_0/ASYNC_1/ASYNC_2 rejected write changed configuration')
+
+    dmyvbb0period=0xf5410900
+    need(cp.read(dmyvbb0period)==0,'MTG_SYN_DMYVBB0_PERIOD functional initial value differs')
+    current=cp.read(dmyvbb0period)
+    cp.write(dmyvbb0period,(current&~0x03ffffff)|0x000dbf23)
+    need(cp.read(dmyvbb0period)==0x000dbf23,'MTG_SYN_DMYVBB0_PERIOD normal RMW value differs')
+    cp.write(dmyvbb0period,0x800dbf23)
+    need(cp.read(dmyvbb0period)==0x800dbf23,'MTG_SYN_DMYVBB0_PERIOD normal bit31 readback differs')
+    cp.write(dmyvbb0period,0x83ffffff)
+    need(cp.read(dmyvbb0period)==0x83ffffff,'MTG_SYN_DMYVBB0_PERIOD bit31 and low-26-bit readback differs')
+    cp.write(dmyvbb0period,0x03ffffff)
+    need(cp.read(dmyvbb0period)==0x03ffffff,'MTG_SYN_DMYVBB0_PERIOD bit31 clear readback differs')
+    dmyvbb0period_lower=rejected(cp,dmyvbb0period-4,'CP_HTP')
+    dmyvbb0period_lower_write=rejected_write(cp,dmyvbb0period-4,0,'CP_HTP')
+    dmyvbb0period_bad_write=rejected_write(cp,dmyvbb0period,0x04000000,'CP_HTP')
+
+    dmyvbb0window=dmyvbb0period+4
+    need(cp.read(dmyvbb0window)==0,'MTG_SYN_DMYVBB0_WINDOW functional initial value differs')
+    current=cp.read(dmyvbb0window)
+    cp.write(dmyvbb0window,(current&~0x03ffffff)|2)
+    need(cp.read(dmyvbb0window)==2,'MTG_SYN_DMYVBB0_WINDOW normal RMW value differs')
+    cp.write(dmyvbb0window,0x03ffffff)
+    need(cp.read(dmyvbb0window)==0x03ffffff,'MTG_SYN_DMYVBB0_WINDOW low-26-bit readback differs')
+    dmyvbb0window_bad_write=rejected_write(cp,dmyvbb0window,0x04000000,'CP_HTP')
+
+    dmyvbb0hsmode=dmyvbb0window+4
+    need(cp.read(dmyvbb0hsmode)==0,'MTG_SYN_DMYVBB0_HSMODE functional initial value differs')
+    current=cp.read(dmyvbb0hsmode)
+    cp.write(dmyvbb0hsmode,current&~0x003f003f)
+    need(cp.read(dmyvbb0hsmode)==0,'MTG_SYN_DMYVBB0_HSMODE normal zero RMW differs')
+    cp.write(dmyvbb0hsmode,0x3f)
+    need(cp.read(dmyvbb0hsmode)==0x3f,'MTG_SYN_DMYVBB0_HSMODE low-six-bit readback differs')
+    cp.write(dmyvbb0hsmode,0x003f003f)
+    need(cp.read(dmyvbb0hsmode)==0x003f003f,'MTG_SYN_DMYVBB0_HSMODE high-field readback differs')
+    dmyvbb0hsmode_bad_write=rejected_write(cp,dmyvbb0hsmode,0x00400040,'CP_HTP')
+
+    dmyvbb0hsperiod=dmyvbb0hsmode+4
+    need(cp.read(dmyvbb0hsperiod)==0,'MTG_SYN_DMYVBB0_HSPERIOD functional initial value differs')
+    current=cp.read(dmyvbb0hsperiod)
+    cp.write(dmyvbb0hsperiod,(current&~0x03ffffff)|0x000dbf23)
+    need(cp.read(dmyvbb0hsperiod)==0x000dbf23,'MTG_SYN_DMYVBB0_HSPERIOD normal RMW value differs')
+    cp.write(dmyvbb0hsperiod,0x03ffffff)
+    need(cp.read(dmyvbb0hsperiod)==0x03ffffff,'MTG_SYN_DMYVBB0_HSPERIOD low-26-bit readback differs')
+    # r67: 0x910 is DMYVBB1_PERIOD, an accepted configuration word.
+    dmyvbb0hsperiod_upper=cp.read(dmyvbb0hsperiod+4)
+    need(dmyvbb0hsperiod_upper==0,'DMYVBB1_PERIOD initial value differs')
+    cp.write(dmyvbb0hsperiod+4,0)
+    dmyvbb0hsperiod_upper_write=True
+    dmyvbb0hsperiod_bad_write=rejected_write(cp,dmyvbb0hsperiod,0x04000000,'CP_HTP')
+    need(cp.read(dmyvbb0period)==0x03ffffff and cp.read(dmyvbb0window)==0x03ffffff and
+         cp.read(dmyvbb0hsmode)==0x003f003f and cp.read(dmyvbb0hsperiod)==0x03ffffff and
+         cp.read(finv1)==0 and cp.read(async0)==0 and cp.read(async1)==0 and
+         cp.read(async2)==0,
+         'MTG_SYN_DMYVBB0_PERIOD/WINDOW/HSMODE/HSPERIOD rejected access changed configuration')
+    need(cp.read(ninth)==0xa5c35a7e and cp.read(period24)==0x5aa5c33c and
+         cp.read(refdet)==0x10201 and cp.read(refhd)==0xc35aa55c and
+         cp.read(ref24)==0x3cc55aa3 and cp.read(recvsel)==0xf and
+         cp.read(recvofst)==0x803fffff and cp.read(recvperiod)==0x003fffff and
+         cp.read(recvwindow)==0x003fffff and cp.read(recvhsmode)==0x003f003f and
+         cp.read(recvhsperiod)==0x003fffff and cp.read(eighth)==3 and cp.read(seventh)==0 and
+         cp.read(base)==0xdeadbeef and cp.read(second)==0x90abcdef and
+         cp.read(third)==0x13579bdf and cp.read(fourth)==0x2468ace0 and
+         cp.read(fifth)==0x0f0f0f0f and cp.read(sixth)==0x33cc55aa,
+         'MTG_SYN_FINV_1/ASYNC_0/ASYNC_1/DMYVBB0_PERIOD/WINDOW/HSMODE/HSPERIOD polluted an earlier observed word')
+
+    abbsel=0xf5410200
+    need(cp.read(abbsel)==0,'MTG_CDC_ABB_SEL functional initial value differs')
+    current=cp.read(abbsel)
+    cp.write(abbsel,(current&~0xf)|1)
+    need(cp.read(abbsel)==1,'MTG_CDC_ABB_SEL normal RMW value differs')
+    cp.write(abbsel,0xf)
+    need(cp.read(abbsel)==0xf,'MTG_CDC_ABB_SEL low-four-bit readback differs')
+    abbsel_lower=rejected(cp,abbsel-4,'CP_HTP')
+    abbofst=abbsel+4
+    need(cp.read(abbofst)==0,'MTG_CDC_ABB_OFST functional initial value differs')
+    cp.write(abbofst,0)
+    need(cp.read(abbofst)==0,'MTG_CDC_ABB_OFST normal zero write/readback differs')
+    cp.write(abbofst,0x003fffff)
+    need(cp.read(abbofst)==0x003fffff,'MTG_CDC_ABB_OFST low-22-bit readback differs')
+    cp.write(abbofst,0x803fffff)
+    need(cp.read(abbofst)==0x803fffff,'MTG_CDC_ABB_OFST bit31 readback differs')
+    abbofst_bad_write=rejected_write(cp,abbofst,0x80400000,'CP_HTP')
+    abbsel_bad_write=rejected_write(cp,abbsel,0x11,'CP_HTP')
+    audsel=abbofst+4
+    need(cp.read(audsel)==0,'MTG_CDC_AUD_SEL functional initial value differs')
+    current=cp.read(audsel)
+    cp.write(audsel,(current&~0xf)|0)
+    need(cp.read(audsel)==0,'MTG_CDC_AUD_SEL normal RMW value differs')
+    cp.write(audsel,0xf)
+    need(cp.read(audsel)==0xf,'MTG_CDC_AUD_SEL low-four-bit readback differs')
+    audofst=audsel+4
+    need(cp.read(audofst)==0,'MTG_CDC_AUD_OFST functional initial value differs')
+    cp.write(audofst,0)
+    need(cp.read(audofst)==0,'MTG_CDC_AUD_OFST normal zero write/readback differs')
+    cp.write(audofst,0x003fffff)
+    need(cp.read(audofst)==0x003fffff,'MTG_CDC_AUD_OFST low-22-bit readback differs')
+    cp.write(audofst,0x803fffff)
+    need(cp.read(audofst)==0x803fffff,'MTG_CDC_AUD_OFST bit31 set/readback differs')
+    cp.write(audofst,0x003fffff)
+    need(cp.read(audofst)==0x003fffff,'MTG_CDC_AUD_OFST bit31 clear/readback differs')
+    audofst_bad_write=rejected_write(cp,audofst,0x80400000,'CP_HTP')
+    audofst_gap_write=rejected_write(cp,audofst,0x00400000,'CP_HTP')
+    audsel_bad_write=rejected_write(cp,audsel,0x11,'CP_HTP')
+    audsel_high_field_write=rejected_write(cp,audsel,0x00010000,'CP_HTP')
+    need(cp.read(abbsel)==0xf and cp.read(abbofst)==0x803fffff and cp.read(audsel)==0xf and
+         cp.read(audofst)==0x003fffff and cp.read(recvsel)==0xf,
+         'MTG_CDC_ABB_SEL/OFST/AUD_SEL/AUD_OFST rejected write changed configuration')
+    need(cp.read(ninth)==0xa5c35a7e and cp.read(period24)==0x5aa5c33c and
+         cp.read(refdet)==0x10201 and cp.read(refhd)==0xc35aa55c and
+         cp.read(ref24)==0x3cc55aa3 and cp.read(recvsel)==0xf and
+         cp.read(recvofst)==0x803fffff and cp.read(recvperiod)==0x003fffff and
+         cp.read(recvwindow)==0x003fffff and cp.read(recvhsmode)==0x003f003f and
+         cp.read(recvhsperiod)==0x003fffff and cp.read(async0)==0 and
+         cp.read(abbofst)==0x803fffff and cp.read(eighth)==3 and cp.read(seventh)==0 and
+         cp.read(base)==0xdeadbeef and cp.read(second)==0x90abcdef and
+         cp.read(third)==0x13579bdf and cp.read(fourth)==0x2468ace0 and
+         cp.read(fifth)==0x0f0f0f0f and cp.read(sixth)==0x33cc55aa,
+         'MTG_CDC_ABB_SEL polluted an earlier observed word')
+
+    abbperiod=0xf5410a18
+    need(cp.read(abbperiod)==0,'MTG_SYN_ABB_PERIOD functional initial value differs')
+    current=cp.read(abbperiod)
+    cp.write(abbperiod,(current&~0x003fffff)|0x000dbf23)
+    need(cp.read(abbperiod)==0x000dbf23,'MTG_SYN_ABB_PERIOD normal RMW value differs')
+    cp.write(abbperiod,0x003fffff)
+    need(cp.read(abbperiod)==0x003fffff,'MTG_SYN_ABB_PERIOD low-22-bit readback differs')
+    cp.write(abbperiod,0x803fffff)
+    need(cp.read(abbperiod)==0x803fffff,'MTG_SYN_ABB_PERIOD bit31 set/readback differs')
+    cp.write(abbperiod,0x003fffff)
+    need(cp.read(abbperiod)==0x003fffff,'MTG_SYN_ABB_PERIOD bit31 clear/readback differs')
+    abbperiod_lower=rejected(cp,abbperiod-4,'CP_HTP')
+    abbwindow=abbperiod+4
+    need(cp.read(abbwindow)==0,'MTG_SYN_ABB_WINDOW functional initial value differs')
+    current=cp.read(abbwindow)
+    cp.write(abbwindow,(current&~0x003fffff)|2)
+    need(cp.read(abbwindow)==2,'MTG_SYN_ABB_WINDOW normal RMW value differs')
+    cp.write(abbwindow,0x003fffff)
+    need(cp.read(abbwindow)==0x003fffff,'MTG_SYN_ABB_WINDOW low-22-bit readback differs')
+    need(cp.read(abbwindow+4)==0,'MTG_SYN_AUD_PERIOD above ABB_WINDOW differs before its own block')
+    abbwindow_bad_write=rejected_write(cp,abbwindow,0x00400000,'CP_HTP')
+    abbperiod_bad_write=rejected_write(cp,abbperiod,0x00400000,'CP_HTP')
+    need(cp.read(abbperiod)==0x003fffff and cp.read(abbwindow)==0x003fffff,
+         'MTG_SYN_ABB_PERIOD/WINDOW rejected write changed configuration')
+    need(cp.read(ninth)==0xa5c35a7e and cp.read(period24)==0x5aa5c33c and
+         cp.read(refdet)==0x10201 and cp.read(refhd)==0xc35aa55c and
+         cp.read(ref24)==0x3cc55aa3 and cp.read(recvsel)==0xf and
+         cp.read(recvofst)==0x803fffff and cp.read(recvperiod)==0x003fffff and
+         cp.read(recvwindow)==0x003fffff and cp.read(recvhsmode)==0x003f003f and
+         cp.read(recvhsperiod)==0x003fffff and cp.read(async0)==0 and
+         cp.read(abbsel)==0xf and cp.read(abbofst)==0x803fffff and
+         cp.read(abbwindow)==0x003fffff and cp.read(eighth)==3 and cp.read(seventh)==0 and
+         cp.read(base)==0xdeadbeef and cp.read(second)==0x90abcdef and
+         cp.read(third)==0x13579bdf and cp.read(fourth)==0x2468ace0 and
+         cp.read(fifth)==0x0f0f0f0f and cp.read(sixth)==0x33cc55aa,
+         'MTG_SYN_ABB_PERIOD polluted an earlier observed word')
+
+    dmyvbb0sel=0xf5410168
+    need(cp.read(dmyvbb0sel)==0,'MTG_CDC_DMYVBB0_SEL functional initial value differs')
+    current=cp.read(dmyvbb0sel)
+    cp.write(dmyvbb0sel,(current&~0xf)|1)
+    need(cp.read(dmyvbb0sel)==1,'MTG_CDC_DMYVBB0_SEL normal RMW value differs')
+    cp.write(dmyvbb0sel,0xf)
+    need(cp.read(dmyvbb0sel)==0xf,'MTG_CDC_DMYVBB0_SEL low-four-bit readback differs')
+    dmyvbb0ofst=dmyvbb0sel+4
+    need(cp.read(dmyvbb0ofst)==0,'MTG_CDC_DMYVBB0_OFST functional initial value differs')
+    current=cp.read(dmyvbb0ofst)
+    cp.write(dmyvbb0ofst,(current&~0x03ffffff)|0x36)
+    need(cp.read(dmyvbb0ofst)==0x36,'MTG_CDC_DMYVBB0_OFST normal RMW value differs')
+    cp.write(dmyvbb0ofst,0x03ffffff)
+    need(cp.read(dmyvbb0ofst)==0x03ffffff,'MTG_CDC_DMYVBB0_OFST low-26-bit readback differs')
+    cp.write(dmyvbb0ofst,0x83ffffff)
+    need(cp.read(dmyvbb0ofst)==0x83ffffff,'MTG_CDC_DMYVBB0_OFST bit31 readback differs')
+    # r67: 0x170 is DMYVBB1_SEL, an accepted configuration word.
+    dmyvbb0ofst_upper=cp.read(dmyvbb0ofst+4)
+    need(dmyvbb0ofst_upper==0,'DMYVBB1_SEL initial value differs')
+    cp.write(dmyvbb0ofst+4,0)
+    dmyvbb0ofst_upper_write=True
+    dmyvbb0ofst_bad_write=rejected_write(cp,dmyvbb0ofst,0x84000000,'CP_HTP')
+    dmyvbb0sel_bad_write=rejected_write(cp,dmyvbb0sel,0x11,'CP_HTP')
+    need(cp.read(dmyvbb0sel)==0xf and cp.read(dmyvbb0ofst)==0x83ffffff,
+         'MTG_CDC_DMYVBB0_SEL/OFST rejected write changed configuration')
+
+    reglt1sel=0xf5410250
+    need(cp.read(reglt1sel)==0,'MTG_CDC_REGLT1_SEL functional initial value differs')
+    current=cp.read(reglt1sel)
+    cp.write(reglt1sel,(current&~0xf)|1)
+    need(cp.read(reglt1sel)==1,'MTG_CDC_REGLT1_SEL normal RMW value differs')
+    cp.write(reglt1sel,0xf)
+    need(cp.read(reglt1sel)==0xf,'MTG_CDC_REGLT1_SEL low-four-bit readback differs')
+    reglt1ofst=reglt1sel+4
+    need(cp.read(reglt1ofst)==0,'MTG_CDC_REGLT1_OFST functional initial value differs')
+    current=cp.read(reglt1ofst)
+    cp.write(reglt1ofst,(current&~0x03ffffff)|0)
+    need(cp.read(reglt1ofst)==0,'MTG_CDC_REGLT1_OFST normal RMW value differs')
+    cp.write(reglt1ofst,0x03ffffff)
+    need(cp.read(reglt1ofst)==0x03ffffff,'MTG_CDC_REGLT1_OFST low-26-bit readback differs')
+    cp.write(reglt1ofst,0x83ffffff)
+    need(cp.read(reglt1ofst)==0x83ffffff,'MTG_CDC_REGLT1_OFST bit31 readback differs')
+    # r64: the word below REGLT1_SEL is ZPD OFST, now a real configuration word.
+    reglt1sel_lower=cp.read(reglt1sel-4)
+    need(reglt1sel_lower==0,'ZPD OFST initial value differs')
+    cp.write(reglt1sel-4,0)
+    reglt1sel_lower_write=True
+    reglt1ofst_upper=rejected(cp,reglt1ofst+4,'CP_HTP')
+    reglt1ofst_upper_write=rejected_write(cp,reglt1ofst+4,0,'CP_HTP')
+    reglt1sel_bad_write=rejected_write(cp,reglt1sel,0x11,'CP_HTP')
+    reglt1sel_high_field_write=rejected_write(cp,reglt1sel,0x00010000,'CP_HTP')
+    reglt1ofst_bad_write=rejected_write(cp,reglt1ofst,0x04000000,'CP_HTP')
+    need(cp.read(reglt1sel)==0xf and cp.read(reglt1ofst)==0x83ffffff and
+         cp.read(dmyvbb0sel)==0xf and cp.read(dmyvbb0ofst)==0x83ffffff,
+         'MTG_CDC_REGLT1_SEL/OFST rejected access changed configuration')
+
+    reglt1period=0xf5410a98
+    need(cp.read(reglt1period)==0,'MTG_SYN_REGLT1_PERIOD functional initial value differs')
+    current=cp.read(reglt1period)
+    cp.write(reglt1period,(current&~0x03ffffff)|0x000dbf23)
+    need(cp.read(reglt1period)==0x000dbf23,'MTG_SYN_REGLT1_PERIOD normal RMW value differs')
+    cp.write(reglt1period,0x03ffffff)
+    need(cp.read(reglt1period)==0x03ffffff,'MTG_SYN_REGLT1_PERIOD low-26-bit readback differs')
+    cp.write(reglt1period,0x83ffffff)
+    need(cp.read(reglt1period)==0x83ffffff,'MTG_SYN_REGLT1_PERIOD bit31 and low-26-bit readback differs')
+    cp.write(reglt1period,0x03ffffff)
+    need(cp.read(reglt1period)==0x03ffffff,'MTG_SYN_REGLT1_PERIOD bit31 clear readback differs')
+    # r64: the word below REGLT1_PERIOD is ZPD HSPERIOD.
+    reglt1period_lower=cp.read(reglt1period-4)
+    need(reglt1period_lower==0,'ZPD HSPERIOD initial value differs')
+    cp.write(reglt1period-4,0)
+    reglt1period_lower_write=True
+    reglt1period_bad_write=rejected_write(cp,reglt1period,0x04000000,'CP_HTP')
+    reglt1window=reglt1period+4
+    need(cp.read(reglt1window)==0,'MTG_SYN_REGLT1_WINDOW functional initial value differs')
+    current=cp.read(reglt1window)
+    cp.write(reglt1window,(current&~0x03ffffff)|2)
+    need(cp.read(reglt1window)==2,'MTG_SYN_REGLT1_WINDOW normal RMW value differs')
+    cp.write(reglt1window,0x03ffffff)
+    need(cp.read(reglt1window)==0x03ffffff,'MTG_SYN_REGLT1_WINDOW low-26-bit readback differs')
+    reglt1window_upper=rejected(cp,reglt1window+4,'CP_HTP')
+    reglt1window_upper_write=rejected_write(cp,reglt1window+4,0,'CP_HTP')
+    reglt1window_bad_write=rejected_write(cp,reglt1window,0x04000000,'CP_HTP')
+    need(cp.read(reglt1period)==0x03ffffff and cp.read(reglt1window)==0x03ffffff,
+         'MTG_SYN_REGLT1_PERIOD/WINDOW rejected access changed configuration')
+    need(cp.read(ninth)==0xa5c35a7e and cp.read(period24)==0x5aa5c33c and
+         cp.read(refdet)==0x10201 and cp.read(refhd)==0xc35aa55c and
+         cp.read(ref24)==0x3cc55aa3 and cp.read(recvsel)==0xf and
+         cp.read(recvofst)==0x803fffff and cp.read(recvperiod)==0x003fffff and
+         cp.read(recvwindow)==0x003fffff and cp.read(recvhsmode)==0x003f003f and
+         cp.read(recvhsperiod)==0x003fffff and cp.read(async0)==0 and
+         cp.read(abbsel)==0xf and cp.read(abbofst)==0x803fffff and
+         cp.read(abbperiod)==0x003fffff and cp.read(abbwindow)==0x003fffff and
+         cp.read(finv1)==0 and cp.read(async1)==0 and cp.read(async2)==0 and
+         cp.read(dmyvbb0period)==0x03ffffff and
+         cp.read(dmyvbb0ofst)==0x83ffffff and cp.read(reglt1period)==0x03ffffff and
+         cp.read(reglt1window)==0x03ffffff and cp.read(eighth)==3 and cp.read(seventh)==0 and cp.read(base)==0xdeadbeef and cp.read(second)==0x90abcdef and
+         cp.read(third)==0x13579bdf and cp.read(fourth)==0x2468ace0 and
+         cp.read(fifth)==0x0f0f0f0f and cp.read(sixth)==0x33cc55aa,
+         'MTG_SYN_REGLT1_PERIOD/WINDOW polluted an earlier observed word')
+
+    # b9e62e/b9e6ba group: FINV_0 bit28 and AUD_PERIOD/WINDOW/HALFPERIOD low 22 bits.
+    finv0=0xf5410804
+    need(cp.read(finv0)==0,'MTG_SYN_FINV_0 functional initial value differs')
+    current=cp.read(finv0)
+    cp.write(finv0,current&~0x10000000)
+    need(cp.read(finv0)==0,'MTG_SYN_FINV_0 normal finv-zero RMW differs')
+    cp.write(finv0,0x10000000)
+    need(cp.read(finv0)==0x10000000,'MTG_SYN_FINV_0 bit28 set/readback differs')
+    finv0_bit0_write=rejected_write(cp,finv0,0x1,'CP_HTP')
+    # r67b: VPH_PNL writes FINV_0 bit8 as zero (raw #621-622), so a set stays rejected.
+    finv0_bit8_write=rejected_write(cp,finv0,0x00000100,'CP_HTP')
+    cp.write(finv0,0)
+    finv0_bit31_write=rejected_write(cp,finv0,0x80000000,'CP_HTP')
+    need(cp.read(finv0)==0,'MTG_SYN_FINV_0 rejected write changed configuration')
+    need(cp.read(finv1)==0,'MTG_SYN_FINV_1 changed next to FINV_0')
+    logfile=cp.out/(cp.side+'.stderr');before=logfile.stat().st_size
+    finv0_lower_neighbor=cp.read(finv0-4)
+    need('CP_HTP' not in logfile.read_bytes()[before:].decode(errors='replace'),
+         'The 4-byte FINV_0 window leaked onto 0xf5410800')
+    audperiod=0xf5410a20
+    need(cp.read(audperiod)==0,'MTG_SYN_AUD_PERIOD functional initial value differs')
+    current=cp.read(audperiod)
+    cp.write(audperiod,(current&~0x003fffff)|0x1b7e47)
+    need(cp.read(audperiod)==0x1b7e47,'MTG_SYN_AUD_PERIOD normal table RMW value differs')
+    cp.write(audperiod,0x225dd9)
+    need(cp.read(audperiod)==0x225dd9,'MTG_SYN_AUD_PERIOD second table value readback differs')
+    cp.write(audperiod,0x003fffff)
+    need(cp.read(audperiod)==0x003fffff,'MTG_SYN_AUD_PERIOD low-22-bit readback differs')
+    audperiod_bit22_write=rejected_write(cp,audperiod,0x00400000,'CP_HTP')
+    audperiod_bit31_write=rejected_write(cp,audperiod,0x80000000,'CP_HTP')
+    need(cp.read(audperiod)==0x003fffff,'MTG_SYN_AUD_PERIOD rejected write changed configuration')
+    audwindow=audperiod+4
+    need(cp.read(audwindow)==0,'MTG_SYN_AUD_WINDOW functional initial value differs')
+    current=cp.read(audwindow)
+    cp.write(audwindow,(current&~0x003fffff)|2)
+    need(cp.read(audwindow)==2,'MTG_SYN_AUD_WINDOW normal table RMW value differs')
+    cp.write(audwindow,0x003fffff)
+    need(cp.read(audwindow)==0x003fffff,'MTG_SYN_AUD_WINDOW low-22-bit readback differs')
+    audwindow_bit22_write=rejected_write(cp,audwindow,0x00400000,'CP_HTP')
+    audhalfperiod=audwindow+4
+    need(cp.read(audhalfperiod)==0,'MTG_SYN_AUD_HALFPERIOD functional initial value differs')
+    current=cp.read(audhalfperiod)
+    cp.write(audhalfperiod,current&~0x003fffff)
+    need(cp.read(audhalfperiod)==0,'MTG_SYN_AUD_HALFPERIOD normal table RMW value differs')
+    cp.write(audhalfperiod,0x003fffff)
+    need(cp.read(audhalfperiod)==0x003fffff,'MTG_SYN_AUD_HALFPERIOD low-22-bit readback differs')
+    audhalfperiod_bit31_write=rejected_write(cp,audhalfperiod,0x80000000,'CP_HTP')
+    need(cp.read(audwindow)==0x003fffff and cp.read(audhalfperiod)==0x003fffff and
+         cp.read(audperiod)==0x003fffff,
+         'MTG_SYN_AUD_WINDOW/HALFPERIOD rejected write changed configuration')
+    need(cp.read(recvperiod)==0x003fffff,
+         'The 8-byte AUD_WINDOW/HALFPERIOD window leaked onto RECV_PERIOD')
+
+    # b98ed2/b9cfaa/b9d04e/b9cf4a group: DMYVBB3 SEL/OFST and PERIOD/WINDOW/HSMODE/HSPERIOD.
+    dmyvbb3sel=0xf5410180
+    need(cp.read(dmyvbb3sel)==0,'MTG_CDC_DMYVBB3_SEL functional initial value differs')
+    current=cp.read(dmyvbb3sel)
+    cp.write(dmyvbb3sel,(current&~0xf)|1)
+    need(cp.read(dmyvbb3sel)==1,'MTG_CDC_DMYVBB3_SEL normal table RMW value differs')
+    cp.write(dmyvbb3sel,0xf)
+    need(cp.read(dmyvbb3sel)==0xf,'MTG_CDC_DMYVBB3_SEL low-four-bit readback differs')
+    dmyvbb3sel_bad_write=rejected_write(cp,dmyvbb3sel,0x11,'CP_HTP')
+    dmyvbb3sel_high_field_write=rejected_write(cp,dmyvbb3sel,0x00010000,'CP_HTP')
+    # r68b: 0xf541017c below DMYVBB3_SEL is DMYVBB2_OFST and is tested by the r68 block;
+    # only the upper neighbour 0xf5410188 stays an unmapped-leak check (below).
+    dmyvbb3ofst=dmyvbb3sel+4
+    need(cp.read(dmyvbb3ofst)==0,'MTG_CDC_DMYVBB3_OFST functional initial value differs')
+    cp.write(dmyvbb3ofst,0)
+    need(cp.read(dmyvbb3ofst)==0,'MTG_CDC_DMYVBB3_OFST normal zero write/readback differs')
+    cp.write(dmyvbb3ofst,0x03ffffff)
+    need(cp.read(dmyvbb3ofst)==0x03ffffff,'MTG_CDC_DMYVBB3_OFST low-26-bit readback differs')
+    cp.write(dmyvbb3ofst,0x83ffffff)
+    need(cp.read(dmyvbb3ofst)==0x83ffffff,'MTG_CDC_DMYVBB3_OFST bit31 readback differs')
+    dmyvbb3ofst_bad_write=rejected_write(cp,dmyvbb3ofst,0x84000000,'CP_HTP')
+    logfile=cp.out/(cp.side+'.stderr');before=logfile.stat().st_size
+    dmyvbb3ofst_upper_neighbor=cp.read(dmyvbb3ofst+4)
+    need('CP_HTP' not in logfile.read_bytes()[before:].decode(errors='replace'),
+         'The 8-byte DMYVBB3 SEL/OFST window leaked onto 0xf5410188')
+    need(cp.read(dmyvbb3sel)==0xf and cp.read(dmyvbb3ofst)==0x83ffffff,
+         'MTG_CDC_DMYVBB3_SEL/OFST rejected write changed configuration')
+    dmyvbb3period=0xf5410930
+    need(cp.read(dmyvbb3period)==0,'MTG_SYN_DMYVBB3_PERIOD functional initial value differs')
+    current=cp.read(dmyvbb3period)
+    cp.write(dmyvbb3period,(current&~0x03ffffff)|0x000dbf23)
+    need(cp.read(dmyvbb3period)==0x000dbf23,'MTG_SYN_DMYVBB3_PERIOD normal table RMW value differs')
+    cp.write(dmyvbb3period,0x03ffffff)
+    need(cp.read(dmyvbb3period)==0x03ffffff,'MTG_SYN_DMYVBB3_PERIOD low-26-bit readback differs')
+    cp.write(dmyvbb3period,0x83ffffff)
+    need(cp.read(dmyvbb3period)==0x83ffffff,'MTG_SYN_DMYVBB3_PERIOD bit31 set/readback differs')
+    cp.write(dmyvbb3period,0x03ffffff)
+    need(cp.read(dmyvbb3period)==0x03ffffff,'MTG_SYN_DMYVBB3_PERIOD bit31 clear/readback differs')
+    dmyvbb3period_bad_write=rejected_write(cp,dmyvbb3period,0x04000000,'CP_HTP')
+    # r68b: 0xf541092c below the DMYVBB3 period window is DMYVBB2_HSPERIOD (r68 block);
+    # only the upper neighbour 0xf5410940 stays an unmapped-leak check (below).
+    dmyvbb3window=dmyvbb3period+4
+    need(cp.read(dmyvbb3window)==0,'MTG_SYN_DMYVBB3_WINDOW functional initial value differs')
+    current=cp.read(dmyvbb3window)
+    cp.write(dmyvbb3window,(current&~0x03ffffff)|2)
+    need(cp.read(dmyvbb3window)==2,'MTG_SYN_DMYVBB3_WINDOW normal table RMW value differs')
+    cp.write(dmyvbb3window,0x03ffffff)
+    need(cp.read(dmyvbb3window)==0x03ffffff,'MTG_SYN_DMYVBB3_WINDOW low-26-bit readback differs')
+    dmyvbb3window_bad_write=rejected_write(cp,dmyvbb3window,0x04000000,'CP_HTP')
+    dmyvbb3hsmode=dmyvbb3window+4
+    need(cp.read(dmyvbb3hsmode)==0,'MTG_SYN_DMYVBB3_HSMODE functional initial value differs')
+    current=cp.read(dmyvbb3hsmode)
+    cp.write(dmyvbb3hsmode,(current&~0x3f)|0)
+    need(cp.read(dmyvbb3hsmode)==0,'MTG_SYN_DMYVBB3_HSMODE normal table low-six-bit RMW differs')
+    current=cp.read(dmyvbb3hsmode)
+    cp.write(dmyvbb3hsmode,(current&~0x003f0000)|0)
+    need(cp.read(dmyvbb3hsmode)==0,'MTG_SYN_DMYVBB3_HSMODE normal table bits16..21 RMW differs')
+    cp.write(dmyvbb3hsmode,0x003f003f)
+    need(cp.read(dmyvbb3hsmode)==0x003f003f,'MTG_SYN_DMYVBB3_HSMODE bits 5..0 and 16..21 readback differs')
+    dmyvbb3hsmode_bad_write=rejected_write(cp,dmyvbb3hsmode,0x00400040,'CP_HTP')
+    dmyvbb3hsperiod=dmyvbb3hsmode+4
+    need(cp.read(dmyvbb3hsperiod)==0,'MTG_SYN_DMYVBB3_HSPERIOD functional initial value differs')
+    current=cp.read(dmyvbb3hsperiod)
+    cp.write(dmyvbb3hsperiod,(current&~0x03ffffff)|0x000dbf23)
+    need(cp.read(dmyvbb3hsperiod)==0x000dbf23,'MTG_SYN_DMYVBB3_HSPERIOD normal table RMW value differs')
+    cp.write(dmyvbb3hsperiod,0x03ffffff)
+    need(cp.read(dmyvbb3hsperiod)==0x03ffffff,'MTG_SYN_DMYVBB3_HSPERIOD low-26-bit readback differs')
+    dmyvbb3hsperiod_bad_write=rejected_write(cp,dmyvbb3hsperiod,0x80000000,'CP_HTP')
+    logfile=cp.out/(cp.side+'.stderr');before=logfile.stat().st_size
+    dmyvbb3hsperiod_upper_neighbor=cp.read(dmyvbb3hsperiod+4)
+    need('CP_HTP' not in logfile.read_bytes()[before:].decode(errors='replace'),
+         'The 16-byte DMYVBB3 period window leaked onto 0xf5410940')
+    need(cp.read(dmyvbb3period)==0x03ffffff and cp.read(dmyvbb3window)==0x03ffffff and
+         cp.read(dmyvbb3hsmode)==0x003f003f and cp.read(dmyvbb3hsperiod)==0x03ffffff,
+         'MTG_SYN_DMYVBB3 rejected write changed configuration')
+    need(cp.read(finv1)==0 and cp.read(async1)==0,
+         'MTG_SYN_FINV_1/ASYNC_1 changed next to the DMYVBB3 path')
+
+    # r63: the ten MTG groups IIF0..DMYCAM1 (scu-ahead-r62.md section 5; names from the b83e08
+    # binding sites of mtg-special-ahead-r63.md) follow the actual wrapper arguments.
+    # FINV_1 is zero for every group; only ASYNC_1 bits 5/12/13 are set (g7/g8/g9).
+    names=('IIF0','IIF1','CAMLV','CAM0_1','CAM0_2','CAM1_1','CAM1_2','DMYCAMLV','DMYCAM0','DMYCAM1')
+    finv_bits=(None,None,None,None,None,None,None,None,None,None)
+    async_bits=(None,None,None,None,None,None,None,5,12,13)
+    logfile=cp.out/(cp.side+'.stderr');before=logfile.stat().st_size
+    group_sel_lower_neighbor=cp.read(0xf5410114)
+    group_sel_upper_neighbor=cp.read(0xf5410174)
+    group_period_lower_neighbor=cp.read(0xf5410854)
+    group_period_upper_neighbor=cp.read(0xf54108f8)
+    # r67: 0xf5410174 is DMYVBB1_OFST and is intentionally accepted; the other
+    # three addresses still must not reach the HTP core.
+    need(group_sel_upper_neighbor==0,'DMYVBB1_OFST initial value differs')
+    segment=logfile.read_bytes()[before:].decode(errors='replace')
+    need('offset=0xfb54 ' not in segment and 'offset=0x10294 ' not in segment and
+         'offset=0x10338 ' not in segment,
+         'An MTG group window leaked onto 0xf5410114/0xf5410854/0xf54108f8')
+    finv=0
+    async1_value=0
+    groups=[]
+    for g in range(10):
+        sel=0xf5410118+8*g
+        ofst=sel+4
+        period=0xf5410858+16*g
+        low=0x0fffffff if g<2 else 0x03ffffff
+        bad=0x10000000 if g<2 else 0x04000000
+        period_value=0x12542f if g<2 else 0xdbf23
+        ofst_value=0 if g<7 else 0xfd20
+        window_value=4 if g<2 else (3 if g<7 else 0x93ab)
+        need(cp.read(sel)==0,'MTG %s SEL functional initial value differs'%names[g])
+        cp.write(sel,cp.read(sel)&~0x30000)
+        need(cp.read(sel)==0,'MTG %s SEL bits 17:16 clear differs'%names[g])
+        cp.write(sel,cp.read(sel)|1)
+        need(cp.read(sel)==1,'MTG %s SEL low nibble value differs'%names[g])
+        need(cp.read(ofst)==0,'MTG %s OFST functional initial value differs'%names[g])
+        cp.write(ofst,cp.read(ofst)|ofst_value)
+        need(cp.read(ofst)==ofst_value,'MTG %s OFST value differs'%names[g])
+        cp.write(ofst,cp.read(ofst)|ofst_value)
+        need(cp.read(ofst)==ofst_value,'MTG %s OFST second write value differs'%names[g])
+        if g != 7:
+            cp.write(finv1,cp.read(finv1))
+            need(cp.read(finv1)==finv,'MTG %s FINV_1 zero value differs'%names[g])
+        need(cp.read(period)==0,'MTG %s PERIOD functional initial value differs'%names[g])
+        cp.write(period,cp.read(period)|period_value)
+        need(cp.read(period)==period_value,'MTG %s PERIOD value differs'%names[g])
+        if async_bits[g] is not None:
+            cp.write(async1,cp.read(async1)|(1<<async_bits[g]))
+            async1_value|=1<<async_bits[g]
+        else:
+            cp.write(async1,cp.read(async1))
+        need(cp.read(async1)==async1_value,'MTG %s ASYNC_1 value differs'%names[g])
+        need(cp.read(period+4)==0,'MTG %s WINDOW functional initial value differs'%names[g])
+        cp.write(period+4,window_value)
+        need(cp.read(period+4)==window_value,'MTG %s WINDOW value differs'%names[g])
+        need(cp.read(period+8)==0 and cp.read(period+12)==0,
+             'MTG %s HSMODE/HSPERIOD functional initial value differs'%names[g])
+        cp.write(period+8,cp.read(period+8)&~0x3f)
+        cp.write(period+12,cp.read(period+12)|period_value)
+        cp.write(period+8,cp.read(period+8)&~0x3f0000)
+        need(cp.read(period+8)==0,'MTG %s HSMODE value differs'%names[g])
+        need(cp.read(period+12)==period_value,'MTG %s HSPERIOD value differs'%names[g])
+        cp.write(period,(cp.read(period)&~0x80000000)|(0 if g==1 else 0x80000000))
+        need(cp.read(period)==(period_value if g==1 else period_value|0x80000000),
+             'MTG %s PERIOD bit31 differs'%names[g])
+        bad_writes=[]
+        for address,value in ((sel,0x10),(sel,0x40000),(ofst,bad),(ofst,0x40000000),(period,bad),
+                             (period+4,bad),(period+8,0x40),(period+8,0x400000),(period+12,bad),
+                             (period+12,0x80000000)):
+            bad_writes.append(rejected_write(cp,address,value,'CP_HTP'))
+        need(cp.read(sel)==1 and cp.read(ofst)==ofst_value and cp.read(period+4)==window_value and
+             cp.read(period+8)==0 and cp.read(period+12)==period_value,
+             'MTG %s rejected write changed configuration'%names[g])
+        groups.append(dict(name=names[g],sel_base=hex(sel),period_base=hex(period),sel_value=1,
+                           ofst_value=ofst_value,
+                           period_value=period_value if g==1 else period_value|0x80000000,
+                           window_value=window_value,hsmode_value=0,hsperiod_value=period_value,
+                           finv_1_bit=None,async_1_bit=async_bits[g],
+                           unsupported_writes_rejected=bad_writes,
+                           physical_reset_known=False,ready_or_ack=False))
+    need(cp.read(dmyvbb0sel)==0xf and cp.read(dmyvbb3sel)==0xf,
+         'The MTG groups leaked onto the DMYVBB0 or DMYVBB3 SEL words')
+    for value in (0x1,0x10,0x2000):
+        rejected_write(cp,finv1,value,'CP_HTP')
+    for value in (0x1,0x2,0x10,0x800000):
+        rejected_write(cp,async1,value,'CP_HTP')
+    need(cp.read(finv1)==0 and cp.read(async1)==0x3020,
+         'MTG_SYN_FINV_1/ASYNC_1 group bits differ')
+    cp.write(finv1,0x00100000)
+    cp.write(async1,0x00103020)
+    need(cp.read(finv1)==0x00100000 and cp.read(async1)==0x00103020,
+         'MTG_SYN_FINV_1/ASYNC_1 bit20 plus group bits differ')
+    cp.write(finv1,0)
+    cp.write(async1,0)
+    need(cp.read(finv1)==0 and cp.read(async1)==0,'MTG_SYN_FINV_1/ASYNC_1 clear differs')
+
+    # r64: independently re-decoded MTG_LNZCV and ZPD wrapper arguments (b0acac/b0ad5e).
+    # LNZCV OFST is 22 bits and has no HSMODE/HSPERIOD; ZPD OFST/HSPERIOD use the
+    # existing REGLT1 windows. The following is the actual idx0 sequence, not a ready poll.
+    lsel=0xf5410228
+    lofst=0xf541022c
+    lperiod=0xf5410a58
+    lwindow=0xf5410a5c
+    zsel=0xf5410248
+    zofst=0xf541024c
+    zperiod=0xf5410a88
+    zwindow=0xf5410a8c
+    zhsmode=0xf5410a90
+    zhsperiod=0xf5410a94
+    logfile=cp.out/(cp.side+'.stderr');before=logfile.stat().st_size
+    lsel_lower=cp.read(lsel-4)
+    lsel_upper=cp.read(lsel+8)
+    lperiod_lower=cp.read(lperiod-4)
+    lperiod_upper=cp.read(lwindow+4)
+    # r67: FCS SEL and WINDOW are accepted at the two former ZPD neighbour words.
+    zsel_lower=cp.read(zsel-4)
+    need(zsel_lower==0,'FCS SEL initial value differs')
+    zperiod_lower=cp.read(zperiod-4)
+    need(zperiod_lower==0,'FCS WINDOW initial value differs')
+    lsel_unaligned=cp.read(lsel+1)
+    segment=logfile.read_bytes()[before:].decode(errors='replace')
+    need('offset=0xfc64 ' not in segment and 'offset=0xfc70 ' not in segment and
+         'offset=0x10494 ' not in segment and 'offset=0x104a0 ' not in segment and
+         'offset=0xfc69 ' not in segment,
+         'An r64 special-group window leaked onto a neighbour or unaligned word')
+    # C_10/A_10/B_10: SEL[17:16]<-0, SEL[3:0]<-1, OFST=0, PERIOD=0x1ace,
+    # ASYNC_2 bit8, WINDOW=3, PERIOD bit31 -> 0x80001ace (the report's 0x801ace is a typo).
+    need(cp.read(lsel)==0,'MTG_LNZCV SEL initial value differs')
+    cp.write(lsel,0)
+    need(cp.read(lsel)==0,'MTG_LNZCV SEL high-field clear differs')
+    cp.write(lsel,1)
+    need(cp.read(lsel)==1,'MTG_LNZCV SEL low-nibble value differs')
+    need(cp.read(lofst)==0,'MTG_LNZCV OFST initial value differs')
+    cp.write(lofst,0)
+    need(cp.read(lofst)==0,'MTG_LNZCV OFST zero write differs')
+    cp.write(lofst,0)
+    need(cp.read(lofst)==0,'MTG_LNZCV OFST second zero write differs')
+    need(cp.read(lperiod)==0,'MTG_LNZCV PERIOD initial value differs')
+    cp.write(lperiod,0x1ace)
+    need(cp.read(lperiod)==0x1ace,'MTG_LNZCV PERIOD immediate value differs')
+    need(cp.read(async2)==0,'MTG_SYN_ASYNC_2 initial value differs before LNZCV')
+    cp.write(async2,0x100)
+    need(cp.read(async2)==0x100,'MTG_LNZCV ASYNC_2 bit8 differs')
+    need(cp.read(lwindow)==0,'MTG_LNZCV WINDOW initial value differs')
+    cp.write(lwindow,3)
+    need(cp.read(lwindow)==3,'MTG_LNZCV WINDOW value differs')
+    current=cp.read(lperiod)
+    cp.write(lperiod,0x80001ace)
+    need(cp.read(lperiod)==0x80001ace,'MTG_LNZCV PERIOD bit31 value differs')
+    lnzcv_bad_writes=[rejected_write(cp,lsel,0x10,'CP_HTP'),
+                      rejected_write(cp,lsel,0x40000,'CP_HTP'),
+                      rejected_write(cp,lofst,0x00400000,'CP_HTP'),
+                      rejected_write(cp,lofst,0x40000000,'CP_HTP'),
+                      rejected_write(cp,lperiod,0x00400000,'CP_HTP'),
+                      rejected_write(cp,lwindow,0x00400000,'CP_HTP')]
+    need(cp.read(lsel)==1 and cp.read(lperiod)==0x80001ace and cp.read(lwindow)==3,
+         'MTG_LNZCV rejected write changed configuration')
+    # C_11/A_11/B_11: ZPD OFST=0, PERIOD/WINDOW/HSPERIOD=T1, ASYNC_2 bit16,
+    # HSMODE[5:0]/[21:16]=0, then PERIOD bit31 -> 0x800dbf23.
+    need(cp.read(zsel)==0,'ZPD SEL initial value differs')
+    cp.write(zsel,0)
+    need(cp.read(zsel)==0,'ZPD SEL high-field clear differs')
+    cp.write(zsel,1)
+    need(cp.read(zsel)==1,'ZPD SEL low-nibble value differs')
+    need(cp.read(zofst)==0,'ZPD OFST initial value differs')
+    cp.write(zofst,0)
+    need(cp.read(zofst)==0,'ZPD OFST zero write differs')
+    cp.write(zofst,0)
+    need(cp.read(zofst)==0,'ZPD OFST second zero write differs')
+    need(cp.read(zperiod)==0,'ZPD PERIOD initial value differs')
+    cp.write(zperiod,0x000dbf23)
+    need(cp.read(zperiod)==0x000dbf23,'ZPD PERIOD T1 value differs')
+    cp.write(async2,0x10100)
+    need(cp.read(async2)==0x10100,'ZPD ASYNC_2 bit16 differs')
+    need(cp.read(zwindow)==0,'ZPD WINDOW initial value differs')
+    cp.write(zwindow,0x000dbf23)
+    need(cp.read(zwindow)==0x000dbf23,'ZPD WINDOW T1 value differs')
+    need(cp.read(zhsmode)==0,'ZPD HSMODE initial value differs')
+    cp.write(zhsmode,0)
+    need(cp.read(zhsperiod)==0,'ZPD HSPERIOD initial value differs')
+    cp.write(zhsperiod,0x000dbf23)
+    need(cp.read(zhsmode)==0,'ZPD HSMODE low field differs')
+    cp.write(zhsmode,0)
+    need(cp.read(zhsmode)==0,'ZPD HSMODE high field differs')
+    current=cp.read(zperiod)
+    cp.write(zperiod,0x800dbf23)
+    need(cp.read(zperiod)==0x800dbf23,'ZPD PERIOD bit31 value differs')
+    zpd_bad_writes=[rejected_write(cp,zsel,0x10,'CP_HTP'),
+                    rejected_write(cp,zsel,0x40000,'CP_HTP'),
+                    rejected_write(cp,zofst,0x04000000,'CP_HTP'),
+                    rejected_write(cp,zperiod,0x04000000,'CP_HTP'),
+                    rejected_write(cp,zwindow,0x04000000,'CP_HTP'),
+                    rejected_write(cp,zhsmode,0x40,'CP_HTP'),
+                    rejected_write(cp,zhsmode,0x400000,'CP_HTP'),
+                    rejected_write(cp,zhsperiod,0x04000000,'CP_HTP'),
+                    rejected_write(cp,zhsperiod,0x80000000,'CP_HTP')]
+    async2_bad_writes=[rejected_write(cp,async2,1,'CP_HTP'),
+                       rejected_write(cp,async2,2,'CP_HTP'),
+                       rejected_write(cp,async2,0x00800000,'CP_HTP')]
+    need(cp.read(zsel)==1 and cp.read(zperiod)==0x800dbf23 and
+         cp.read(zwindow)==0x000dbf23 and cp.read(zhsmode)==0 and
+         cp.read(zhsperiod)==0x000dbf23,
+         'ZPD rejected write changed configuration')
+    cp.write(async2,0x01010100)
+    need(cp.read(async2)==0x01010100,'ASYNC_2 bit24 plus bit8/bit16 differs')
+    cp.write(async2,0)
+    need(cp.read(async2)==0,'ASYNC_2 clear differs')
+    special_groups=[dict(name='MTG_LNZCV',sel_base=hex(lsel),ofst_base=hex(lofst),
+                         period_base=hex(lperiod),window_base=hex(lwindow),
+                         sel_value=1,ofst_value=0,period_value=0x80001ace,window_value=3,
+                         async_2_bit=8,unsupported_writes_rejected=lnzcv_bad_writes,
+                         has_hsmode=False,physical_reset_known=False,ready_or_ack=False),
+                    dict(name='ZPD',sel_base=hex(zsel),ofst_base=hex(zofst),
+                         period_base=hex(zperiod),window_base=hex(zwindow),
+                         hsmode_base=hex(zhsmode),hsperiod_base=hex(zhsperiod),
+                         sel_value=1,ofst_value=0,period_value=0x800dbf23,
+                         window_value=0x000dbf23,hsmode_value=0,hsperiod_value=0x000dbf23,
+                         async_2_bit=16,unsupported_writes_rejected=zpd_bad_writes,
+                         has_hsmode=True,physical_reset_known=False,ready_or_ack=False)]
+    special_async_2=dict(mask=0x01010100,bit8_set=True,bit16_set=True,
+                         bit24_plus_new_bits=True,unsupported_writes_rejected=async2_bad_writes,
+                         physical_reset_known=False,ready_or_ack=False)
+
+    # r65: the unnamed 0x5384a0 bit-table words. Only the observed init bits are modeled;
+    # this is configuration RMW, never a ready/status substitute.
+    b828=0xf5410828
+    b82c=0xf541082c
+    b830=0xf5410830
+    b834=0xf5410834
+    logfile=cp.out/(cp.side+'.stderr');before=logfile.stat().st_size
+    bit_table_lower=cp.read(b828-4)
+    bit_table_upper=cp.read(b834+4)
+    bit_table_unaligned=cp.read(b828+1)
+    need('CP_HTP' not in logfile.read_bytes()[before:].decode(errors='replace'),
+         'The 0x828 bit-table window leaked onto a neighbour or unaligned word')
+    # k0/k1: 0x82c bits0/1; k41: 0x834 bit0.
+    need(cp.read(b82c)==0,'0x82c initial value differs')
+    cp.write(b82c,1)
+    need(cp.read(b82c)==1,'0x82c bit0 write/read differs')
+    current=cp.read(b82c)
+    cp.write(b82c,current|2)
+    need(cp.read(b82c)==3,'0x82c bit1 cumulative value differs')
+    need(cp.read(b834)==0,'0x834 initial value differs')
+    cp.write(b834,1)
+    need(cp.read(b834)==1,'0x834 bit0 write/read differs')
+    # k10..k17: 0x828 bits0..7, each original read/modify/write/read.
+    for bit in range(8):
+        current=cp.read(b828)
+        cp.write(b828,current|(1<<bit))
+        need(cp.read(b828)==(1<<(bit+1))-1,'0x828 bit %d cumulative value differs'%bit)
+    # k48,k46,k49,k50,k51: 0x830 bits4,0,3,1,2.
+    for want in (0x10,0x11,0x19,0x1b,0x1f):
+        current=cp.read(b830)
+        cp.write(b830,want)
+        need(cp.read(b830)==want,'0x830 cumulative value 0x%x differs'%want)
+    bit_table_bad_writes=[rejected_write(cp,b828,0x100,'CP_HTP'),
+                          rejected_write(cp,b828,0x80000000,'CP_HTP'),
+                          rejected_write(cp,b82c,0x4,'CP_HTP'),
+                          rejected_write(cp,b82c,0x80000000,'CP_HTP'),
+                          rejected_write(cp,b830,0x20,'CP_HTP'),
+                          rejected_write(cp,b830,0x80000000,'CP_HTP'),
+                          rejected_write(cp,b834,0x2,'CP_HTP'),
+                          rejected_write(cp,b834,0x80000000,'CP_HTP')]
+    need(cp.read(b828)==0xff and cp.read(b82c)==3 and cp.read(b830)==0x1f and cp.read(b834)==1,
+         '0x828-family rejected write changed configuration')
+    bit_table_results=[dict(name='0x828',base=hex(b828),mask=0xff,actual_value=0xff),
+                       dict(name='0x82c',base=hex(b82c),mask=0x3,actual_value=3),
+                       dict(name='0x830',base=hex(b830),mask=0x1f,actual_value=0x1f),
+                       dict(name='0x834',base=hex(b834),mask=0x1,actual_value=1)]
+    bit_table_neighbors=dict(lower=bit_table_lower,upper=bit_table_upper,unaligned=bit_table_unaligned,
+                             physical_reset_known=False,ready_or_ack=False)
+
+    # r67b: VPH_PNL, DMYVBB1 and FCS replay, in order, the 72 CP_HTP transactions
+    # that the fresh r67 pair actually issued (cp-r67/cp.stderr.raw #610-681,
+    # bound by r67b-raw-replay-expected.txt). The shared FINV_0/ASYNC_0/ASYNC_1 words
+    # are written with 0/0/0x3020 only: bits 8/21/28 stay closed because the wrapper
+    # arguments are 0 (r67-groups-evidence-correction.md #589). No case-3 access.
+    vsel=0xf54101b8
+    vofst=0xf54101bc
+    vperiod=0xf54109a0
+    vwindow=0xf54109a4
+    v818=0xf5410818
+    dsel=0xf5410170
+    dofst=0xf5410174
+    dperiod=0xf5410910
+    dwindow=0xf5410914
+    dhsmode=0xf5410918
+    dhsperiod=0xf541091c
+    fsel=0xf5410240
+    fofst=0xf5410244
+    fperiod=0xf5410a80
+    fwindow=0xf5410a84
+    fstore=0xf5405000
+    logfile=cp.out/(cp.side+'.stderr');before=logfile.stat().st_size
+    # r68: 0x1c0/0x9a8 (VPH_LINE) and 0x178/0x17c/0x920/0x924 (DMYVBB2) are mapped now and
+    # are tested by the r68 block; the remaining neighbours stay unmapped.
+    r67_neighbors=[cp.read(vsel-4),cp.read(vperiod-4),cp.read(fsel-4),cp.read(fperiod-4),
+                   cp.read(fstore-4),cp.read(fstore+4),cp.read(vsel+1),cp.read(dsel+1),cp.read(fstore+1)]
+    need('CP_HTP' not in logfile.read_bytes()[before:].decode(errors='replace'),
+         'An r67 window leaked onto a neighbour or unaligned word')
+    # VPH_PNL, raw 610-634: OFST read first, SEL second; SEL=1, OFST=0x3f48 (twice),
+    # 0x818=0, FINV_0 0->0, PERIOD 0xdbf23, ASYNC_0 0->0, WINDOW=1, PERIOD bit31.
+    need(cp.read(vofst)==0,'VPH_PNL OFST initial value differs')                     # 610
+    need(cp.read(vsel)==0,'VPH_PNL SEL initial value differs')                       # 611
+    need(cp.read(vsel)==0,'VPH_PNL SEL second read differs')                         # 612
+    cp.write(vsel,1)                                                                  # 613
+    need(cp.read(vofst)==0,'VPH_PNL OFST read after SEL write differs')              # 614
+    cp.write(vofst,0x3f48)                                                            # 615
+    need(cp.read(vofst)==0x3f48,'VPH_PNL OFST 0x3f48 readback differs')              # 616
+    cp.write(vofst,0x3f48)                                                            # 617
+    need(cp.read(vofst)==0x3f48,'VPH_PNL OFST second 0x3f48 write differs')          # 618
+    need(cp.read(v818)==0,'0x818 initial value differs')                             # 619
+    cp.write(v818,0)                                                                  # 620
+    need(cp.read(finv0)==0,'VPH_PNL FINV_0 initial value differs')                   # 621
+    cp.write(finv0,0)                                                                 # 622
+    need(cp.read(vperiod)==0,'VPH_PNL PERIOD initial value differs')                 # 623
+    cp.write(vperiod,0x000dbf23)                                                      # 624
+    need(cp.read(async0)==0,'VPH_PNL ASYNC_0 initial value differs')                 # 625
+    cp.write(async0,0)                                                                # 626
+    need(cp.read(vwindow)==0,'VPH_PNL WINDOW initial value differs')                 # 627
+    cp.write(vwindow,1)                                                               # 628
+    need(cp.read(vwindow)==1,'VPH_PNL WINDOW 1 readback differs')                    # 629
+    need(cp.read(vperiod)==0x000dbf23,'VPH_PNL PERIOD 0xdbf23 readback differs')     # 630
+    cp.write(vperiod,0x800dbf23)                                                      # 631
+    need(cp.read(vperiod)==0x800dbf23,'VPH_PNL PERIOD bit31 differs')                # 632
+    need(cp.read(vofst)==0x3f48,'VPH_PNL OFST post-setter read differs')             # 633
+    need(cp.read(vsel)==1,'VPH_PNL SEL post-setter read differs')                    # 634
+    # The fresh pair reached DMYVBB1 with ASYNC_1=0x3020, the r63b DMYCAMLV/DMYCAM0/
+    # DMYCAM1 bits 5/12/13 left by the earlier groups. Restore that proven state.
+    cp.write(async1,0x3020)
+    # DMYVBB1, raw 635-660: SEL=1, OFST=0x3f48 (twice), FINV_1 0->0, PERIOD 0xdbf23,
+    # ASYNC_1 0x3020->0x3020, WINDOW=1, HSMODE=3 (twice), HSPERIOD=0x36fc8, PERIOD bit31.
+    need(cp.read(dsel)==0,'DMYVBB1 SEL initial value differs')                       # 635
+    cp.write(dsel,1)                                                                  # 636
+    need(cp.read(dofst)==0,'DMYVBB1 OFST initial value differs')                     # 637
+    cp.write(dofst,0x3f48)                                                            # 638
+    need(cp.read(dofst)==0x3f48,'DMYVBB1 OFST 0x3f48 readback differs')              # 639
+    cp.write(dofst,0x3f48)                                                            # 640
+    need(cp.read(dofst)==0x3f48,'DMYVBB1 OFST second 0x3f48 write differs')          # 641
+    need(cp.read(finv1)==0,'DMYVBB1 FINV_1 initial value differs')                   # 642
+    cp.write(finv1,0)                                                                 # 643
+    need(cp.read(dperiod)==0,'DMYVBB1 PERIOD initial value differs')                 # 644
+    cp.write(dperiod,0x000dbf23)                                                      # 645
+    need(cp.read(async1)==0x3020,'DMYVBB1 ASYNC_1 read differs')                     # 646
+    cp.write(async1,0x3020)                                                           # 647
+    need(cp.read(dwindow)==0,'DMYVBB1 WINDOW initial value differs')                 # 648
+    cp.write(dwindow,1)                                                               # 649
+    need(cp.read(dwindow)==1,'DMYVBB1 WINDOW 1 readback differs')                    # 650
+    need(cp.read(dhsmode)==0,'DMYVBB1 HSMODE initial value differs')                 # 651
+    cp.write(dhsmode,3)                                                               # 652
+    need(cp.read(dhsperiod)==0,'DMYVBB1 HSPERIOD initial value differs')             # 653
+    cp.write(dhsperiod,0x36fc8)                                                       # 654
+    need(cp.read(dhsmode)==3,'DMYVBB1 HSMODE 3 readback differs')                    # 655
+    cp.write(dhsmode,3)                                                               # 656
+    need(cp.read(dhsmode)==3,'DMYVBB1 HSMODE second write differs')                  # 657
+    need(cp.read(dperiod)==0x000dbf23,'DMYVBB1 PERIOD 0xdbf23 readback differs')     # 658
+    cp.write(dperiod,0x800dbf23)                                                      # 659
+    need(cp.read(dperiod)==0x800dbf23,'DMYVBB1 PERIOD bit31 differs')                # 660
+    # FCS, raw 661-681: SEL=1, OFST=0x5460 (twice), FINV_1 0->0, PERIOD 0xdbf23,
+    # ASYNC_1 0x3020->0x3020, WINDOW=1, PERIOD bit31, then the plain 0x5000 store of 3.
+    need(cp.read(fsel)==0,'FCS SEL initial value differs')                           # 661
+    cp.write(fsel,1)                                                                  # 662
+    need(cp.read(fofst)==0,'FCS OFST initial value differs')                         # 663
+    cp.write(fofst,0x5460)                                                            # 664
+    need(cp.read(fofst)==0x5460,'FCS OFST 0x5460 readback differs')                  # 665
+    cp.write(fofst,0x5460)                                                            # 666
+    need(cp.read(fofst)==0x5460,'FCS OFST second 0x5460 write differs')              # 667
+    need(cp.read(finv1)==0,'FCS FINV_1 initial value differs')                       # 668
+    cp.write(finv1,0)                                                                 # 669
+    need(cp.read(fperiod)==0,'FCS PERIOD initial value differs')                     # 670
+    cp.write(fperiod,0x000dbf23)                                                      # 671
+    need(cp.read(async1)==0x3020,'FCS ASYNC_1 read differs')                         # 672
+    cp.write(async1,0x3020)                                                           # 673
+    need(cp.read(fwindow)==0,'FCS WINDOW initial value differs')                     # 674
+    cp.write(fwindow,1)                                                               # 675
+    need(cp.read(fwindow)==1,'FCS WINDOW 1 readback differs')                        # 676
+    need(cp.read(fperiod)==0x000dbf23,'FCS PERIOD 0xdbf23 readback differs')         # 677
+    cp.write(fperiod,0x800dbf23)                                                      # 678
+    need(cp.read(fperiod)==0x800dbf23,'FCS PERIOD bit31 differs')                    # 679
+    cp.write(fstore,3)                                                                # 680
+    need(cp.read(fstore)==3,'FCS 0x5000 plain store/readback differs')               # 681
+    r67_bad_writes=[
+        rejected_write(cp,vsel,0x10,'CP_HTP'),rejected_write(cp,vsel,0x40000,'CP_HTP'),
+        rejected_write(cp,vofst,0x00400000,'CP_HTP'),rejected_write(cp,vofst,0x40000000,'CP_HTP'),
+        rejected_write(cp,vperiod,0x04000000,'CP_HTP'),rejected_write(cp,vwindow,0x04000000,'CP_HTP'),
+        rejected_write(cp,v818,2,'CP_HTP'),rejected_write(cp,v818,0x10,'CP_HTP'),
+        rejected_write(cp,finv0,0x00000200,'CP_HTP'),rejected_write(cp,async0,0x00000200,'CP_HTP'),
+        # r67b: the unproven shared bits stay closed, including the old "full mask" value.
+        rejected_write(cp,finv0,0x00000100,'CP_HTP'),rejected_write(cp,async0,0x00000100,'CP_HTP'),
+        rejected_write(cp,async1,0x00200000,'CP_HTP'),rejected_write(cp,async1,0x10000000,'CP_HTP'),
+        rejected_write(cp,async1,0x10303020,'CP_HTP'),
+        rejected_write(cp,dsel,0x10,'CP_HTP'),rejected_write(cp,dsel,0x40000,'CP_HTP'),
+        rejected_write(cp,dofst,0x04000000,'CP_HTP'),rejected_write(cp,dofst,0x40000000,'CP_HTP'),
+        rejected_write(cp,dperiod,0x04000000,'CP_HTP'),rejected_write(cp,dwindow,0x04000000,'CP_HTP'),
+        rejected_write(cp,dhsmode,0x40,'CP_HTP'),rejected_write(cp,dhsmode,0x400000,'CP_HTP'),
+        rejected_write(cp,dhsperiod,0x04000000,'CP_HTP'),rejected_write(cp,dhsperiod,0x80000000,'CP_HTP'),
+        rejected_write(cp,finv1,0x00200000,'CP_HTP'),rejected_write(cp,async1,0x00400000,'CP_HTP'),
+        rejected_write(cp,fsel,0x10,'CP_HTP'),rejected_write(cp,fsel,0x40000,'CP_HTP'),
+        rejected_write(cp,fofst,0x04000000,'CP_HTP'),rejected_write(cp,fofst,0x40000000,'CP_HTP'),
+        rejected_write(cp,fperiod,0x04000000,'CP_HTP'),rejected_write(cp,fwindow,0x04000000,'CP_HTP'),
+        rejected_write(cp,fstore,0,'CP_HTP'),rejected_write(cp,fstore,0x80000000,'CP_HTP')]
+    need(cp.read(vsel)==1 and cp.read(vofst)==0x3f48 and cp.read(vperiod)==0x800dbf23 and
+         cp.read(vwindow)==1 and cp.read(v818)==0 and cp.read(finv0)==0 and cp.read(async0)==0,
+         'VPH_PNL rejected write changed configuration')
+    need(cp.read(dsel)==1 and cp.read(dofst)==0x3f48 and cp.read(dperiod)==0x800dbf23 and
+         cp.read(dwindow)==1 and cp.read(dhsmode)==3 and cp.read(dhsperiod)==0x36fc8 and
+         cp.read(async1)==0x3020,
+         'DMYVBB1/FCS rejected write changed configuration')
+    need(cp.read(fsel)==1 and cp.read(fofst)==0x5460 and cp.read(fperiod)==0x800dbf23 and
+         cp.read(fwindow)==1 and cp.read(fstore)==3,
+         'FCS rejected write changed configuration')
+    cp.write(async1,0x00103020)
+    need(cp.read(async1)==0x00103020,'ASYNC_1 narrowed allowed mask differs')
+    cp.write(async1,0)
+    need(cp.read(async1)==0,'ASYNC_1 clear differs')
+    cp.write(finv0,0)
+    need(cp.read(finv0)==0,'FINV_0 clear differs')
+    cp.write(async0,0)
+    need(cp.read(async0)==0,'ASYNC_0 clear differs')
+    r67_groups=[dict(name='VPH_PNL',sel_base=hex(vsel),ofst_base=hex(vofst),
+                     period_base=hex(vperiod),window_base=hex(vwindow),
+                     sel_value=1,ofst_value=0x3f48,period_value=0x800dbf23,window_value=1,
+                     reg818_value=0,finv_0_bit=None,async_0_bit=None,async_1_bit=None,
+                     finv_0_value=0,async_0_value=0,async_1_value=None,
+                     raw_replay='cp-r67/cp.stderr.raw #610-634',
+                     physical_reset_known=False,ready_or_ack=False),
+                dict(name='DMYVBB1',sel_base=hex(dsel),ofst_base=hex(dofst),
+                     period_base=hex(dperiod),window_base=hex(dwindow),
+                     hsmode_base=hex(dhsmode),hsperiod_base=hex(dhsperiod),
+                     sel_value=1,ofst_value=0x3f48,period_value=0x800dbf23,window_value=1,
+                     hsmode_value=3,hsperiod_value=0x36fc8,
+                     finv_1_bit=None,async_1_bit=None,
+                     finv_1_value=0,async_1_value=0x3020,
+                     raw_replay='cp-r67/cp.stderr.raw #635-660',
+                     physical_reset_known=False,ready_or_ack=False),
+                dict(name='FCS',sel_base=hex(fsel),ofst_base=hex(fofst),
+                     period_base=hex(fperiod),window_base=hex(fwindow),
+                     sel_value=1,ofst_value=0x5460,period_value=0x800dbf23,window_value=1,
+                     finv_1_bit=None,async_1_bit=None,
+                     finv_1_value=0,async_1_value=0x3020,store_5000_value=3,
+                     raw_replay='cp-r67/cp.stderr.raw #661-681',
+                     physical_reset_known=False,ready_or_ack=False)]
+    r67_neighbors_result=dict(values=r67_neighbors,physical_reset_known=False,ready_or_ack=False)
+
+    # r68: VPH_LINE and DMYVBB2. Two kinds of check are kept apart on purpose (#588):
+    #  (1) candidate replays: the op/value sequences the original setters issue for the
+    #      static table entries. They are CANDIDATES read from the bin (fresh_actual=False),
+    #      never fresh-pair actuals; the r68 pair raw is compared with them afterwards.
+    #  (2) generic field RMW tests: boundary values chosen to exercise the masks; they
+    #      claim nothing about what the original CP writes.
+    lsel=0xf54101c0; lofst=0xf54101c4; lperiod=0xf54109a8; lwindow=0xf54109ac
+    d2sel=0xf5410178; d2ofst=0xf541017c; d2period=0xf5410920; d2window=0xf5410924
+    d2hsmode=0xf5410928; d2hsperiod=0xf541092c
+    logfile=cp.out/(cp.side+'.stderr')
+    HTOP=re.compile(r'op=(read|write) offset=(0x[0-9a-f]+) value=(0x[0-9a-f]+) result=(-?[0-9]+)')
+    def htp_lines(start):
+        return ['op=%s offset=%s value=%s result=%s'%m.groups()
+                for m in HTOP.finditer(logfile.read_bytes()[start:].decode(errors='replace'))]
+    before=logfile.stat().st_size
+    r68_neighbors=[cp.read(lsel+8),cp.read(lperiod+8),cp.read(lsel+1),cp.read(lperiod+2),cp.read(d2hsmode+1)]
+    need('CP_HTP' not in logfile.read_bytes()[before:].decode(errors='replace'),
+         'An r68 window leaked onto a neighbour or unaligned word')
+    # Fresh-like state: the r67b block left 0x818/FINV_0/ASYNC_0/FINV_1 at 0 and cleared
+    # ASYNC_1; the fresh pair reaches VPH_LINE with ASYNC_1=0x3020 (r63b bits 5/12/13).
+    cp.write(async1,0x3020)
+    # Candidate A: VPH_LINE mode 0. b997ec getter (OFST, SEL), b99762 SEL/OFST setter with
+    # 0x10f4bdc[0]={1,0,0} and OFST=(0+300)*54, b9db68 with 0x10f4c54[0]={0,0,0xdbf23,0,1},
+    # b9db08 PERIOD bit31.
+    s0=logfile.stat().st_size
+    need(cp.read(lofst)==0,'VPH_LINE OFST initial value differs')
+    need(cp.read(lsel)==0,'VPH_LINE SEL initial value differs')
+    need(cp.read(lsel)==0,'VPH_LINE SEL RMW read differs')
+    cp.write(lsel,1)
+    need(cp.read(lofst)==0,'VPH_LINE OFST RMW read differs')
+    cp.write(lofst,0x3f48)
+    need(cp.read(lofst)==0x3f48,'VPH_LINE OFST bit31 RMW read differs')
+    cp.write(lofst,0x3f48)
+    need(cp.read(lofst)==0x3f48,'VPH_LINE OFST read-back differs')
+    need(cp.read(v818)==0,'VPH_LINE 0x818 RMW read differs')
+    cp.write(v818,0)
+    need(cp.read(finv0)==0,'VPH_LINE FINV_0 RMW read differs')
+    cp.write(finv0,0)
+    need(cp.read(lperiod)==0,'VPH_LINE PERIOD RMW read differs')
+    cp.write(lperiod,0x000dbf23)
+    need(cp.read(async0)==0,'VPH_LINE ASYNC_0 RMW read differs')
+    cp.write(async0,0)
+    need(cp.read(lwindow)==0,'VPH_LINE WINDOW RMW read differs')
+    cp.write(lwindow,1)
+    need(cp.read(lwindow)==1,'VPH_LINE WINDOW read-back differs')
+    need(cp.read(lperiod)==0x000dbf23,'VPH_LINE PERIOD bit31 RMW read differs')
+    cp.write(lperiod,0x800dbf23)
+    need(cp.read(lperiod)==0x800dbf23,'VPH_LINE PERIOD bit31 read-back differs')
+    cand_a=htp_lines(s0)
+    need(len(cand_a)==23,'VPH_LINE candidate transaction count differs')
+    # Candidate B: DMYVBB2, key table 0x10f4fa4 entry 0. The r4=3 dispatch first runs the
+    # b997ec getter on VPH_LINE, then b98dc0 with 0x10f472c={1,0,0} and OFST=(0+300)*54,
+    # b9ce1a with 0x10f47a4={0,0xdbf23,0,1}, b9cebe with 0x10f4844={0,0xdbf23,0}, b9cdba.
+    s0=logfile.stat().st_size
+    need(cp.read(lofst)==0x3f48,'DMYVBB2 dispatch getter VPH_LINE OFST differs')
+    need(cp.read(lsel)==1,'DMYVBB2 dispatch getter VPH_LINE SEL differs')
+    need(cp.read(d2sel)==0,'DMYVBB2 SEL initial value differs')
+    cp.write(d2sel,1)
+    need(cp.read(d2ofst)==0,'DMYVBB2 OFST RMW read differs')
+    cp.write(d2ofst,0x3f48)
+    need(cp.read(d2ofst)==0x3f48,'DMYVBB2 OFST bit31 RMW read differs')
+    cp.write(d2ofst,0x3f48)
+    need(cp.read(d2ofst)==0x3f48,'DMYVBB2 OFST read-back differs')
+    need(cp.read(finv1)==0,'DMYVBB2 FINV_1 RMW read differs')
+    cp.write(finv1,0)
+    need(cp.read(d2period)==0,'DMYVBB2 PERIOD RMW read differs')
+    cp.write(d2period,0x000dbf23)
+    need(cp.read(async1)==0x3020,'DMYVBB2 ASYNC_1 RMW read differs')
+    cp.write(async1,0x3020)
+    need(cp.read(d2window)==0,'DMYVBB2 WINDOW RMW read differs')
+    cp.write(d2window,1)
+    need(cp.read(d2window)==1,'DMYVBB2 WINDOW read-back differs')
+    need(cp.read(d2hsmode)==0,'DMYVBB2 HSMODE RMW read differs')
+    cp.write(d2hsmode,0)
+    need(cp.read(d2hsperiod)==0,'DMYVBB2 HSPERIOD RMW read differs')
+    cp.write(d2hsperiod,0x000dbf23)
+    need(cp.read(d2hsmode)==0,'DMYVBB2 HSMODE high-field RMW read differs')
+    cp.write(d2hsmode,0)
+    need(cp.read(d2hsmode)==0,'DMYVBB2 HSMODE read-back differs')
+    need(cp.read(d2period)==0x000dbf23,'DMYVBB2 PERIOD bit31 RMW read differs')
+    cp.write(d2period,0x800dbf23)
+    need(cp.read(d2period)==0x800dbf23,'DMYVBB2 PERIOD bit31 read-back differs')
+    cand_b=htp_lines(s0)
+    need(len(cand_b)==28,'DMYVBB2 candidate B transaction count differs')
+    # qtest-only reset so that candidate C starts from the same DMYVBB2 state as B did.
+    s0=logfile.stat().st_size
+    for a in (d2period,d2window,d2hsperiod,d2hsmode,d2ofst,d2sel):
+        cp.write(a,0)
+    r68_reset=htp_lines(s0)
+    # Candidate C: DMYVBB2, key table entry 1 (0x10f48bc={1,0,0}, 0x10f4934={0,0xdbf23,0,1},
+    # 0x10f49d4={1,0x6df91,0}); the runtime key is not known statically.
+    s0=logfile.stat().st_size
+    need(cp.read(lofst)==0x3f48,'DMYVBB2 dispatch getter VPH_LINE OFST differs (C)')
+    need(cp.read(lsel)==1,'DMYVBB2 dispatch getter VPH_LINE SEL differs (C)')
+    need(cp.read(d2sel)==0,'DMYVBB2 SEL after reset differs')
+    cp.write(d2sel,1)
+    need(cp.read(d2ofst)==0,'DMYVBB2 OFST RMW read differs (C)')
+    cp.write(d2ofst,0x3f48)
+    need(cp.read(d2ofst)==0x3f48,'DMYVBB2 OFST bit31 RMW read differs (C)')
+    cp.write(d2ofst,0x3f48)
+    need(cp.read(d2ofst)==0x3f48,'DMYVBB2 OFST read-back differs (C)')
+    need(cp.read(finv1)==0,'DMYVBB2 FINV_1 RMW read differs (C)')
+    cp.write(finv1,0)
+    need(cp.read(d2period)==0,'DMYVBB2 PERIOD RMW read differs (C)')
+    cp.write(d2period,0x000dbf23)
+    need(cp.read(async1)==0x3020,'DMYVBB2 ASYNC_1 RMW read differs (C)')
+    cp.write(async1,0x3020)
+    need(cp.read(d2window)==0,'DMYVBB2 WINDOW RMW read differs (C)')
+    cp.write(d2window,1)
+    need(cp.read(d2window)==1,'DMYVBB2 WINDOW read-back differs (C)')
+    need(cp.read(d2hsmode)==0,'DMYVBB2 HSMODE RMW read differs (C)')
+    cp.write(d2hsmode,1)
+    need(cp.read(d2hsperiod)==0,'DMYVBB2 HSPERIOD RMW read differs (C)')
+    cp.write(d2hsperiod,0x6df91)
+    need(cp.read(d2hsmode)==1,'DMYVBB2 HSMODE high-field RMW read differs (C)')
+    cp.write(d2hsmode,1)
+    need(cp.read(d2hsmode)==1,'DMYVBB2 HSMODE read-back differs (C)')
+    need(cp.read(d2period)==0x000dbf23,'DMYVBB2 PERIOD bit31 RMW read differs (C)')
+    cp.write(d2period,0x800dbf23)
+    need(cp.read(d2period)==0x800dbf23,'DMYVBB2 PERIOD bit31 read-back differs (C)')
+    cand_c=htp_lines(s0)
+    need(len(cand_c)==28,'DMYVBB2 candidate C transaction count differs')
+    # Generic field RMW tests: masks only, no claim about original values.
+    g0=logfile.stat().st_size
+    for a,v in ((lsel,0xf),(lofst,0x003fffff),(lofst,0x803fffff),(lperiod,0x03ffffff),(lperiod,0x83ffffff),
+                (lwindow,0x03ffffff),(d2sel,0xf),(d2ofst,0x03ffffff),(d2ofst,0x83ffffff),
+                (d2period,0x03ffffff),(d2period,0x83ffffff),(d2window,0x03ffffff),
+                (d2hsmode,0x003f003f),(d2hsperiod,0x03ffffff)):
+        cp.write(a,v)
+        need(cp.read(a)==v,'r68 generic mask write/readback differs at '+hex(a))
+    # The shared bits are zero-only on this path: zero (and the r63b ASYNC_1 bits) is accepted.
+    for a,v in ((v818,0),(finv0,0),(async0,0),(finv1,0),(async1,0x3020)):
+        cp.write(a,v)
+        need(cp.read(a)==v,'r68 zero-only shared word differs at '+hex(a))
+    r68_generic=htp_lines(g0)
+    need(len(r68_generic)==38,'r68 generic transaction count differs')
+    r68_bad_writes=[
+        rejected_write(cp,lsel,0x10,'CP_HTP'),rejected_write(cp,lofst,0x00400000,'CP_HTP'),
+        rejected_write(cp,lofst,0x40000000,'CP_HTP'),rejected_write(cp,lperiod,0x04000000,'CP_HTP'),
+        rejected_write(cp,lperiod,0x40000000,'CP_HTP'),rejected_write(cp,lwindow,0x04000000,'CP_HTP'),
+        rejected_write(cp,lwindow,0x80000000,'CP_HTP'),rejected_write(cp,d2sel,0x10,'CP_HTP'),
+        rejected_write(cp,d2ofst,0x04000000,'CP_HTP'),rejected_write(cp,d2ofst,0x40000000,'CP_HTP'),
+        rejected_write(cp,d2period,0x04000000,'CP_HTP'),rejected_write(cp,d2period,0x40000000,'CP_HTP'),
+        rejected_write(cp,d2window,0x04000000,'CP_HTP'),rejected_write(cp,d2window,0x80000000,'CP_HTP'),
+        rejected_write(cp,d2hsmode,0x40,'CP_HTP'),rejected_write(cp,d2hsmode,0x400000,'CP_HTP'),
+        rejected_write(cp,d2hsmode,0x80000000,'CP_HTP'),rejected_write(cp,d2hsperiod,0x04000000,'CP_HTP'),
+        rejected_write(cp,d2hsperiod,0x80000000,'CP_HTP'),
+        # The unproven shared bits stay closed.
+        rejected_write(cp,v818,0x10,'CP_HTP'),rejected_write(cp,finv0,0x200,'CP_HTP'),
+        rejected_write(cp,async0,0x200,'CP_HTP'),rejected_write(cp,finv1,0x400000,'CP_HTP'),
+        rejected_write(cp,async1,0x400000,'CP_HTP'),rejected_write(cp,async1,0x403020,'CP_HTP')]
+    need(cp.read(lsel)==0xf and cp.read(lofst)==0x803fffff and cp.read(lperiod)==0x83ffffff and
+         cp.read(lwindow)==0x03ffffff and cp.read(d2sel)==0xf and cp.read(d2ofst)==0x83ffffff and
+         cp.read(d2period)==0x83ffffff and cp.read(d2window)==0x03ffffff and
+         cp.read(d2hsmode)==0x003f003f and cp.read(d2hsperiod)==0x03ffffff and
+         cp.read(v818)==0 and cp.read(finv0)==0 and cp.read(async0)==0 and
+         cp.read(finv1)==0 and cp.read(async1)==0x3020,
+         'r68 rejected write changed configuration')
+    cp.write(async1,0)
+    r68_groups=[
+        dict(name='VPH_LINE',kind='candidate',fresh_actual=False,
+             source='static tables: 0x10f4bdc + 0x0c*mode entry 0 ={1,0,0}; 0x10f4c54 + 0x14*mode entry 0 ={0,0,0xdbf23,0,1} (w1/w3 are 0 for every mode, #595); OFST=(0+300)*54',
+             sel_value=1,ofst_value=0x3f48,period_value=0x800dbf23,window_value=1,
+             reg818_value=0,finv_0_value=0,async_0_value=0,transactions=cand_a,
+             physical_reset_known=False,ready_or_ack=False),
+        dict(name='DMYVBB2',kind='candidate',fresh_actual=False,
+             source='key table 0x10f4fa4 entry 0 (key 0): 0x10f472c={1,0,0}, 0x10f47a4={0,0xdbf23,0,1}, 0x10f4844={0,0xdbf23,0,0}; OFST=(0+300)*54',
+             sel_value=1,ofst_value=0x3f48,period_value=0x800dbf23,window_value=1,
+             hsmode_value=0,hsperiod_value=0xdbf23,finv_1_value=0,async_1_value=0x3020,transactions=cand_b,
+             physical_reset_known=False,ready_or_ack=False),
+        dict(name='DMYVBB2',kind='candidate',fresh_actual=False,
+             source='key table 0x10f4fa4 entry 1 (key 1): 0x10f48bc={1,0,0}, 0x10f4934={0,0xdbf23,0,1}, 0x10f49d4={1,0x6df91,0}; OFST=(0+300)*54',
+             sel_value=1,ofst_value=0x3f48,period_value=0x800dbf23,window_value=1,
+             hsmode_value=1,hsperiod_value=0x6df91,finv_1_value=0,async_1_value=0x3020,transactions=cand_c,
+             physical_reset_known=False,ready_or_ack=False)]
+    r68_generic_result=dict(kind='generic_field_rmw',claims_original_values=False,
+                            transactions=r68_generic,qtest_only_reset=r68_reset,
+                            shared_bits_zero_only=['0x818.4','FINV_0.9','ASYNC_0.9','FINV_1.22','ASYNC_1.22'],
+                            physical_reset_known=False,ready_or_ack=False)
+    r68_neighbors_result=dict(values=r68_neighbors,physical_reset_known=False,ready_or_ack=False)
+
+    # r69: VFC through the companion device a7c2-cp-htp-ext (window 0xf5411400, core offsets
+    # 0x10e40/0x10e44/0x10e48), then the bit0 strobes on 0xf5410000 (core offset 0xfa40, inside
+    # the existing index-4 window; a plain bit0 word). Candidate replay
+    # (fresh_actual=false) and generic field tests are kept apart as in r68b. The physical
+    # reset value of VFC_EN is unknown; this model resets it to 0.
+    vctrl=0xf5411400; ven=0xf5411404; vreset=0xf5411408; mtsel=0xf5410000
+    logfile=cp.out/(cp.side+'.stderr');before=logfile.stat().st_size
+    r69_neighbors=[cp.read(vctrl-4),cp.read(vreset+4),cp.read(vctrl+1)]
+    need('CP_HTP' not in logfile.read_bytes()[before:].decode(errors='replace'),
+         'The VFC companion window leaked onto a neighbour or unaligned word')
+    # Candidate: the idx0 path of ba0948 ([10:8]<-0), ba08c0 (bit0<-0), ba09fa ([25:16]
+    # cleared), ba0b1c (VFC_RESET 0x3ff), ba0a3a (VFC_EN OR 0x001/0x200/0x080/0x004/0x008),
+    # then the b9b0cc/b9b0e0 strobes on 0xf5410000. Read-backs are discarded, not ready.
+    s0=logfile.stat().st_size
+    need(cp.read(vctrl)==0,'VFC_CONTROL initial value differs')
+    cp.write(vctrl,0);need(cp.read(vctrl)==0,'VFC_CONTROL [10:8] read-back differs')
+    need(cp.read(vctrl)==0,'VFC_CONTROL bit0 RMW read differs')
+    cp.write(vctrl,0);need(cp.read(vctrl)==0,'VFC_CONTROL bit0 read-back differs')
+    need(cp.read(vctrl)==0,'VFC_CONTROL [25:16] RMW read differs')
+    cp.write(vctrl,0);need(cp.read(vctrl)==0,'VFC_CONTROL [25:16] read-back differs')
+    cp.write(vreset,0x3ff);need(cp.read(vreset)==0x3ff,'VFC_RESET read-back differs')
+    en=0
+    for exp in (0x001,0x201,0x281,0x285,0x28d):
+        need(cp.read(ven)==en,'VFC_EN RMW read differs')
+        cp.write(ven,exp);need(cp.read(ven)==exp,'VFC_EN read-back differs');en=exp
+    strobe_base=cp.read(mtsel)
+    cp.write(mtsel,strobe_base|1);need(cp.read(mtsel)==(strobe_base|1),'MTG_SEL strobe set read-back differs')
+    strobe_again=cp.read(mtsel)
+    cp.write(mtsel,strobe_again&~1);need(cp.read(mtsel)==(strobe_again&~1),'MTG_SEL strobe clear read-back differs')
+    cand69=htp_lines(s0)
+    need(len(cand69)==32,'r69 candidate transaction count differs')
+    # Generic field masks; no claim about original CP values.
+    g0=logfile.stat().st_size
+    for addr,v in ((vctrl,0x03ff0701),(ven,0x28d),(vreset,0x3ff)):
+        cp.write(addr,v)
+        need(cp.read(addr)==v,'r69 generic mask write/readback differs at '+hex(addr))
+    generic69=htp_lines(g0)
+    need(len(generic69)==6,'r69 generic transaction count differs')
+    r69_bad_writes=[
+        rejected_write(cp,vctrl,0x2,'CP_HTP'),rejected_write(cp,vctrl,0x800,'CP_HTP'),
+        rejected_write(cp,vctrl,0x8000,'CP_HTP'),rejected_write(cp,vctrl,0x04000000,'CP_HTP'),
+        rejected_write(cp,vctrl,0x80000000,'CP_HTP'),rejected_write(cp,ven,0x2,'CP_HTP'),
+        rejected_write(cp,ven,0x100,'CP_HTP'),rejected_write(cp,ven,0x400,'CP_HTP'),
+        rejected_write(cp,ven,0x1000,'CP_HTP'),rejected_write(cp,vreset,0x400,'CP_HTP')]
+    need(cp.read(vctrl)==0x03ff0701 and cp.read(ven)==0x28d and cp.read(vreset)==0x3ff,
+         'r69 rejected write changed configuration')
+    r69_groups=[
+        dict(name='VFC',kind='candidate',fresh_actual=False,device='a7c2-cp-htp-ext',
+             source='#583 idx0 path: ba0948 [10:8]<-0, ba08c0 bit0<-0, ba09fa [25:16] cleared, ba0b1c 0x3ff, ba0a3a OR 0x001/0x200/0x080/0x004/0x008',
+             control_value=0,reset_value=0x3ff,en_value=0x28d,en_physical_reset_known=False,
+             transactions=cand69[:26],physical_reset_known=False,ready_or_ack=False),
+        dict(name='STROBE_0000',kind='candidate',fresh_actual=False,device='a7c2-cp-htp',
+             source='#583 b9b0cc/b9b0e0: R, W set bit0, R, R, W clear bit0, R on 0xf5410000 (core offset 0xfa40, index-4 window); read-backs discarded, not ready',
+             base_value_at_strobe=strobe_base,transactions=cand69[26:],
+             physical_reset_known=False,ready_or_ack=False)]
+    r69_generic_result=dict(kind='generic_field_rmw',claims_original_values=False,transactions=generic69,
+                            physical_reset_known=False,ready_or_ack=False)
+    r69_neighbors_result=dict(values=r69_neighbors,physical_reset_known=False,ready_or_ack=False)
+    # r79: two opaque 32-bit words of the HTP selector-102 group through the companion device: 0xf5400e10 (core
+    # offset 0x850; the r78 dynamic stop b71668 stored 1 there) and 0xf5400610 (core offset 0x50; static base0
+    # order e10 -> 610, #662/#663). Authoritative names/fields/effects are UNKNOWN: plain full-width storage, no
+    # RMW/set_bit contract, no mask, no fixed read-back. The candidate replay (fresh_actual=false) is kept apart
+    # from the generic storage checks; the actual 0x610 value is UNKNOWN and is NOT guessed.
+    w610=0xf5400610;we10=0xf5400e10
+    logfile=cp.out/(cp.side+'.stderr');before=logfile.stat().st_size
+    r79_neighbors=[cp.read(we10-4),cp.read(we10+4),cp.read(we10+1),cp.read(we10+2),
+                   cp.read(w610-4),cp.read(w610+4),cp.read(w610+1),cp.read(w610+2)]
+    need('CP_HTP' not in logfile.read_bytes()[before:].decode(errors='replace'),
+         'An r79 word window leaked onto a neighbour or unaligned word')
+    # Candidate for 0xe10 only: the single observed store of 1 and the same-address read the accessor performs next.
+    s0=logfile.stat().st_size
+    need(cp.read(we10)==0,'r79 0xe10 initial value differs')
+    cp.write(we10,1);need(cp.read(we10)==1,'r79 0xe10 candidate 1 read-back differs')
+    cand79=htp_lines(s0)
+    need(cand79==['op=read offset=0x850 value=0x0 result=0','op=write offset=0x850 value=0x1 result=0',
+                 'op=read offset=0x850 value=0x1 result=0'],'r79 0xe10 candidate transactions differ: '+repr(cand79))
+    # Generic opaque storage for both words (no claim about original CP values).
+    g0=logfile.stat().st_size
+    for addr in (we10,w610):
+        for v in (0xffffffff,0xa5a55a5a,0x80000000,0):
+            cp.write(addr,v);need(cp.read(addr)==v,'r79 opaque storage read-back differs at '+hex(addr))
+    generic79=htp_lines(g0)
+    need(len(generic79)==16,'r79 generic transaction count differs')
+    # Structural rejects: sub-word and unaligned accesses never reach the core (no CP_HTP line, state unchanged).
+    r0=logfile.stat().st_size
+    for addr in (we10,w610):
+        cp.qtest('writeb %#x 0xff'%addr);cp.qtest('writew %#x 0xff00'%addr);cp.qtest('writel %#x 0xdeadbeef'%(addr+2))
+    need(cp.read(we10)==0 and cp.read(w610)==0,'r79 sub-word/unaligned write changed a word')
+    struct79=htp_lines(r0)
+    need(struct79==['op=read offset=0x850 value=0x0 result=0','op=read offset=0x50 value=0x0 result=0'],
+         'r79 sub-word/unaligned writes reached the core: '+repr(struct79))
+    r79_groups=[
+        dict(name='WORD_0E10',kind='candidate',fresh_actual=False,device='a7c2-cp-htp-ext',base=hex(we10),core_offset='0x850',bytes=4,
+             source='#656 r78 dynamic stop: b71662 str r1,[r0,r2] with r0=0xe10, r1=1; the same-address ldr did not execute there',
+             candidate_value=1,transactions=cand79,authoritative_name_known=False,
+             physical_reset_known=False,ready_or_ack=False),
+        dict(name='WORD_0610',kind='opaque_storage',fresh_actual=False,device='a7c2-cp-htp-ext',base=hex(w610),core_offset='0x50',bytes=4,
+             source='static base0 selector-102 order e10 -> 610 (#662/#663); the actual value is UNKNOWN and not guessed',
+             candidate_value=None,transactions=[],authoritative_name_known=False,
+             physical_reset_known=False,ready_or_ack=False)]
+    r79_generic_result=dict(kind='opaque_full_width_storage',claims_original_values=False,transactions=generic79,
+                            physical_reset_known=False,ready_or_ack=False)
+    r79_neighbors_result=dict(values=r79_neighbors,structural_reject_readback=struct79,
+                              physical_reset_known=False,ready_or_ack=False)
+    # r80: selector-103 e20/620 and selector-104 static-candidate e30/630. e20's candidate replay is the
+    # r79g-observed store of 1; 620 has no guessed value. selector-104 has no candidate replay at all.
+    we20=0xf5400e20;w620=0xf5400620;we30=0xf5400e30;w630=0xf5400630
+    logfile=cp.out/(cp.side+'.stderr');before=logfile.stat().st_size
+    r80_neighbors=[]
+    for addr in (we20,w620,we30,w630):
+        r80_neighbors += [cp.read(addr-4),cp.read(addr+4),cp.read(addr+1),cp.read(addr+2)]
+    need('CP_HTP' not in logfile.read_bytes()[before:].decode(errors='replace'),
+         'An r80 word window leaked onto a neighbour or unaligned word')
+    s0=logfile.stat().st_size
+    need(cp.read(we20)==0,'r80 0xe20 initial value differs')
+    cp.write(we20,1);need(cp.read(we20)==1,'r80 0xe20 candidate 1 read-back differs')
+    cand80=htp_lines(s0)
+    need(cand80==['op=read offset=0x860 value=0x0 result=0','op=write offset=0x860 value=0x1 result=0',
+                 'op=read offset=0x860 value=0x1 result=0'],'r80 0xe20 candidate transactions differ: '+repr(cand80))
+    g0=logfile.stat().st_size
+    for addr in (we20,w620,we30,w630):
+        for v in (0xffffffff,0xa5a55a5a,0x80000000,0):
+            cp.write(addr,v);need(cp.read(addr)==v,'r80 opaque storage read-back differs at '+hex(addr))
+    generic80=htp_lines(g0)
+    need(len(generic80)==32,'r80 generic transaction count differs')
+    r0=logfile.stat().st_size
+    for addr in (we20,w620,we30,w630):
+        cp.qtest('writeb %#x 0xff'%addr);cp.qtest('writew %#x 0xff00'%addr);cp.qtest('writel %#x 0xdeadbeef'%(addr+2))
+    for addr in (we20,w620,we30,w630):
+        need(cp.read(addr)==0,'r80 sub-word/unaligned write changed a word')
+    struct80=htp_lines(r0)
+    need(struct80==['op=read offset=0x860 value=0x0 result=0','op=read offset=0x60 value=0x0 result=0',
+                   'op=read offset=0x870 value=0x0 result=0','op=read offset=0x70 value=0x0 result=0'],
+         'r80 sub-word/unaligned accesses reached the core: '+repr(struct80))
+    r80_groups=[
+        dict(name='WORD_0E20',group='selector103',kind='candidate',fresh_actual=False,device='a7c2-cp-htp-ext',base=hex(we20),core_offset='0x860',bytes=4,
+             source='#664/#665 r79g: selector 103 -> b71662, r0=0xe20, r1=1, then the unmapped store aborted',candidate_value=1,
+             transactions=cand80,authoritative_name_known=False,physical_reset_known=False,ready_or_ack=False),
+        dict(name='WORD_0620',group='selector103',kind='opaque_storage',fresh_actual=False,device='a7c2-cp-htp-ext',base=hex(w620),core_offset='0x60',bytes=4,
+             source='static base0 selector-103 order e20 -> 620 (#662); actual value UNKNOWN until observed',candidate_value=None,
+             transactions=[],authoritative_name_known=False,physical_reset_known=False,ready_or_ack=False),
+        dict(name='WORD_0E30',group='selector104_static_candidate',kind='static_candidate',fresh_actual=False,device='a7c2-cp-htp-ext',base=hex(we30),core_offset='0x870',bytes=4,
+             source='static base0 selector-104 order e30 -> 630 (#662); no fresh consumption claim',candidate_value=None,
+             transactions=[],authoritative_name_known=False,physical_reset_known=False,ready_or_ack=False),
+        dict(name='WORD_0630',group='selector104_static_candidate',kind='static_candidate',fresh_actual=False,device='a7c2-cp-htp-ext',base=hex(w630),core_offset='0x70',bytes=4,
+             source='static base0 selector-104 order e30 -> 630 (#662); no fresh consumption claim',candidate_value=None,
+             transactions=[],authoritative_name_known=False,physical_reset_known=False,ready_or_ack=False)]
+    r80_generic_result=dict(kind='opaque_full_width_storage',claims_original_values=False,transactions=generic80,
+                            physical_reset_known=False,ready_or_ack=False)
+    r80_neighbors_result=dict(values=r80_neighbors,structural_reject_readback=struct80,
+                              physical_reset_known=False,ready_or_ack=False)
+    return dict(original_sequence_readback=True,full_32bit_latch=True,
+                initial_read_rejected=before_write,
+                lower_neighbor_reg5d0_tested_separately=True,
+                upper_neighbor_rejected=upper,
+                reg5e4=dict(original_sequence_readback=True,full_32bit_latch=True,
+                            initial_read_rejected=second_before_write,
+                            lower_neighbor_reg5e0_tested_separately=True,
+                            upper_neighbor_rejected=second_upper,
+                            independent_from_reg5d4=True),
+                regdd4=dict(original_sequence_readback=True,full_32bit_latch=True,
+                            initial_read_rejected=third_before_write,
+                            lower_neighbor_regdd0_tested_separately=True,
+                            upper_neighbor_rejected=third_upper,
+                            independent_from_earlier_words=True),
+                regdd0=dict(original_sequence_readback=True,full_32bit_latch=True,
+                            initial_read_rejected=fourth_before_write,
+                            lower_neighbor_rejected=fourth_lower,
+                            upper_neighbor_regdd4_preserved=True,
+                            independent_from_earlier_words=True),
+                reg5d0=dict(original_sequence_readback=True,full_32bit_latch=True,
+                            initial_read_rejected=fifth_before_write,
+                            lower_neighbor_rejected=fifth_lower,
+                            upper_neighbor_reg5d4_preserved=True,
+                            independent_from_earlier_words=True),
+                reg5e0=dict(original_sequence_readback=True,full_32bit_latch=True,
+                            initial_read_rejected=sixth_before_write,
+                            lower_neighbor_rejected=sixth_lower,
+                            upper_neighbor_reg5e4_preserved=True,
+                            independent_from_earlier_words=True),
+                frcrtg2=dict(functional_initial_value=0,bit14_set_clear=True,
+                            lower_neighbor_reg8034=seventh_lower,
+                            upper_neighbor_rejected=seventh_upper,
+                            unsupported_write_rejected=unsupported_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                reg8030=reg8030_result,
+                reg8034=reg8034_result,
+                reg8038_expanded=reg8038_result,
+                reg803x_neighbors=reg803x_neighbors,
+                mtg_sel=dict(functional_initial_value=0,mode_values=[0,1,2,3],
+                            lower_neighbor_rejected=eighth_lower,
+                            upper_neighbor_rejected=eighth_upper,
+                            unsupported_write_rejected=mtg_sel_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_sel_hd_period=dict(original_value=0x1b7e47,full_32bit_latch=True,
+                            initial_read_rejected=ninth_before,
+                            lower_neighbor_rejected=ninth_lower,
+                            upper_neighbor_24_period_preserved=True,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_sel_24_period=dict(original_value=0x225dd9,full_32bit_latch=True,
+                            initial_read_rejected=period24_before,
+                            lower_neighbor_hd_period_preserved=True,
+                            upper_neighbor_rejected=period24_upper,
+                            upper_neighbor_write_rejected=period24_upper_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_ref_det=dict(functional_initial_value=0,normal_values=[0,1,0x201],
+                            selector2_readback=0x10201,
+                            lower_neighbor_rejected=refdet_lower,
+                            upper_neighbor_ref_hd_preserved=True,
+                            unsupported_write_rejected=refdet_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_ref_hd=dict(original_value=0x1b7e47,full_32bit_latch=True,
+                            initial_read_rejected=refhd_before,
+                            lower_neighbor_ref_det_preserved=True,
+                            upper_neighbor_ref_24_preserved=True,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_ref_24=dict(original_value=0x225dd9,full_32bit_latch=True,
+                            initial_read_rejected=ref24_before,
+                            lower_neighbor_ref_hd_preserved=True,
+                            upper_neighbor_rejected=ref24_upper,
+                            upper_neighbor_write_rejected=ref24_upper_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_cdc_recv_sel=dict(functional_initial_value=0,normal_value=1,
+                            low_four_bit_readback=0xf,
+                            lower_neighbor_aud_ofst_preserved=True,
+                            upper_neighbor_ofst_preserved=True,
+                            unsupported_write_rejected=recvsel_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_cdc_recv_ofst=dict(functional_initial_value=0,normal_value=0,
+                            low_22_bit_readback=0x003fffff,bit31_readback=0x803fffff,
+                            lower_neighbor_sel_preserved=True,
+                            upper_neighbor_rejected=recvofst_upper,
+                            upper_neighbor_write_rejected=recvofst_upper_write,
+                            unsupported_write_rejected=recvofst_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_syn_recv_period=dict(functional_initial_value=0,normal_value=0x000dbf23,
+                            low_22_bit_readback=0x003fffff,bit31_set_clear=True,
+                            lower_neighbor_aud_halfperiod_preserved=True,
+                            upper_neighbor_window_preserved=True,
+                            unsupported_write_rejected=recvperiod_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_syn_recv_window=dict(functional_initial_value=0,normal_value=2,
+                            low_22_bit_readback=0x003fffff,
+                            lower_neighbor_period_preserved=True,
+                            upper_neighbor_hsmode_preserved=True,
+                            unsupported_write_rejected=recvwindow_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_syn_recv_hsmode=dict(functional_initial_value=0,normal_value=0,
+                            low_six_bit_readback=0x3f,high_field_readback=0x003f003f,
+                            lower_neighbor_window_preserved=True,
+                            upper_neighbor_hsperiod_preserved=True,
+                            unsupported_write_rejected=recvhsmode_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_syn_recv_hsperiod=dict(functional_initial_value=0,normal_value=0x000dbf23,
+                            low_22_bit_readback=0x003fffff,
+                            lower_neighbor_hsmode_preserved=True,
+                            upper_neighbor_rejected=recvhsperiod_upper,
+                            upper_neighbor_write_rejected=recvhsperiod_upper_write,
+                            unsupported_write_rejected=recvhsperiod_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_syn_finv_1=dict(functional_initial_value=0,normal_value=0,
+                            bit20_set_clear=True,
+                            upper_neighbors_async0_async1_preserved=True,
+                            unsupported_write_rejected=finv1_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_syn_async_0=dict(functional_initial_value=0,normal_async=0,
+                            bit24_set_clear=True,
+                            lower_neighbor_finv_preserved=True,
+                            upper_neighbor_async1_preserved=True,
+                            unsupported_write_rejected=async0_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_syn_async_1=dict(functional_initial_value=0,normal_async=0,
+                            bit20_set_clear=True,
+                            lower_neighbor_async0_preserved=True,
+                            upper_neighbor_async2_preserved=True,
+                            unsupported_write_rejected=async1_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_syn_async_2=dict(functional_initial_value=0,normal_async=0,
+                            bit24_set_clear=True,
+                            lower_neighbor_async1_preserved=True,
+                            upper_neighbor_reg818=async2_upper,
+                            upper_neighbor_reg818_write=async2_upper_write,
+                            unsupported_write_rejected=async2_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_syn_dmyvbb0_period=dict(functional_initial_value=0,normal_value=0x000dbf23,
+                            normal_bit31_readback=0x800dbf23,bit31_set_clear=True,
+                            low_26_bit_readback=0x03ffffff,bit31_and_low_26_bit_readback=0x83ffffff,
+                            lower_neighbor_rejected=dmyvbb0period_lower,
+                            lower_neighbor_write_rejected=dmyvbb0period_lower_write,
+                            upper_neighbor_window_preserved=True,
+                            unsupported_write_rejected=dmyvbb0period_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_syn_dmyvbb0_window=dict(functional_initial_value=0,normal_value=2,
+                            low_26_bit_readback=0x03ffffff,
+                            lower_neighbor_period_preserved=True,
+                            upper_neighbor_hsmode_preserved=True,
+                            unsupported_write_rejected=dmyvbb0window_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_syn_dmyvbb0_hsmode=dict(functional_initial_value=0,normal_value=0,
+                            low_six_bit_readback=0x3f,high_field_readback=0x003f003f,
+                            lower_neighbor_window_preserved=True,
+                            upper_neighbor_hsperiod_preserved=True,
+                            unsupported_write_rejected=dmyvbb0hsmode_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_syn_dmyvbb0_hsperiod=dict(functional_initial_value=0,normal_value=0x000dbf23,
+                            low_26_bit_readback=0x03ffffff,
+                            lower_neighbor_hsmode_preserved=True,
+                            upper_neighbor_dmyvbb1_period=dmyvbb0hsperiod_upper,
+                            upper_neighbor_dmyvbb1_period_write=dmyvbb0hsperiod_upper_write,
+                            unsupported_write_rejected=dmyvbb0hsperiod_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_cdc_abb_sel=dict(functional_initial_value=0,normal_value=1,
+                            low_four_bit_readback=0xf,
+                            lower_neighbor_rejected=abbsel_lower,
+                            upper_neighbor_ofst_preserved=True,
+                            unsupported_write_rejected=abbsel_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_cdc_abb_ofst=dict(functional_initial_value=0,normal_value=0,
+                            low_22_bit_readback=0x003fffff,bit31_readback=0x803fffff,
+                            lower_neighbor_sel_preserved=True,
+                            upper_neighbor_aud_sel_preserved=True,
+                            unsupported_write_rejected=abbofst_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_cdc_aud_sel=dict(functional_initial_value=0,normal_value=0,
+                            low_four_bit_readback=0xf,
+                            lower_neighbor_abb_ofst_preserved=True,
+                            upper_neighbor_aud_ofst_preserved=True,
+                            unsupported_write_rejected=audsel_bad_write,
+                            separate_high_field_write_rejected=audsel_high_field_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_cdc_aud_ofst=dict(functional_initial_value=0,normal_value=0,
+                            low_22_bit_readback=0x003fffff,bit31_set_clear=True,
+                            lower_neighbor_aud_sel_preserved=True,
+                            upper_neighbor_recv_sel_preserved=True,
+                            unsupported_write_rejected=audofst_bad_write,
+                            bit22_30_gap_write_rejected=audofst_gap_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_syn_abb_period=dict(functional_initial_value=0,normal_value=0x000dbf23,
+                            low_22_bit_readback=0x003fffff,bit31_set_clear=True,
+                            lower_neighbor_rejected=abbperiod_lower,
+                            upper_neighbor_window_preserved=True,
+                            unsupported_write_rejected=abbperiod_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_syn_abb_window=dict(functional_initial_value=0,normal_value=2,
+                            low_22_bit_readback=0x003fffff,
+                            lower_neighbor_period_preserved=True,
+                            upper_neighbor_aud_period_preserved=True,
+                            unsupported_write_rejected=abbwindow_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_cdc_dmyvbb0_sel=dict(functional_initial_value=0,normal_value=1,
+                            low_four_bit_readback=0xf,
+                            lower_neighbor_is_dmycam1_ofst=True,
+                            upper_neighbor_ofst_preserved=True,
+                            unsupported_write_rejected=dmyvbb0sel_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_cdc_dmyvbb0_ofst=dict(functional_initial_value=0,normal_value=0x36,
+                            low_26_bit_readback=0x03ffffff,bit31_readback=0x83ffffff,
+                            lower_neighbor_sel_preserved=True,
+                            upper_neighbor_dmyvbb1_sel=dmyvbb0ofst_upper,
+                            upper_neighbor_dmyvbb1_sel_write=dmyvbb0ofst_upper_write,
+                            unsupported_write_rejected=dmyvbb0ofst_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_cdc_reglt1_sel=dict(functional_initial_value=0,normal_value=1,
+                            low_four_bit_readback=0xf,
+                            lower_neighbor_zpd_ofst=reglt1sel_lower,
+                            lower_neighbor_zpd_ofst_write=reglt1sel_lower_write,
+                            upper_neighbor_ofst_preserved=True,
+                            unsupported_write_rejected=reglt1sel_bad_write,
+                            separate_high_field_write_rejected=reglt1sel_high_field_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_cdc_reglt1_ofst=dict(functional_initial_value=0,normal_value=0,
+                            low_26_bit_readback=0x03ffffff,bit31_readback=0x83ffffff,
+                            lower_neighbor_sel_preserved=True,
+                            upper_neighbor_rejected=reglt1ofst_upper,
+                            upper_neighbor_write_rejected=reglt1ofst_upper_write,
+                            unsupported_write_rejected=reglt1ofst_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_syn_reglt1_period=dict(functional_initial_value=0,normal_value=0x000dbf23,
+                            low_26_bit_readback=0x03ffffff,bit31_set_clear=True,
+                            bit31_and_low_26_bit_readback=0x83ffffff,
+                            lower_neighbor_zpd_hsperiod=reglt1period_lower,
+                            lower_neighbor_zpd_hsperiod_write=reglt1period_lower_write,
+                            upper_neighbor_window_preserved=True,
+                            unsupported_write_rejected=reglt1period_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_syn_reglt1_window=dict(functional_initial_value=0,normal_value=2,
+                            low_26_bit_readback=0x03ffffff,
+                            lower_neighbor_period_preserved=True,
+                            upper_neighbor_rejected=reglt1window_upper,
+                            upper_neighbor_write_rejected=reglt1window_upper_write,
+                            unsupported_write_rejected=reglt1window_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_syn_finv_0=dict(functional_initial_value=0,normal_value=0,bit28_set_clear=True,
+                            upper_neighbor_finv_1_preserved=True,lower_neighbor_0800_unmapped=True,
+                            bit0_write_rejected=finv0_bit0_write,
+                            bit8_write_rejected=finv0_bit8_write,
+                            bit31_write_rejected=finv0_bit31_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_syn_aud_period=dict(functional_initial_value=0,normal_value=0x1b7e47,
+                            second_table_value=0x225dd9,low_22_bit_readback=0x003fffff,
+                            bit22_write_rejected=audperiod_bit22_write,
+                            bit31_write_rejected=audperiod_bit31_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_syn_aud_window=dict(functional_initial_value=0,normal_value=2,
+                            low_22_bit_readback=0x003fffff,
+                            lower_neighbor_aud_period_preserved=True,
+                            bit22_write_rejected=audwindow_bit22_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_syn_aud_halfperiod=dict(functional_initial_value=0,normal_value=0,
+                            low_22_bit_readback=0x003fffff,
+                            upper_neighbor_recv_period_preserved=True,
+                            bit31_write_rejected=audhalfperiod_bit31_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_cdc_dmyvbb3_sel=dict(functional_initial_value=0,normal_value=1,
+                            low_four_bit_readback=0xf,
+                            lower_neighbor_017c_is_r68b_dmyvbb2_ofst=True,
+                            unsupported_write_rejected=dmyvbb3sel_bad_write,
+                            separate_high_field_write_rejected=dmyvbb3sel_high_field_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_cdc_dmyvbb3_ofst=dict(functional_initial_value=0,normal_value=0,
+                            low_26_bit_readback=0x03ffffff,bit31_readback=0x83ffffff,
+                            lower_neighbor_sel_preserved=True,
+                            upper_neighbor_0188_unmapped=True,
+                            unsupported_write_rejected=dmyvbb3ofst_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_syn_dmyvbb3_period=dict(functional_initial_value=0,normal_value=0x000dbf23,
+                            low_26_bit_readback=0x03ffffff,bit31_set_clear=True,
+                            lower_neighbor_092c_is_r68b_dmyvbb2_hsperiod=True,
+                            unsupported_write_rejected=dmyvbb3period_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_syn_dmyvbb3_window=dict(functional_initial_value=0,normal_value=2,
+                            low_26_bit_readback=0x03ffffff,
+                            lower_neighbor_period_preserved=True,
+                            unsupported_write_rejected=dmyvbb3window_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_syn_dmyvbb3_hsmode=dict(functional_initial_value=0,normal_value=0,
+                            bits_5_0_and_16_21_readback=0x003f003f,
+                            unsupported_write_rejected=dmyvbb3hsmode_bad_write,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_syn_dmyvbb3_hsperiod=dict(functional_initial_value=0,normal_value=0x000dbf23,
+                            low_26_bit_readback=0x03ffffff,
+                            upper_neighbor_0940_unmapped=True,
+                            unsupported_write_rejected=dmyvbb3hsperiod_bad_write,
+                            finv_1_async_1_unchanged=True,
+                            independent_from_earlier_words=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_groups=groups,
+                mtg_group_sel_window=dict(base=0xf5410118,bytes=0x4c,
+                            lower_neighbor_0114_unmapped=True,upper_neighbor_0174_unmapped=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_group_period_window=dict(base=0xf5410858,bytes=0xa0,
+                            lower_neighbor_0854_unmapped=True,upper_neighbor_08f8_unmapped=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_syn_finv_1_async_1_group_bits=dict(finv_1_group_bits=0,async_1_group_bits=0x3020,
+                            bit20_plus_group_bits=True,unsupported_writes_rejected=True,
+                            dmycam1_ofst_through_dmyvbb0_window=True,
+                            physical_reset_known=False,ready_or_ack=False),
+                mtg_special_groups=special_groups,
+                mtg_special_async_2=special_async_2,
+                bit_table=bit_table_results,
+                bit_table_bad_writes=bit_table_bad_writes,
+                bit_table_neighbors=bit_table_neighbors,
+                r67_groups=r67_groups,
+                r68_groups=r68_groups,r68_bad_writes=r68_bad_writes,
+                r68_generic=r68_generic_result,r68_neighbors=r68_neighbors_result,
+                r69_groups=r69_groups,r69_bad_writes=r69_bad_writes,
+                r69_generic=r69_generic_result,r69_neighbors=r69_neighbors_result,
+                r79_groups=r79_groups,r79_generic=r79_generic_result,r79_neighbors=r79_neighbors_result,
+                r80_groups=r80_groups,r80_generic=r80_generic_result,r80_neighbors=r80_neighbors_result,
+                r67_bad_writes=r67_bad_writes,
+                r67_neighbors=r67_neighbors_result,
+                mtg_special_neighbors=dict(lnzcv_sel_lower=lsel_lower,lnzcv_sel_upper=lsel_upper,
+                            lnzcv_period_lower=lperiod_lower,lnzcv_period_upper=lperiod_upper,
+                            zpd_sel_lower=zsel_lower,zpd_period_lower=zperiod_lower,
+                            lnzcv_sel_unaligned=lsel_unaligned,
+                            physical_reset_known=False,ready_or_ack=False),
+                physical_reset_known=False,ready_or_ack=False,irq_generated=False)
+
+
 def scu_i2c(cp):
+    need(cp.read(0xf1388150)==0,'SCU clock21 DATA reset/readback differs')
+    cp.write(0xf1388150,0x55);cp.write(0xf1388154,0x0a)
+    need(cp.read(0xf1388154)==0x5f,'SCU clock21 SET readback differs')
+    cp.write(0xf1388158,0x05)
+    need(cp.read(0xf1388158)==0x5a,'SCU clock21 CLR readback differs')
+    need(cp.read(0xf1388150)==0x5a,'SCU clock21 SET/CLR do not share the DATA latch')
+    unknown_sub21=rejected(cp,0xf138815c,'CP_SCU')
+    pll=pll_transactions(cp)
+    need(cp.read(0xf138810c)==0,'SCU PLL3 reset/readback differs')
+    cp.write(0xf138810c,0xdeadbeef)
+    need(cp.read(0xf138810c)==0xdeadbeef,'SCU PLL3 full-word readback differs')
+    cp.write(0xf138810c,0)
+    pll3_unaligned=rejected(cp,0xf138810d,'CP_SCU')
+    need(cp.read(0xf1388110)==0,'SCU PLL4 reset/readback differs')
+    cp.write(0xf1388110,0x2468ace0)
+    need(cp.read(0xf1388110)==0x2468ace0,'SCU PLL4 full-word readback differs')
+    need(cp.read(0xf138810c)==0,'SCU PLL4 write aliased PLL3')
+    cp.write(0xf138810c,0x13579bdf)
+    need(cp.read(0xf1388110)==0x2468ace0,'SCU PLL3 write aliased PLL4')
+    cp.write(0xf138810c,0)
+    pll4_unaligned=rejected(cp,0xf1388111,'CP_SCU')
+    pll5_unknown=rejected(cp,0xf1388114,'CP_SCU')
+    # r61: 0xb715f6 writes 0x11 to SCU+0x124 (CXD900XX_PLL(9)) and reads it back;
+    # the read-back only feeds a shadow, so plain storage with no status bit suffices.
+    cp.write(0xf1388124,0x11)
+    need(cp.read(0xf1388124)==0x11,'Original SCU PLL word 9 write/readback was not consumed')
+    cp.write(0xf1388124,1);cp.write(0xf1388124,0)
+    need(cp.read(0xf1388124)==0,'SCU PLL word 9 is not plain storage')
+    cp.write(0xf1388124,0xffffffff)
+    need(cp.read(0xf1388124)==0xffffffff,'SCU PLL word 9 is not a full 32-bit word')
+    cp.write(0xf1388124,0x11)
+    need(cp.read(0xf138810c)==0 and cp.read(0xf1388110)==0x2468ace0,
+         'SCU PLL word 9 aliased PLL3 or PLL4')
+    pll_word9_unaligned=rejected(cp,0xf1388125,'CP_SCU')
+    logfile=cp.out/(cp.side+'.stderr');before=logfile.stat().st_size
+    pll_word9_lower_neighbor=cp.read(0xf1388120)
+    pll_word9_upper_neighbor=cp.read(0xf1388128)
+    need('CP_SCU' not in logfile.read_bytes()[before:].decode(errors='replace'),
+         'The PLL word 9 window leaked onto 0xf1388120 or 0xf1388128')
+    cp.write(0xf1388204,0xcc10)
+    need(cp.read(0xf1388204)==0xcc10,'Original SCU clock32 SET/readback was not consumed')
+    cp.write(0xf1388208,0x10)
+    need(cp.read(0xf1388208)==0xcc00,'SCU clock32 CLR readback differs')
+    cp.write(0xf1388204,0x20)
+    need(cp.read(0xf1388208)==0xcc20,'SCU clock32 SET/CLR semantics are not independent')
+    unknown_sub32=rejected(cp,0xf138820c,'CP_SCU')
+    cp.write(0xf1388004,0)
+    need(cp.read(0xf1388000)==0,'Original SCU clock0 SET-zero transaction was not consumed')
+    cp.write(0xf1388008,0x100)
+    need(cp.read(0xf1388008)==0,'Original SCU clock0 CLR/readback was not consumed')
+    cp.write(0xf1388000,0x10);cp.write(0xf1388004,0x20)
+    need(cp.read(0xf1388004)==0x30,'SCU clock0 SET readback differs')
+    cp.write(0xf1388008,0x10)
+    need(cp.read(0xf1388008)==0x20,'SCU clock0 CLR readback differs')
+    need(cp.read(0xf1388000)==0x20,'SCU clock0 SET/CLR do not share the DATA latch')
+    clock1_set_read=rejected(cp,0xf1388014,'CP_SCU')
+    clock1_clr_read=rejected(cp,0xf1388018,'CP_SCU')
+    unknown_sub0=rejected(cp,0xf138800c,'CP_SCU')
+    cp.write(0xf1388234,0)
+    need(cp.read(0xf1388234)==0,'Original SCU clock35 SET-zero/readback was not consumed')
+    cp.write(0xf1388238,0x30000)
+    need(cp.read(0xf1388238)==0,'Original SCU clock35 CLR/readback was not consumed')
+    cp.write(0xf1388230,0x10);cp.write(0xf1388234,0x20)
+    need(cp.read(0xf1388234)==0x30,'SCU clock35 SET readback differs')
+    cp.write(0xf1388238,0x10)
+    need(cp.read(0xf1388230)==0x20,'SCU clock35 CLR companion differs')
+    need(cp.read(0xf1388238)==0x20,'SCU clock35 CLR readback differs')
+    cp.write(0xf1388234,0x08)
+    need(cp.read(0xf1388238)==0x28,'SCU clock35 SET/CLR semantics are not independent')
+    unknown_sub=rejected(cp,0xf138823c,'CP_SCU')
+    # r60: the bit20 setter b742b2 (r0 = 0) writes SET 0, reads it back, then
+    # writes CLR 0x100000 and reads that back; b71c38 then dumps DATA/SET/CLR.
+    cp.write(0xf1388224,0)
+    need(cp.read(0xf1388224)==0,'Original SCU clock34 SET-zero/readback was not consumed')
+    cp.write(0xf1388228,0x100000)
+    need(cp.read(0xf1388228)==0,'Original SCU clock34 CLR/readback was not consumed')
+    need(cp.read(0xf1388220)==0,'SCU clock34 DATA readback differs')
+    cp.write(0xf1388220,0x10);cp.write(0xf1388224,0x20)
+    need(cp.read(0xf1388224)==0x30,'SCU clock34 SET readback differs')
+    cp.write(0xf1388228,0x10)
+    need(cp.read(0xf1388220)==0x20,'SCU clock34 CLR companion differs')
+    need(cp.read(0xf1388228)==0x20,'SCU clock34 CLR readback differs')
+    cp.write(0xf1388224,0x08)
+    need(cp.read(0xf1388228)==0x28,'SCU clock34 SET/CLR semantics are not independent')
+    unknown_sub34=rejected(cp,0xf138822c,'CP_SCU')
+    clock34_unaligned=rejected(cp,0xf1388221,'CP_SCU')
+    logfile=cp.out/(cp.side+'.stderr');before=logfile.stat().st_size
+    clock33_unmapped=cp.read(0xf1388210)
+    need('CP_SCU' not in logfile.read_bytes()[before:].decode(errors='replace'),
+         'The ch34 window leaked onto the unmapped ch33 at 0xf1388210')
+    need(cp.read(0xf1388230)==0x28,'SCU clock35 changed next to clock34')
+    cp.write(0xf1388220,0)
+    cp.write(0xf1388078,0x400000)
+    need(cp.read(0xf1388078)==0,'Original SCU clock7 CLR/readback was not consumed')
+    cp.write(0xf1388070,0x10);cp.write(0xf1388074,0x20)
+    need(cp.read(0xf1388074)==0x30,'SCU clock7 SET readback differs')
+    cp.write(0xf1388078,0x10)
+    need(cp.read(0xf1388078)==0x20,'SCU clock7 CLR readback differs')
+    need(cp.read(0xf1388070)==0x20,'SCU clock7 SET/CLR do not share the DATA latch')
+    clock6_set_read=rejected(cp,0xf1388064,'CP_SCU')
+    clock6_clr_read=rejected(cp,0xf1388068,'CP_SCU')
+    clock8_set_read=rejected(cp,0xf1388084,'CP_SCU')
+    clock8_clr_read=rejected(cp,0xf1388088,'CP_SCU')
+    unknown_sub7=rejected(cp,0xf138807c,'CP_SCU')
     cp.write(0xf1388070,0x80000001);cp.write(0xf1388074,0x10);cp.write(0xf1388078,1)
     need(cp.read(0xf1388070)==0x80000010,'SCU truncated full32bit latch');cp.write(0xf1388070,0)
     rows=[]
@@ -362,7 +2432,46 @@ def scu_i2c(cp):
         cp.write(0xf1388054,clock)
         rows.append(dict(bank=bank,intid=number,nack=True,reset_rejection=held,clock_rejection=gated))
     dfs_transactions(cp)
-    return dict(full_32bit_latch=True,banks=rows,forced_slave_ack=False,
+    return dict(full_32bit_latch=True,original_clock0_set_zero_consumed=True,
+                original_clock0_clr_zero_readback_consumed=True,
+                clock0_data_set_clr_readback=True,
+                clock1_set_read_rejected=clock1_set_read,
+                clock1_clr_read_rejected=clock1_clr_read,
+                clock0_unknown_sub_rejected=unknown_sub0,
+                clock21_data_set_clr_readback=True,
+                clock21_unknown_sub_rejected=unknown_sub21,
+                pll_family=pll,
+                pll3_full_word_readback=True,
+                pll3_unaligned_rejected=pll3_unaligned,
+                pll4_full_word_readback=True,
+                pll3_pll4_independent=True,
+                pll4_unaligned_rejected=pll4_unaligned,
+                pll5_unknown_rejected=pll5_unknown,
+                original_pll_word9_write_readback_consumed=True,
+                pll_word9_plain_storage=True,
+                pll_word9_unaligned_rejected=pll_word9_unaligned,
+                pll_word9_lower_neighbor_unmapped=pll_word9_lower_neighbor,
+                pll_word9_upper_neighbor_unmapped=pll_word9_upper_neighbor,
+                original_clock32_set_readback_consumed=True,
+                clock32_unknown_sub_rejected=unknown_sub32,
+                original_clock35_set_zero_readback_consumed=True,
+                original_clock35_clr_zero_readback_consumed=True,
+                clock35_unknown_sub_rejected=unknown_sub,
+                original_clock34_set_zero_readback_consumed=True,
+                original_clock34_clr_readback_consumed=True,
+                clock34_data_set_clr_readback=True,
+                clock34_unknown_sub_rejected=unknown_sub34,
+                clock34_unaligned_rejected=clock34_unaligned,
+                clock33_unmapped=clock33_unmapped,
+                clock35_unchanged_next_to_clock34=True,
+                original_clock7_clr_zero_readback_consumed=True,
+                clock7_data_set_clr_readback=True,
+                clock6_set_read_rejected=clock6_set_read,
+                clock6_clr_read_rejected=clock6_clr_read,
+                clock8_set_read_rejected=clock8_set_read,
+                clock8_clr_read_rejected=clock8_clr_read,
+                clock7_unknown_sub_rejected=unknown_sub7,
+                banks=rows,forced_slave_ack=False,
                 cp_dfs_sync_and_async_virtual=True,cp_dfs_physical_compatible=False)
 
 
@@ -409,6 +2518,52 @@ def pl080(cp):
             cp.write(base+8,1<<channel);need(not irq(cp,number),'PL080 real TC clear did not release channel IRQ')
             rows.append(dict(controller=controller,channel=channel,intid=number,sha256=hashlib.sha256(payload).hexdigest()))
     return dict(channels=rows,scu_reset_route_verified=False,peripheral_handshake_verified=False,bus_error_irq_verified=False)
+
+
+def peer_low_alias(ap,cp):
+    """r77 experimental candidate (physical=false): CP CPU-visible low window 0x09000000..0x10000000
+    on the same peer backing as the eDMA PCI aliases. The proof uses the pair's own synthetic backing
+    files: low write -> ap-ram.bin read (AP DDR view offset 15GiB + X) and ap-ram.bin write -> low read.
+    The PCI-side aliases (0x400000000/0x800000000, eDMA container) are not CPU/qtest addressable; their
+    identity with the low window (low X = peer offset X = PCI 0x800000000+X) is by construction and is
+    asserted statically, not exercised here."""
+    base,size=0x09000000,0x07000000;peer_offset=15*1024**3
+    peer_file=cp.pair/'ap-ram.bin';local_file=cp.pair/'cp-ram.bin';oom_file=cp.pair/'cp-oom.bin'
+    need(peer_file.is_file() and local_file.is_file() and oom_file.is_file(),'native pair backing files missing')
+    def file_words(path,offset,count):
+        with path.open('rb') as stream:
+            stream.seek(offset);return list(struct.unpack('<%dI'%count,stream.read(4*count)))
+    def file_put(path,offset,words):
+        with path.open('r+b') as stream:
+            stream.seek(offset);stream.write(struct.pack('<%dI'%len(words),*words));stream.flush();os.fsync(stream.fileno())
+    rows=[]
+    # 0x0ca21000..0x0cb22000 is the CP OOM region (priority 0) inside the window: probe the alias on both sides of it.
+    points=[('window_start',base),('dmmcfg_base',0x09a08e00),('oom_edge_minus8',0x0ca20ff8),('oom_end',0x0cb22000),('window_end_minus8',base+size-8)]
+    for name,address in points:
+        pattern=[(0x5a000000|address)&0xffffffff,((0xa5000000|address)>>1)&0xffffffff]
+        cp.write(address,pattern[0]);cp.write(address+4,pattern[1])
+        need(file_words(peer_file,peer_offset+address,2)==pattern,'low alias write did not reach the peer backing at '+name)
+        rows.append(dict(point=name,address=hex(address),low_write_peer_read=[hex(v) for v in pattern]))
+    address=0x09a08f00;back=[0x13572468,0x86427531];file_put(peer_file,peer_offset+address,back)
+    need([cp.read(address),cp.read(address+4)]==back,'peer backing write was not visible through the low alias')
+    local_top=0x07fffff8;cp.write(local_top,0x11223344);cp.write(local_top+4,0x55667788)
+    need(file_words(local_file,local_top,2)==[0x11223344,0x55667788] and file_words(peer_file,peer_offset+local_top,2)!=[0x11223344,0x55667788],
+         'CP local RAM write leaked into the peer backing')
+    gap=0x08fffff8;before=file_words(peer_file,peer_offset+gap,2);cp.write(gap,0x0badf00d);cp.write(gap+4,0x0badcafe)
+    need(file_words(peer_file,peer_offset+gap,2)==before,'write in the unmapped gap below the window reached the peer')
+    above=0x10000000;before=file_words(peer_file,peer_offset+above,2);cp.write(above+0x100000000,0xdeadbeef);cp.write(above+0x100000004,0xfeedface)
+    need(file_words(peer_file,peer_offset+above,2)==before,'write above the window reached the peer')
+    oom=0x0ca21000;had=[file_words(oom_file,0,1)[0],file_words(peer_file,peer_offset+oom,1)[0]];cp.write(oom,0x0cafebabe)
+    need(file_words(oom_file,0,1)==[0x0cafebabe] and file_words(peer_file,peer_offset+oom,1)==[had[1]],
+         'CP OOM region lost priority inside the low window')
+    cp.write(oom,had[0])
+    for _,address in points+[('peer_write',address)]:file_put(peer_file,peer_offset+address,[0,0])
+    return dict(profile='experimental-native-cp-low-peer-alias-v1',window=[hex(base),hex(base+size)],
+                peer_backing='ap-ram.bin AP DDR view (offset 15GiB): low X = peer offset X = PCI 0x800000000+X by construction',
+                points=rows,peer_write_low_read=dict(address=hex(address),words=[hex(v) for v in back]),
+                local_ram_top_untouched=hex(local_top),gap_below_unmapped=hex(gap),above_window_unmapped='0x100000000',
+                oom_priority_kept=True,pci_side_high_alias_runtime_tested=False,physical_compatible=False,
+                original_ap_consumption_verified=False,original_cp_consumption_verified=False)
 
 
 def pl330(cp):
@@ -473,7 +2628,7 @@ def record_check(result,name,operation):
 
 
 def run(binary,output,only=None):
-    need(only in (None,'scu_i2c'),'Unknown component selection')
+    need(only in (None,'scu_i2c','htp','peer_low_alias'),'Unknown component selection')
     output=Path(output).absolute();binary=Path(binary).resolve(strict=True)
     need(not str(output).startswith('/tmp/') and not output.exists(),'Use a new project output directory')
     output.mkdir(mode=0o700);pair=output/'pair';devices=output/'devices';devices.mkdir(mode=0o700)
@@ -481,7 +2636,7 @@ def run(binary,output,only=None):
     result=dict(schema='a7c2-native-device-batch-v3',verified=False,selected_checks_verified=False,
                 selection=only or 'all',executed_checks=[],original_ap_consumption_verified=False,
                 original_cp_consumption_verified=False,physical_compatible=False,capture_verified=False,
-                software='Qtest acceleration with no original software; running state only for virtual-key events and DFS clock completion',
+                software='Qtest acceleration with no original software; running state only for virtual-key events and DFS/PLL virtual timer completion',
                 harness_sha256={name:hashlib.sha256((HERE/name).read_bytes()).hexdigest() for name in
                     ('check-native-qemu.py','native-qtest.py','component-gic-groups-qemu.c')},checks={},owners={})
     ap=cp=None;old=os.getcwd()
@@ -504,8 +2659,9 @@ def run(binary,output,only=None):
             pending_or_irq_synthesized=False,group1_is_component_test_prerequisite=True)
         for name,operation in (('gpio',lambda:gpio(ap,cp)),('keyboard',lambda:keyboard(cp)),
                                ('p1_spi_component',lambda:p1_spi_component(ap,cp)),('scu_i2c',lambda:scu_i2c(cp)),
+                               ('htp',lambda:htp_reg5d4_transactions(cp)),
                                ('tpu_watchdog',lambda:tpu_watchdog(cp)),('dma',lambda:dma(ap,cp)),
-                               ('pl080',lambda:pl080(cp)),('pl330',lambda:pl330(cp)),('uart',lambda:uart(cp,devices)),
+                               ('pl080',lambda:pl080(cp)),('pl330',lambda:pl330(cp)),('peer_low_alias',lambda:peer_low_alias(ap,cp)),('uart',lambda:uart(cp,devices)),
                                ('keyboard_reset',lambda:keyboard_reset(cp))):
             if only is None or name==only:
                 result['executed_checks'].append(name)
@@ -539,7 +2695,7 @@ def run(binary,output,only=None):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--binary',required=True,type=Path);parser.add_argument('--output',required=True,type=Path)
-    parser.add_argument('--only',choices=('scu_i2c',),help='Run only the specified component group; not full-batch acceptance')
+    parser.add_argument('--only',choices=('scu_i2c','htp','peer_low_alias'),help='Run only the specified component group; not full-batch acceptance')
     args=parser.parse_args();result=run(args.binary,args.output,args.only)
     print(json.dumps(dict(verified=result['verified'],selected_checks_verified=result['selected_checks_verified'],output=str(args.output),error=result.get('error'))))
     raise SystemExit(0 if result['selected_checks_verified'] else 1)

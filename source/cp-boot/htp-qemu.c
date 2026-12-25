@@ -1,0 +1,1292 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Observed HTP words plus bounded FRC RTG2 and MTG configuration words. */
+#include "qemu/osdep.h"
+#include "qemu/module.h"
+#include "hw/core/sysbus.h"
+#include "qapi/error.h"
+#include "migration/vmstate.h"
+#include "htp.h"
+
+#define TYPE_CP_HTP "a7c2-cp-htp"
+/* r69: exact transaction total of the htp qtest (1724 + 51 from the r69 block: VFC and
+ * strobe candidate replay 32, generic field RMW 6, rejected writes 10, final reads 3).
+ * The r69 runner derives the delta and proves cp_htp_lines == followed == this cap. */
+#define CP_HTP_LOG_CAP 1838u /* r80: r79's 1799 + 39 selector-103/104 qtest transactions */
+OBJECT_DECLARE_SIMPLE_TYPE(CpHtpState, CP_HTP)
+struct CpHtpState {
+    SysBusDevice parent_obj;
+    MemoryRegion regs;
+    MemoryRegion regs_dd4;
+    MemoryRegion regs_8038;
+    MemoryRegion regs_mtg_sel;
+    MemoryRegion regs_mtg_ref_det;
+    MemoryRegion regs_mtg_cdc_recv_sel;
+    MemoryRegion regs_mtg_syn_recv_period;
+    MemoryRegion regs_mtg_syn_async_0;
+    MemoryRegion regs_mtg_cdc_abb_sel;
+    MemoryRegion regs_mtg_syn_abb_period;
+    MemoryRegion regs_mtg_cdc_dmyvbb0_sel;
+    MemoryRegion regs_mtg_cdc_reglt1_sel;
+    MemoryRegion regs_mtg_syn_reglt1_period;
+    MemoryRegion regs_mtg_syn_dmyvbb0_period;
+    MemoryRegion regs_mtg_syn_finv_0;
+    MemoryRegion regs_mtg_syn_aud_window;
+    MemoryRegion regs_mtg_cdc_dmyvbb3_sel;
+    MemoryRegion regs_mtg_syn_dmyvbb3_period;
+    MemoryRegion regs_mtg_group_sel;
+    MemoryRegion regs_mtg_group_period;
+    MemoryRegion regs_mtg_lnzcv_sel;
+    MemoryRegion regs_mtg_lnzcv_period;
+    MemoryRegion regs_mtg_zpd_sel;
+    MemoryRegion regs_mtg_zpd_period;
+    MemoryRegion regs_bit_table;
+    MemoryRegion regs_vph_pnl_sel;
+    MemoryRegion regs_vph_pnl_period;
+    MemoryRegion regs_dmyvbb1_sel;
+    MemoryRegion regs_dmyvbb1_period;
+    MemoryRegion regs_fcs_sel;
+    MemoryRegion regs_fcs_period;
+    MemoryRegion regs_fcs_5000;
+    struct cp_htp state;
+    unsigned logged;
+};
+
+static void observe(CpHtpState *s, const char *op, hwaddr offset,
+                    uint64_t value, int result)
+{
+    if (s->logged++ < CP_HTP_LOG_CAP) {
+        fprintf(stderr, "CP_HTP profile=virtual-cp-htp-observed-plus-frcrtg2-v1"
+                " op=%s offset=0x%" HWADDR_PRIx " value=0x%" PRIx64
+                " result=%d initialized5d0=%d initialized5d4=%d initialized5e0=%d initialized5e4=%d"
+                " initializeddd4=%d initializeddd0=%d reg8030=0x%" PRIx32
+                " reg8034=0x%" PRIx32 " reg8038=0x%" PRIx32
+                " mtg_sel=0x%" PRIx32 " initializedmtghd=%d"
+                " mtg_sel_hd_period=0x%" PRIx32 " initializedmtg24=%d"
+                " mtg_sel_24_period=0x%" PRIx32 " mtg_ref_det=0x%" PRIx32
+                " initializedrefhd=%d mtg_ref_hd=0x%" PRIx32
+                " initializedref24=%d mtg_ref_24=0x%" PRIx32
+                " mtg_cdc_recv_sel=0x%" PRIx32 " mtg_cdc_recv_ofst=0x%" PRIx32
+                " mtg_syn_recv_period=0x%" PRIx32 " mtg_syn_recv_window=0x%" PRIx32
+                " mtg_syn_recv_hsmode=0x%" PRIx32 " mtg_syn_recv_hsperiod=0x%" PRIx32
+                " mtg_syn_async_0=0x%" PRIx32 " mtg_cdc_abb_sel=0x%" PRIx32
+                " mtg_cdc_abb_ofst=0x%" PRIx32 " mtg_cdc_aud_sel=0x%" PRIx32
+                " mtg_cdc_aud_ofst=0x%" PRIx32 " mtg_syn_abb_period=0x%" PRIx32
+                " mtg_syn_finv_0=0x%" PRIx32 " mtg_syn_aud_period=0x%" PRIx32
+                " mtg_syn_aud_window=0x%" PRIx32 " mtg_syn_aud_halfperiod=0x%" PRIx32
+                " mtg_cdc_dmyvbb3_sel=0x%" PRIx32 " mtg_cdc_dmyvbb3_ofst=0x%" PRIx32
+                " mtg_syn_dmyvbb3_period=0x%" PRIx32 " mtg_syn_dmyvbb3_window=0x%" PRIx32
+                " mtg_syn_dmyvbb3_hsmode=0x%" PRIx32 " mtg_syn_dmyvbb3_hsperiod=0x%" PRIx32
+                " mtg_syn_abb_window=0x%" PRIx32 " mtg_cdc_dmyvbb0_sel=0x%" PRIx32
+                " mtg_cdc_dmyvbb0_ofst=0x%" PRIx32
+                " mtg_cdc_reglt1_sel=0x%" PRIx32
+                " mtg_cdc_reglt1_ofst=0x%" PRIx32
+                " mtg_syn_reglt1_period=0x%" PRIx32
+                " mtg_syn_reglt1_window=0x%" PRIx32
+                " mtg_syn_finv_1=0x%" PRIx32 " mtg_syn_async_1=0x%" PRIx32
+                " mtg_syn_async_2=0x%" PRIx32
+                " mtg_syn_dmyvbb0_period=0x%" PRIx32
+                " mtg_syn_dmyvbb0_window=0x%" PRIx32
+                " mtg_syn_dmyvbb0_hsmode=0x%" PRIx32
+                " mtg_syn_dmyvbb0_hsperiod=0x%" PRIx32
+                " physical_compatible=0"
+                " reset_value_known=0 ready_or_ack=0 irq_generated=0\n",
+                op, offset, value, result, s->state.reg5d0_initialized,
+                s->state.reg5d4_initialized, s->state.reg5e0_initialized,
+                s->state.reg5e4_initialized, s->state.regdd4_initialized,
+                s->state.regdd0_initialized, s->state.reg8030, s->state.reg8034,
+                s->state.frcrtg2, s->state.mtg_sel,
+                s->state.mtg_sel_hd_period_initialized,
+                s->state.mtg_sel_hd_period,
+                s->state.mtg_sel_24_period_initialized,
+                s->state.mtg_sel_24_period, s->state.mtg_ref_det,
+                s->state.mtg_ref_hd_initialized, s->state.mtg_ref_hd,
+                s->state.mtg_ref_24_initialized, s->state.mtg_ref_24,
+                s->state.mtg_cdc_recv_sel, s->state.mtg_cdc_recv_ofst,
+                s->state.mtg_syn_recv_period, s->state.mtg_syn_recv_window,
+                s->state.mtg_syn_recv_hsmode, s->state.mtg_syn_recv_hsperiod,
+                s->state.mtg_syn_async_0, s->state.mtg_cdc_abb_sel,
+                s->state.mtg_cdc_abb_ofst, s->state.mtg_cdc_aud_sel,
+                s->state.mtg_cdc_aud_ofst, s->state.mtg_syn_abb_period,
+                s->state.mtg_syn_finv_0, s->state.mtg_syn_aud_period,
+                s->state.mtg_syn_aud_window, s->state.mtg_syn_aud_halfperiod,
+                s->state.mtg_cdc_dmyvbb3_sel, s->state.mtg_cdc_dmyvbb3_ofst,
+                s->state.mtg_syn_dmyvbb3_period, s->state.mtg_syn_dmyvbb3_window,
+                s->state.mtg_syn_dmyvbb3_hsmode, s->state.mtg_syn_dmyvbb3_hsperiod,
+                s->state.mtg_syn_abb_window, s->state.mtg_cdc_dmyvbb0_sel,
+                s->state.mtg_cdc_dmyvbb0_ofst, s->state.mtg_cdc_reglt1_sel,
+                s->state.mtg_cdc_reglt1_ofst, s->state.mtg_syn_reglt1_period,
+                s->state.mtg_syn_reglt1_window,
+                s->state.mtg_syn_finv_1, s->state.mtg_syn_async_1,
+                s->state.mtg_syn_async_2, s->state.mtg_syn_dmyvbb0_period,
+                s->state.mtg_syn_dmyvbb0_window, s->state.mtg_syn_dmyvbb0_hsmode,
+                s->state.mtg_syn_dmyvbb0_hsperiod);
+    }
+}
+
+static bool htp_accepts(void *opaque, hwaddr offset, unsigned size,
+                        bool is_write, MemTxAttrs attrs)
+{
+    (void)opaque;
+    (void)is_write;
+    (void)attrs;
+    return size == 4 && !(offset & 3u);
+}
+
+static MemTxResult htp_mmio_read(void *opaque, hwaddr offset, uint64_t *value,
+                                 unsigned size, MemTxAttrs attrs)
+{
+    CpHtpState *s = opaque;
+    uint32_t data = 0;
+    int rc = CP_HTP_ERR_ACCESS;
+
+    if (htp_accepts(opaque, offset, size, false, attrs)) {
+        rc = cp_htp_read(&s->state, offset, &data);
+    }
+    observe(s, "read", offset, data, rc);
+    if (rc != CP_HTP_OK) {
+        return MEMTX_ERROR;
+    }
+    *value = data;
+    return MEMTX_OK;
+}
+
+static MemTxResult htp_mmio_write(void *opaque, hwaddr offset, uint64_t value,
+                                  unsigned size, MemTxAttrs attrs)
+{
+    CpHtpState *s = opaque;
+    int rc = CP_HTP_ERR_ACCESS;
+
+    if (htp_accepts(opaque, offset, size, true, attrs)) {
+        rc = cp_htp_write(&s->state, offset, value);
+    }
+    observe(s, "write", offset, value, rc);
+    return rc == CP_HTP_OK ? MEMTX_OK : MEMTX_ERROR;
+}
+
+/* The second region starts 0x800 bytes after the first region's base. */
+static MemTxResult htp_dd4_mmio_read(void *opaque, hwaddr offset, uint64_t *value,
+                                     unsigned size, MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_REGDD0_OFFSET - 0x10u,
+                         value, size, attrs);
+}
+
+static MemTxResult htp_dd4_mmio_write(void *opaque, hwaddr offset, uint64_t value,
+                                      unsigned size, MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_REGDD0_OFFSET - 0x10u,
+                          value, size, attrs);
+}
+
+/* The third region starts 0x7a70 bytes after the first region's base. */
+static MemTxResult htp_8038_mmio_read(void *opaque, hwaddr offset, uint64_t *value,
+                                      unsigned size, MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_REG8038_OFFSET - 8u,
+                         value, size, attrs);
+}
+
+static MemTxResult htp_8038_mmio_write(void *opaque, hwaddr offset, uint64_t value,
+                                       unsigned size, MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_REG8038_OFFSET - 8u,
+                          value, size, attrs);
+}
+
+/* The MTG_SEL/HD/24_PERIOD region starts 0x10a30 bytes after the first base. */
+static MemTxResult htp_mtg_sel_mmio_read(void *opaque, hwaddr offset, uint64_t *value,
+                                         unsigned size, MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_MTG_SEL_OFFSET - 0x10u,
+                         value, size, attrs);
+}
+
+static MemTxResult htp_mtg_sel_mmio_write(void *opaque, hwaddr offset, uint64_t value,
+                                          unsigned size, MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_MTG_SEL_OFFSET - 0x10u,
+                          value, size, attrs);
+}
+
+/* The MTG_REF_DET/HD/24 region starts 0xfa40 bytes after the first base. */
+static MemTxResult htp_mtg_ref_det_mmio_read(void *opaque, hwaddr offset,
+                                             uint64_t *value, unsigned size,
+                                             MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_MTG_REF_DET_OFFSET - 4u,
+                         value, size, attrs);
+}
+
+static MemTxResult htp_mtg_ref_det_mmio_write(void *opaque, hwaddr offset,
+                                              uint64_t value, unsigned size,
+                                              MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_MTG_REF_DET_OFFSET - 4u,
+                          value, size, attrs);
+}
+
+/* The MTG_CDC_RECV_SEL/OFST region starts 0xfc4c bytes after the first base. */
+static MemTxResult htp_mtg_cdc_recv_sel_mmio_read(void *opaque, hwaddr offset,
+                                                  uint64_t *value, unsigned size,
+                                                  MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_MTG_CDC_RECV_SEL_OFFSET - 4u,
+                         value, size, attrs);
+}
+
+static MemTxResult htp_mtg_cdc_recv_sel_mmio_write(void *opaque, hwaddr offset,
+                                                   uint64_t value, unsigned size,
+                                                   MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_MTG_CDC_RECV_SEL_OFFSET - 4u,
+                          value, size, attrs);
+}
+
+/* The MTG_SYN_RECV_PERIOD/WINDOW/HSMODE/HSPERIOD region starts 0x1046c bytes after the first base. */
+static MemTxResult htp_mtg_syn_recv_period_mmio_read(void *opaque, hwaddr offset,
+                                                     uint64_t *value, unsigned size,
+                                                     MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_MTG_SYN_RECV_PERIOD_OFFSET - 4u,
+                         value, size, attrs);
+}
+
+static MemTxResult htp_mtg_syn_recv_period_mmio_write(void *opaque, hwaddr offset,
+                                                      uint64_t value, unsigned size,
+                                                      MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_MTG_SYN_RECV_PERIOD_OFFSET - 4u,
+                          value, size, attrs);
+}
+
+/* The MTG_SYN_FINV_1/ASYNC_0/ASYNC_1 region starts 0x10248 bytes after the first base. */
+static MemTxResult htp_mtg_syn_async_0_mmio_read(void *opaque, hwaddr offset,
+                                                 uint64_t *value, unsigned size,
+                                                 MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_MTG_SYN_ASYNC_0_OFFSET - 4u,
+                         value, size, attrs);
+}
+
+static MemTxResult htp_mtg_syn_async_0_mmio_write(void *opaque, hwaddr offset,
+                                                  uint64_t value, unsigned size,
+                                                  MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_MTG_SYN_ASYNC_0_OFFSET - 4u,
+                          value, size, attrs);
+}
+
+/* The MTG_CDC_ABB_SEL/OFST region starts 0xfc3c bytes after the first base. */
+static MemTxResult htp_mtg_cdc_abb_sel_mmio_read(void *opaque, hwaddr offset,
+                                                 uint64_t *value, unsigned size,
+                                                 MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_MTG_CDC_ABB_SEL_OFFSET - 4u,
+                         value, size, attrs);
+}
+
+static MemTxResult htp_mtg_cdc_abb_sel_mmio_write(void *opaque, hwaddr offset,
+                                                  uint64_t value, unsigned size,
+                                                  MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_MTG_CDC_ABB_SEL_OFFSET - 4u,
+                          value, size, attrs);
+}
+
+/* The MTG_SYN_ABB_PERIOD/WINDOW region starts 0x10454 bytes after the first base. */
+static MemTxResult htp_mtg_syn_abb_period_mmio_read(void *opaque, hwaddr offset,
+                                                    uint64_t *value, unsigned size,
+                                                    MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_MTG_SYN_ABB_PERIOD_OFFSET - 4u,
+                         value, size, attrs);
+}
+
+static MemTxResult htp_mtg_syn_abb_period_mmio_write(void *opaque, hwaddr offset,
+                                                     uint64_t value, unsigned size,
+                                                     MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_MTG_SYN_ABB_PERIOD_OFFSET - 4u,
+                          value, size, attrs);
+}
+
+/* The MTG_CDC_DMYVBB0_SEL/OFST region starts 0xfba4 bytes after the first base. */
+static MemTxResult htp_mtg_cdc_dmyvbb0_sel_mmio_read(void *opaque, hwaddr offset,
+                                                     uint64_t *value, unsigned size,
+                                                     MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_MTG_CDC_DMYVBB0_SEL_OFFSET - 4u,
+                         value, size, attrs);
+}
+
+static MemTxResult htp_mtg_cdc_dmyvbb0_sel_mmio_write(void *opaque, hwaddr offset,
+                                                      uint64_t value, unsigned size,
+                                                      MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_MTG_CDC_DMYVBB0_SEL_OFFSET - 4u,
+                          value, size, attrs);
+}
+
+/* The MTG_CDC_REGLT1_SEL/OFST region starts 0xfc8c bytes after the first base. */
+static MemTxResult htp_mtg_cdc_reglt1_sel_mmio_read(void *opaque, hwaddr offset,
+                                                    uint64_t *value, unsigned size,
+                                                    MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_MTG_CDC_REGLT1_SEL_OFFSET - 4u,
+                         value, size, attrs);
+}
+
+static MemTxResult htp_mtg_cdc_reglt1_sel_mmio_write(void *opaque, hwaddr offset,
+                                                     uint64_t value, unsigned size,
+                                                     MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_MTG_CDC_REGLT1_SEL_OFFSET - 4u,
+                          value, size, attrs);
+}
+
+/* The MTG_SYN_REGLT1_PERIOD region starts 0x104d4 bytes after the first base. */
+static MemTxResult htp_mtg_syn_reglt1_period_mmio_read(void *opaque, hwaddr offset,
+                                                       uint64_t *value, unsigned size,
+                                                       MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_MTG_SYN_REGLT1_PERIOD_OFFSET - 4u,
+                         value, size, attrs);
+}
+
+static MemTxResult htp_mtg_syn_reglt1_period_mmio_write(void *opaque, hwaddr offset,
+                                                        uint64_t value, unsigned size,
+                                                        MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_MTG_SYN_REGLT1_PERIOD_OFFSET - 4u,
+                          value, size, attrs);
+}
+
+/* MTG_REG_SYN_FINV_0 is the single word directly below the index7 window. */
+static MemTxResult htp_mtg_syn_finv_0_mmio_read(void *opaque, hwaddr offset,
+                                               uint64_t *value, unsigned size,
+                                               MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_MTG_SYN_FINV_0_OFFSET,
+                         value, size, attrs);
+}
+
+static MemTxResult htp_mtg_syn_finv_0_mmio_write(void *opaque, hwaddr offset,
+                                                  uint64_t value, unsigned size,
+                                                  MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_MTG_SYN_FINV_0_OFFSET,
+                          value, size, attrs);
+}
+
+/* The MTG_SYN_AUD_WINDOW/HALFPERIOD region starts 0x10464 bytes after the first base. */
+static MemTxResult htp_mtg_syn_aud_window_mmio_read(void *opaque, hwaddr offset,
+                                                    uint64_t *value, unsigned size,
+                                                    MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_MTG_SYN_AUD_WINDOW_OFFSET,
+                         value, size, attrs);
+}
+
+static MemTxResult htp_mtg_syn_aud_window_mmio_write(void *opaque, hwaddr offset,
+                                                     uint64_t value, unsigned size,
+                                                     MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_MTG_SYN_AUD_WINDOW_OFFSET,
+                          value, size, attrs);
+}
+
+/* The MTG_CDC_DMYVBB3_SEL/OFST region is the 8 bytes at 0xf5410180. */
+static MemTxResult htp_mtg_cdc_dmyvbb3_sel_mmio_read(void *opaque, hwaddr offset,
+                                                     uint64_t *value, unsigned size,
+                                                     MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_MTG_CDC_DMYVBB3_SEL_OFFSET,
+                         value, size, attrs);
+}
+
+static MemTxResult htp_mtg_cdc_dmyvbb3_sel_mmio_write(void *opaque, hwaddr offset,
+                                                      uint64_t value, unsigned size,
+                                                      MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_MTG_CDC_DMYVBB3_SEL_OFFSET,
+                          value, size, attrs);
+}
+
+/* The MTG_SYN_DMYVBB3_PERIOD/WINDOW/HSMODE/HSPERIOD region is the 16 bytes at 0xf5410930. */
+static MemTxResult htp_mtg_syn_dmyvbb3_period_mmio_read(void *opaque, hwaddr offset,
+                                                        uint64_t *value, unsigned size,
+                                                        MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_MTG_SYN_DMYVBB3_PERIOD_OFFSET,
+                         value, size, attrs);
+}
+
+static MemTxResult htp_mtg_syn_dmyvbb3_period_mmio_write(void *opaque, hwaddr offset,
+                                                         uint64_t value, unsigned size,
+                                                         MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_MTG_SYN_DMYVBB3_PERIOD_OFFSET,
+                          value, size, attrs);
+}
+
+/* The MTG group SEL/OFST window is the 76 bytes at 0xf5410118 (g0..g9 SEL, g0..g8 OFST);
+ * g9 OFST 0xf5410164 arrives through the DMYVBB0 SEL window that already covers it. */
+static MemTxResult htp_mtg_group_sel_mmio_read(void *opaque, hwaddr offset,
+                                               uint64_t *value, unsigned size,
+                                               MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + (CP_HTP_MTG_GROUP_SEL_WINDOW_BASE - CP_HTP_WINDOW_BASE),
+                         value, size, attrs);
+}
+
+static MemTxResult htp_mtg_group_sel_mmio_write(void *opaque, hwaddr offset,
+                                                uint64_t value, unsigned size,
+                                                MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + (CP_HTP_MTG_GROUP_SEL_WINDOW_BASE - CP_HTP_WINDOW_BASE),
+                          value, size, attrs);
+}
+
+/* The MTG group PERIOD/WINDOW/HSMODE/HSPERIOD window is the 160 bytes at 0xf5410858. */
+static MemTxResult htp_mtg_group_period_mmio_read(void *opaque, hwaddr offset,
+                                                  uint64_t *value, unsigned size,
+                                                  MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + (CP_HTP_MTG_GROUP_PERIOD_WINDOW_BASE - CP_HTP_WINDOW_BASE),
+                         value, size, attrs);
+}
+
+static MemTxResult htp_mtg_group_period_mmio_write(void *opaque, hwaddr offset,
+                                                   uint64_t value, unsigned size,
+                                                   MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + (CP_HTP_MTG_GROUP_PERIOD_WINDOW_BASE - CP_HTP_WINDOW_BASE),
+                          value, size, attrs);
+}
+
+/* The unnamed 0x5384a0 bit-table words, 16 bytes at 0xf5410828. */
+static MemTxResult htp_bit_table_mmio_read(void *opaque, hwaddr offset,
+                                           uint64_t *value, unsigned size,
+                                           MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_BIT_TABLE_828_OFFSET,
+                         value, size, attrs);
+}
+
+static MemTxResult htp_bit_table_mmio_write(void *opaque, hwaddr offset,
+                                            uint64_t value, unsigned size,
+                                            MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_BIT_TABLE_828_OFFSET,
+                          value, size, attrs);
+}
+
+/* VPH_PNL SEL/OFST, 8 bytes at 0xf54101b8. */
+static MemTxResult htp_vph_pnl_sel_mmio_read(void *opaque, hwaddr offset,
+                                             uint64_t *value, unsigned size,
+                                             MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_VPH_PNL_SEL_OFFSET,
+                         value, size, attrs);
+}
+static MemTxResult htp_vph_pnl_sel_mmio_write(void *opaque, hwaddr offset,
+                                              uint64_t value, unsigned size,
+                                              MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_VPH_PNL_SEL_OFFSET,
+                          value, size, attrs);
+}
+
+/* VPH_PNL PERIOD/WINDOW, 8 bytes at 0xf54109a0. */
+static MemTxResult htp_vph_pnl_period_mmio_read(void *opaque, hwaddr offset,
+                                                uint64_t *value, unsigned size,
+                                                MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_VPH_PNL_PERIOD_OFFSET,
+                         value, size, attrs);
+}
+static MemTxResult htp_vph_pnl_period_mmio_write(void *opaque, hwaddr offset,
+                                                 uint64_t value, unsigned size,
+                                                 MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_VPH_PNL_PERIOD_OFFSET,
+                          value, size, attrs);
+}
+
+/* DMYVBB1 SEL/OFST, 8 bytes at 0xf5410170. */
+static MemTxResult htp_dmyvbb1_sel_mmio_read(void *opaque, hwaddr offset,
+                                             uint64_t *value, unsigned size,
+                                             MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_DMYVBB1_SEL_OFFSET,
+                         value, size, attrs);
+}
+static MemTxResult htp_dmyvbb1_sel_mmio_write(void *opaque, hwaddr offset,
+                                              uint64_t value, unsigned size,
+                                              MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_DMYVBB1_SEL_OFFSET,
+                          value, size, attrs);
+}
+
+/* DMYVBB1 PERIOD/WINDOW/HSMODE/HSPERIOD, 16 bytes at 0xf5410910. */
+static MemTxResult htp_dmyvbb1_period_mmio_read(void *opaque, hwaddr offset,
+                                                uint64_t *value, unsigned size,
+                                                MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_DMYVBB1_PERIOD_OFFSET,
+                         value, size, attrs);
+}
+static MemTxResult htp_dmyvbb1_period_mmio_write(void *opaque, hwaddr offset,
+                                                 uint64_t value, unsigned size,
+                                                 MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_DMYVBB1_PERIOD_OFFSET,
+                          value, size, attrs);
+}
+
+/* FCS SEL/OFST, 8 bytes at 0xf5410240. */
+static MemTxResult htp_fcs_sel_mmio_read(void *opaque, hwaddr offset,
+                                         uint64_t *value, unsigned size,
+                                         MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_FCS_SEL_OFFSET,
+                         value, size, attrs);
+}
+static MemTxResult htp_fcs_sel_mmio_write(void *opaque, hwaddr offset,
+                                          uint64_t value, unsigned size,
+                                          MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_FCS_SEL_OFFSET,
+                          value, size, attrs);
+}
+
+/* FCS PERIOD/WINDOW, 8 bytes at 0xf5410a80. */
+static MemTxResult htp_fcs_period_mmio_read(void *opaque, hwaddr offset,
+                                            uint64_t *value, unsigned size,
+                                            MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_FCS_PERIOD_OFFSET,
+                         value, size, attrs);
+}
+static MemTxResult htp_fcs_period_mmio_write(void *opaque, hwaddr offset,
+                                             uint64_t value, unsigned size,
+                                             MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_FCS_PERIOD_OFFSET,
+                          value, size, attrs);
+}
+
+/* FCS 0xf5405000, a plain 32-bit store/read word. */
+static MemTxResult htp_fcs_5000_mmio_read(void *opaque, hwaddr offset,
+                                          uint64_t *value, unsigned size,
+                                          MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_FCS_5000_OFFSET,
+                         value, size, attrs);
+}
+static MemTxResult htp_fcs_5000_mmio_write(void *opaque, hwaddr offset,
+                                           uint64_t value, unsigned size,
+                                           MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_FCS_5000_OFFSET,
+                          value, size, attrs);
+}
+
+/* MTG_LNZCV SEL/OFST, 8 bytes at 0xf5410228. */
+static MemTxResult htp_mtg_lnzcv_sel_mmio_read(void *opaque, hwaddr offset,
+                                               uint64_t *value, unsigned size,
+                                               MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_MTG_LNZCV_SEL_OFFSET,
+                         value, size, attrs);
+}
+
+static MemTxResult htp_mtg_lnzcv_sel_mmio_write(void *opaque, hwaddr offset,
+                                                uint64_t value, unsigned size,
+                                                MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_MTG_LNZCV_SEL_OFFSET,
+                          value, size, attrs);
+}
+
+/* MTG_LNZCV PERIOD/WINDOW, 8 bytes at 0xf5410a58. */
+static MemTxResult htp_mtg_lnzcv_period_mmio_read(void *opaque, hwaddr offset,
+                                                  uint64_t *value, unsigned size,
+                                                  MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_MTG_LNZCV_PERIOD_OFFSET,
+                         value, size, attrs);
+}
+
+static MemTxResult htp_mtg_lnzcv_period_mmio_write(void *opaque, hwaddr offset,
+                                                   uint64_t value, unsigned size,
+                                                   MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_MTG_LNZCV_PERIOD_OFFSET,
+                          value, size, attrs);
+}
+
+/* ZPD SEL only; OFST 0xf541024c is the existing REGLT1 SEL window's first word. */
+static MemTxResult htp_mtg_zpd_sel_mmio_read(void *opaque, hwaddr offset,
+                                             uint64_t *value, unsigned size,
+                                             MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_MTG_ZPD_SEL_OFFSET,
+                         value, size, attrs);
+}
+
+static MemTxResult htp_mtg_zpd_sel_mmio_write(void *opaque, hwaddr offset,
+                                              uint64_t value, unsigned size,
+                                              MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_MTG_ZPD_SEL_OFFSET,
+                          value, size, attrs);
+}
+
+/* ZPD PERIOD/WINDOW/HSMODE, 12 bytes at 0xf5410a88; HSPERIOD 0xf5410a94
+ * is the existing REGLT1 PERIOD window's first word. */
+static MemTxResult htp_mtg_zpd_period_mmio_read(void *opaque, hwaddr offset,
+                                                uint64_t *value, unsigned size,
+                                                MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_MTG_ZPD_PERIOD_OFFSET,
+                         value, size, attrs);
+}
+
+static MemTxResult htp_mtg_zpd_period_mmio_write(void *opaque, hwaddr offset,
+                                                 uint64_t value, unsigned size,
+                                                 MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_MTG_ZPD_PERIOD_OFFSET,
+                          value, size, attrs);
+}
+
+/* The shared MTG_SYN_DMYVBB0_PERIOD/WINDOW/HSMODE/HSPERIOD region starts 0x1033c bytes after the first base. */
+static MemTxResult htp_mtg_syn_dmyvbb0_period_mmio_read(void *opaque, hwaddr offset,
+                                                        uint64_t *value, unsigned size,
+                                                        MemTxAttrs attrs)
+{
+    return htp_mmio_read(opaque, offset + CP_HTP_MTG_SYN_DMYVBB0_PERIOD_OFFSET - 4u,
+                         value, size, attrs);
+}
+
+static MemTxResult htp_mtg_syn_dmyvbb0_period_mmio_write(void *opaque, hwaddr offset,
+                                                         uint64_t value, unsigned size,
+                                                         MemTxAttrs attrs)
+{
+    return htp_mmio_write(opaque, offset + CP_HTP_MTG_SYN_DMYVBB0_PERIOD_OFFSET - 4u,
+                          value, size, attrs);
+}
+
+static const MemoryRegionOps htp_ops = {
+    .read_with_attrs = htp_mmio_read,
+    .write_with_attrs = htp_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4, .max_access_size = 4, .unaligned = false,
+        .accepts = htp_accepts,
+    },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps htp_dd4_ops = {
+    .read_with_attrs = htp_dd4_mmio_read,
+    .write_with_attrs = htp_dd4_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4, .max_access_size = 4, .unaligned = false,
+        .accepts = htp_accepts,
+    },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps htp_8038_ops = {
+    .read_with_attrs = htp_8038_mmio_read,
+    .write_with_attrs = htp_8038_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4, .max_access_size = 4, .unaligned = false,
+        .accepts = htp_accepts,
+    },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps htp_mtg_sel_ops = {
+    .read_with_attrs = htp_mtg_sel_mmio_read,
+    .write_with_attrs = htp_mtg_sel_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4, .max_access_size = 4, .unaligned = false,
+        .accepts = htp_accepts,
+    },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps htp_mtg_ref_det_ops = {
+    .read_with_attrs = htp_mtg_ref_det_mmio_read,
+    .write_with_attrs = htp_mtg_ref_det_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4, .max_access_size = 4, .unaligned = false,
+        .accepts = htp_accepts,
+    },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps htp_mtg_cdc_recv_sel_ops = {
+    .read_with_attrs = htp_mtg_cdc_recv_sel_mmio_read,
+    .write_with_attrs = htp_mtg_cdc_recv_sel_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4, .max_access_size = 4, .unaligned = false,
+        .accepts = htp_accepts,
+    },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps htp_mtg_syn_recv_period_ops = {
+    .read_with_attrs = htp_mtg_syn_recv_period_mmio_read,
+    .write_with_attrs = htp_mtg_syn_recv_period_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4, .max_access_size = 4, .unaligned = false,
+        .accepts = htp_accepts,
+    },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps htp_mtg_syn_async_0_ops = {
+    .read_with_attrs = htp_mtg_syn_async_0_mmio_read,
+    .write_with_attrs = htp_mtg_syn_async_0_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4, .max_access_size = 4, .unaligned = false,
+        .accepts = htp_accepts,
+    },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps htp_mtg_cdc_abb_sel_ops = {
+    .read_with_attrs = htp_mtg_cdc_abb_sel_mmio_read,
+    .write_with_attrs = htp_mtg_cdc_abb_sel_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4, .max_access_size = 4, .unaligned = false,
+        .accepts = htp_accepts,
+    },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps htp_mtg_syn_abb_period_ops = {
+    .read_with_attrs = htp_mtg_syn_abb_period_mmio_read,
+    .write_with_attrs = htp_mtg_syn_abb_period_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4, .max_access_size = 4, .unaligned = false,
+        .accepts = htp_accepts,
+    },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps htp_mtg_cdc_dmyvbb0_sel_ops = {
+    .read_with_attrs = htp_mtg_cdc_dmyvbb0_sel_mmio_read,
+    .write_with_attrs = htp_mtg_cdc_dmyvbb0_sel_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4, .max_access_size = 4, .unaligned = false,
+        .accepts = htp_accepts,
+    },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps htp_mtg_cdc_reglt1_sel_ops = {
+    .read_with_attrs = htp_mtg_cdc_reglt1_sel_mmio_read,
+    .write_with_attrs = htp_mtg_cdc_reglt1_sel_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4, .max_access_size = 4, .unaligned = false,
+        .accepts = htp_accepts,
+    },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps htp_mtg_syn_reglt1_period_ops = {
+    .read_with_attrs = htp_mtg_syn_reglt1_period_mmio_read,
+    .write_with_attrs = htp_mtg_syn_reglt1_period_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4, .max_access_size = 4, .unaligned = false,
+        .accepts = htp_accepts,
+    },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps htp_mtg_syn_dmyvbb0_period_ops = {
+    .read_with_attrs = htp_mtg_syn_dmyvbb0_period_mmio_read,
+    .write_with_attrs = htp_mtg_syn_dmyvbb0_period_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4, .max_access_size = 4, .unaligned = false,
+        .accepts = htp_accepts,
+    },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps htp_mtg_syn_finv_0_ops = {
+    .read_with_attrs = htp_mtg_syn_finv_0_mmio_read,
+    .write_with_attrs = htp_mtg_syn_finv_0_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4, .max_access_size = 4, .unaligned = false,
+        .accepts = htp_accepts,
+    },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps htp_mtg_syn_aud_window_ops = {
+    .read_with_attrs = htp_mtg_syn_aud_window_mmio_read,
+    .write_with_attrs = htp_mtg_syn_aud_window_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4, .max_access_size = 4, .unaligned = false,
+        .accepts = htp_accepts,
+    },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps htp_mtg_cdc_dmyvbb3_sel_ops = {
+    .read_with_attrs = htp_mtg_cdc_dmyvbb3_sel_mmio_read,
+    .write_with_attrs = htp_mtg_cdc_dmyvbb3_sel_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4, .max_access_size = 4, .unaligned = false,
+        .accepts = htp_accepts,
+    },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps htp_mtg_syn_dmyvbb3_period_ops = {
+    .read_with_attrs = htp_mtg_syn_dmyvbb3_period_mmio_read,
+    .write_with_attrs = htp_mtg_syn_dmyvbb3_period_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4, .max_access_size = 4, .unaligned = false,
+        .accepts = htp_accepts,
+    },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps htp_mtg_group_sel_ops = {
+    .read_with_attrs = htp_mtg_group_sel_mmio_read,
+    .write_with_attrs = htp_mtg_group_sel_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4, .max_access_size = 4, .unaligned = false,
+        .accepts = htp_accepts,
+    },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps htp_mtg_group_period_ops = {
+    .read_with_attrs = htp_mtg_group_period_mmio_read,
+    .write_with_attrs = htp_mtg_group_period_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4, .max_access_size = 4, .unaligned = false,
+        .accepts = htp_accepts,
+    },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps htp_mtg_lnzcv_sel_ops = {
+    .read_with_attrs = htp_mtg_lnzcv_sel_mmio_read,
+    .write_with_attrs = htp_mtg_lnzcv_sel_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4, .max_access_size = 4, .unaligned = false,
+        .accepts = htp_accepts,
+    },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps htp_mtg_lnzcv_period_ops = {
+    .read_with_attrs = htp_mtg_lnzcv_period_mmio_read,
+    .write_with_attrs = htp_mtg_lnzcv_period_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4, .max_access_size = 4, .unaligned = false,
+        .accepts = htp_accepts,
+    },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps htp_mtg_zpd_sel_ops = {
+    .read_with_attrs = htp_mtg_zpd_sel_mmio_read,
+    .write_with_attrs = htp_mtg_zpd_sel_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4, .max_access_size = 4, .unaligned = false,
+        .accepts = htp_accepts,
+    },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps htp_mtg_zpd_period_ops = {
+    .read_with_attrs = htp_mtg_zpd_period_mmio_read,
+    .write_with_attrs = htp_mtg_zpd_period_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4, .max_access_size = 4, .unaligned = false,
+        .accepts = htp_accepts,
+    },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps htp_bit_table_ops = {
+    .read_with_attrs = htp_bit_table_mmio_read,
+    .write_with_attrs = htp_bit_table_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 4, .max_access_size = 4, .unaligned = false,
+        .accepts = htp_accepts,
+    },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps htp_vph_pnl_sel_ops = {
+    .read_with_attrs = htp_vph_pnl_sel_mmio_read,
+    .write_with_attrs = htp_vph_pnl_sel_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 4, .max_access_size = 4, .unaligned = false, .accepts = htp_accepts },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+static const MemoryRegionOps htp_vph_pnl_period_ops = {
+    .read_with_attrs = htp_vph_pnl_period_mmio_read,
+    .write_with_attrs = htp_vph_pnl_period_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 4, .max_access_size = 4, .unaligned = false, .accepts = htp_accepts },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+static const MemoryRegionOps htp_dmyvbb1_sel_ops = {
+    .read_with_attrs = htp_dmyvbb1_sel_mmio_read,
+    .write_with_attrs = htp_dmyvbb1_sel_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 4, .max_access_size = 4, .unaligned = false, .accepts = htp_accepts },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+static const MemoryRegionOps htp_dmyvbb1_period_ops = {
+    .read_with_attrs = htp_dmyvbb1_period_mmio_read,
+    .write_with_attrs = htp_dmyvbb1_period_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 4, .max_access_size = 4, .unaligned = false, .accepts = htp_accepts },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+static const MemoryRegionOps htp_fcs_sel_ops = {
+    .read_with_attrs = htp_fcs_sel_mmio_read,
+    .write_with_attrs = htp_fcs_sel_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 4, .max_access_size = 4, .unaligned = false, .accepts = htp_accepts },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+static const MemoryRegionOps htp_fcs_period_ops = {
+    .read_with_attrs = htp_fcs_period_mmio_read,
+    .write_with_attrs = htp_fcs_period_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 4, .max_access_size = 4, .unaligned = false, .accepts = htp_accepts },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+static const MemoryRegionOps htp_fcs_5000_ops = {
+    .read_with_attrs = htp_fcs_5000_mmio_read,
+    .write_with_attrs = htp_fcs_5000_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 4, .max_access_size = 4, .unaligned = false, .accepts = htp_accepts },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+static void htp_device_reset(DeviceState *dev)
+{
+    CpHtpState *s = CP_HTP(dev);
+
+    (void)cp_htp_init(&s->state);
+    s->logged = 0;
+}
+
+static void htp_realize(DeviceState *dev, Error **errp)
+{
+    CpHtpState *s = CP_HTP(dev);
+
+    (void)errp;
+    htp_device_reset(dev);
+    memory_region_init_io(&s->regs, OBJECT(dev), &htp_ops, s,
+                          TYPE_CP_HTP, CP_HTP_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs);
+    memory_region_init_io(&s->regs_dd4, OBJECT(dev), &htp_dd4_ops, s,
+                          TYPE_CP_HTP "-dd4", CP_HTP_DD4_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_dd4);
+    memory_region_init_io(&s->regs_8038, OBJECT(dev), &htp_8038_ops, s,
+                          TYPE_CP_HTP "-frcrtg2", CP_HTP_8038_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_8038);
+    memory_region_init_io(&s->regs_mtg_sel, OBJECT(dev), &htp_mtg_sel_ops, s,
+                          TYPE_CP_HTP "-mtg-sel", CP_HTP_MTG_SEL_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_mtg_sel);
+    memory_region_init_io(&s->regs_mtg_ref_det, OBJECT(dev), &htp_mtg_ref_det_ops, s,
+                          TYPE_CP_HTP "-mtg-ref-det", CP_HTP_MTG_REF_DET_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_mtg_ref_det);
+    memory_region_init_io(&s->regs_mtg_cdc_recv_sel, OBJECT(dev),
+                          &htp_mtg_cdc_recv_sel_ops, s,
+                          TYPE_CP_HTP "-mtg-cdc-recv-sel",
+                          CP_HTP_MTG_CDC_RECV_SEL_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_mtg_cdc_recv_sel);
+    memory_region_init_io(&s->regs_mtg_syn_recv_period, OBJECT(dev),
+                          &htp_mtg_syn_recv_period_ops, s,
+                          TYPE_CP_HTP "-mtg-syn-recv-period",
+                          CP_HTP_MTG_SYN_RECV_PERIOD_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_mtg_syn_recv_period);
+    memory_region_init_io(&s->regs_mtg_syn_async_0, OBJECT(dev),
+                          &htp_mtg_syn_async_0_ops, s,
+                          TYPE_CP_HTP "-mtg-syn-async-0",
+                          CP_HTP_MTG_SYN_ASYNC_0_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_mtg_syn_async_0);
+    memory_region_init_io(&s->regs_mtg_cdc_abb_sel, OBJECT(dev),
+                          &htp_mtg_cdc_abb_sel_ops, s,
+                          TYPE_CP_HTP "-mtg-cdc-abb-sel",
+                          CP_HTP_MTG_CDC_ABB_SEL_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_mtg_cdc_abb_sel);
+    memory_region_init_io(&s->regs_mtg_syn_abb_period, OBJECT(dev),
+                          &htp_mtg_syn_abb_period_ops, s,
+                          TYPE_CP_HTP "-mtg-syn-abb-period",
+                          CP_HTP_MTG_SYN_ABB_PERIOD_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_mtg_syn_abb_period);
+    memory_region_init_io(&s->regs_mtg_cdc_dmyvbb0_sel, OBJECT(dev),
+                          &htp_mtg_cdc_dmyvbb0_sel_ops, s,
+                          TYPE_CP_HTP "-mtg-cdc-dmyvbb0-sel",
+                          CP_HTP_MTG_CDC_DMYVBB0_SEL_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_mtg_cdc_dmyvbb0_sel);
+    memory_region_init_io(&s->regs_mtg_syn_dmyvbb0_period, OBJECT(dev),
+                          &htp_mtg_syn_dmyvbb0_period_ops, s,
+                          TYPE_CP_HTP "-mtg-syn-dmyvbb0-period",
+                          CP_HTP_MTG_SYN_DMYVBB0_PERIOD_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_mtg_syn_dmyvbb0_period);
+    memory_region_init_io(&s->regs_mtg_cdc_reglt1_sel, OBJECT(dev),
+                          &htp_mtg_cdc_reglt1_sel_ops, s,
+                          TYPE_CP_HTP "-mtg-cdc-reglt1-sel",
+                          CP_HTP_MTG_CDC_REGLT1_SEL_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_mtg_cdc_reglt1_sel);
+    /* Append index13; all earlier HTP MMIO indices retain their meanings. */
+    memory_region_init_io(&s->regs_mtg_syn_reglt1_period, OBJECT(dev),
+                          &htp_mtg_syn_reglt1_period_ops, s,
+                          TYPE_CP_HTP "-mtg-syn-reglt1-period",
+                          CP_HTP_MTG_SYN_REGLT1_PERIOD_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_mtg_syn_reglt1_period);
+    /* Append index14/index15; all earlier HTP MMIO indices retain their meanings. */
+    memory_region_init_io(&s->regs_mtg_syn_finv_0, OBJECT(dev),
+                          &htp_mtg_syn_finv_0_ops, s,
+                          TYPE_CP_HTP "-mtg-syn-finv-0",
+                          CP_HTP_MTG_SYN_FINV_0_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_mtg_syn_finv_0);
+    memory_region_init_io(&s->regs_mtg_syn_aud_window, OBJECT(dev),
+                          &htp_mtg_syn_aud_window_ops, s,
+                          TYPE_CP_HTP "-mtg-syn-aud-window",
+                          CP_HTP_MTG_SYN_AUD_WINDOW_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_mtg_syn_aud_window);
+    /* Append index16/index17; all earlier HTP MMIO indices retain their meanings. */
+    memory_region_init_io(&s->regs_mtg_cdc_dmyvbb3_sel, OBJECT(dev),
+                          &htp_mtg_cdc_dmyvbb3_sel_ops, s,
+                          TYPE_CP_HTP "-mtg-cdc-dmyvbb3-sel",
+                          CP_HTP_MTG_CDC_DMYVBB3_SEL_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_mtg_cdc_dmyvbb3_sel);
+    memory_region_init_io(&s->regs_mtg_syn_dmyvbb3_period, OBJECT(dev),
+                          &htp_mtg_syn_dmyvbb3_period_ops, s,
+                          TYPE_CP_HTP "-mtg-syn-dmyvbb3-period",
+                          CP_HTP_MTG_SYN_DMYVBB3_PERIOD_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_mtg_syn_dmyvbb3_period);
+    /* Append index18/index19; all earlier HTP MMIO indices retain their meanings. */
+    memory_region_init_io(&s->regs_mtg_group_sel, OBJECT(dev),
+                          &htp_mtg_group_sel_ops, s,
+                          TYPE_CP_HTP "-mtg-group-sel",
+                          CP_HTP_MTG_GROUP_SEL_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_mtg_group_sel);
+    memory_region_init_io(&s->regs_mtg_group_period, OBJECT(dev),
+                          &htp_mtg_group_period_ops, s,
+                          TYPE_CP_HTP "-mtg-group-period",
+                          CP_HTP_MTG_GROUP_PERIOD_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_mtg_group_period);
+    /* Append index20..index23; all earlier HTP MMIO indices retain their meanings. */
+    memory_region_init_io(&s->regs_mtg_lnzcv_sel, OBJECT(dev),
+                          &htp_mtg_lnzcv_sel_ops, s,
+                          TYPE_CP_HTP "-mtg-lnzcv-sel",
+                          CP_HTP_MTG_LNZCV_SEL_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_mtg_lnzcv_sel);
+    memory_region_init_io(&s->regs_mtg_zpd_sel, OBJECT(dev),
+                          &htp_mtg_zpd_sel_ops, s,
+                          TYPE_CP_HTP "-mtg-zpd-sel",
+                          CP_HTP_MTG_ZPD_SEL_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_mtg_zpd_sel);
+    memory_region_init_io(&s->regs_mtg_lnzcv_period, OBJECT(dev),
+                          &htp_mtg_lnzcv_period_ops, s,
+                          TYPE_CP_HTP "-mtg-lnzcv-period",
+                          CP_HTP_MTG_LNZCV_PERIOD_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_mtg_lnzcv_period);
+    memory_region_init_io(&s->regs_mtg_zpd_period, OBJECT(dev),
+                          &htp_mtg_zpd_period_ops, s,
+                          TYPE_CP_HTP "-mtg-zpd-period",
+                          CP_HTP_MTG_ZPD_PERIOD_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_mtg_zpd_period);
+    /* Append index24; all earlier HTP MMIO indices retain their meanings. */
+    memory_region_init_io(&s->regs_bit_table, OBJECT(dev),
+                          &htp_bit_table_ops, s,
+                          TYPE_CP_HTP "-bit-table",
+                          CP_HTP_BIT_TABLE_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_bit_table);
+    /* Append index25..index31; all earlier HTP MMIO indices retain their meanings. */
+    memory_region_init_io(&s->regs_vph_pnl_sel, OBJECT(dev),
+                          &htp_vph_pnl_sel_ops, s,
+                          TYPE_CP_HTP "-vph-pnl-sel",
+                          CP_HTP_VPH_PNL_SEL_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_vph_pnl_sel);
+    memory_region_init_io(&s->regs_vph_pnl_period, OBJECT(dev),
+                          &htp_vph_pnl_period_ops, s,
+                          TYPE_CP_HTP "-vph-pnl-period",
+                          CP_HTP_VPH_PNL_PERIOD_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_vph_pnl_period);
+    memory_region_init_io(&s->regs_dmyvbb1_sel, OBJECT(dev),
+                          &htp_dmyvbb1_sel_ops, s,
+                          TYPE_CP_HTP "-dmyvbb1-sel",
+                          CP_HTP_DMYVBB1_SEL_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_dmyvbb1_sel);
+    memory_region_init_io(&s->regs_dmyvbb1_period, OBJECT(dev),
+                          &htp_dmyvbb1_period_ops, s,
+                          TYPE_CP_HTP "-dmyvbb1-period",
+                          CP_HTP_DMYVBB1_PERIOD_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_dmyvbb1_period);
+    memory_region_init_io(&s->regs_fcs_sel, OBJECT(dev),
+                          &htp_fcs_sel_ops, s,
+                          TYPE_CP_HTP "-fcs-sel",
+                          CP_HTP_FCS_SEL_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_fcs_sel);
+    memory_region_init_io(&s->regs_fcs_period, OBJECT(dev),
+                          &htp_fcs_period_ops, s,
+                          TYPE_CP_HTP "-fcs-period",
+                          CP_HTP_FCS_PERIOD_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_fcs_period);
+    memory_region_init_io(&s->regs_fcs_5000, OBJECT(dev),
+                          &htp_fcs_5000_ops, s,
+                          TYPE_CP_HTP "-fcs-5000",
+                          CP_HTP_FCS_5000_WINDOW_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs_fcs_5000);
+}
+
+/* r69: companion sysbus device for HTP words that are not adjacent to any of the 32
+ * windows of the main device (QDEV_MAX_MMIO is 32). It owns no register state and no
+ * log: every access is forwarded to the main device's core dispatch, so the shared
+ * register state and the CP_HTP log counter exist exactly once. */
+#define TYPE_CP_HTP_EXT "a7c2-cp-htp-ext"
+#define CP_HTP_EXT_SLOTS 8u
+OBJECT_DECLARE_SIMPLE_TYPE(CpHtpExtState, CP_HTP_EXT)
+struct CpHtpExtSlot {
+    CpHtpExtState *ext;
+    hwaddr core_offset;
+};
+struct CpHtpExtState {
+    SysBusDevice parent_obj;
+    CpHtpState *htp;
+    struct CpHtpExtSlot slot[CP_HTP_EXT_SLOTS];
+    MemoryRegion regs[CP_HTP_EXT_SLOTS];
+};
+static const struct { hwaddr core_offset; hwaddr size; } htp_ext_windows[CP_HTP_EXT_SLOTS] = {
+    { CP_HTP_VFC_CONTROL_OFFSET, CP_HTP_VFC_WINDOW_SIZE },
+    /* r79: opaque selector-102 words (#662/#663), one 4-byte window each; the main device keeps its 32 regions. */
+    { CP_HTP_WORD_0610_OFFSET, CP_HTP_WORD_0610_WINDOW_SIZE },
+    { CP_HTP_WORD_0E10_OFFSET, CP_HTP_WORD_0E10_WINDOW_SIZE },
+    /* r80: selector-103/104 words; each is a separate 4-byte window, never a range extension. */
+    { CP_HTP_WORD_0620_OFFSET, CP_HTP_WORD_0620_WINDOW_SIZE },
+    { CP_HTP_WORD_0630_OFFSET, CP_HTP_WORD_0630_WINDOW_SIZE },
+    { CP_HTP_WORD_0E20_OFFSET, CP_HTP_WORD_0E20_WINDOW_SIZE },
+    { CP_HTP_WORD_0E30_OFFSET, CP_HTP_WORD_0E30_WINDOW_SIZE },
+};
+static MemTxResult htp_ext_mmio_read(void *opaque, hwaddr offset, uint64_t *value,
+                                     unsigned size, MemTxAttrs attrs)
+{
+    struct CpHtpExtSlot *slot = opaque;
+    return htp_mmio_read(slot->ext->htp, offset + slot->core_offset, value, size, attrs);
+}
+static MemTxResult htp_ext_mmio_write(void *opaque, hwaddr offset, uint64_t value,
+                                      unsigned size, MemTxAttrs attrs)
+{
+    struct CpHtpExtSlot *slot = opaque;
+    return htp_mmio_write(slot->ext->htp, offset + slot->core_offset, value, size, attrs);
+}
+static const MemoryRegionOps htp_ext_ops = {
+    .read_with_attrs = htp_ext_mmio_read,
+    .write_with_attrs = htp_ext_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 4, .max_access_size = 4, .unaligned = false, .accepts = htp_accepts },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+static void htp_ext_instance_init(Object *obj)
+{
+    CpHtpExtState *s = CP_HTP_EXT(obj);
+    /* explicit link to the main device: shared state is referenced, never copied */
+    object_property_add_link(obj, "htp", TYPE_CP_HTP, (Object **)&s->htp,
+                           object_property_allow_set_link, 0);
+}
+static void htp_ext_realize(DeviceState *dev, Error **errp)
+{
+    CpHtpExtState *s = CP_HTP_EXT(dev);
+    unsigned i;
+    if (s->htp == NULL) {
+        error_setg(errp, "%s requires the htp link", TYPE_CP_HTP_EXT);
+        return;
+    }
+    for (i = 0; i < CP_HTP_EXT_SLOTS && htp_ext_windows[i].size != 0; i++) {
+        s->slot[i].ext = s;
+        s->slot[i].core_offset = htp_ext_windows[i].core_offset;
+        memory_region_init_io(&s->regs[i], OBJECT(s), &htp_ext_ops, &s->slot[i],
+                              TYPE_CP_HTP_EXT, htp_ext_windows[i].size);
+        sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs[i]);
+    }
+}
+static void htp_ext_class_init(ObjectClass *klass, const void *data)
+{
+    DeviceClass *dc = DEVICE_CLASS(klass);
+    dc->realize = htp_ext_realize;
+    dc->desc = "Companion windows for non-adjacent CP HTP words (state lives in a7c2-cp-htp)";
+}
+static const TypeInfo htp_ext_type = {
+    .name = TYPE_CP_HTP_EXT,
+    .parent = TYPE_SYS_BUS_DEVICE,
+    .instance_size = sizeof(CpHtpExtState),
+    .instance_init = htp_ext_instance_init,
+    .class_init = htp_ext_class_init,
+};
+
+static const VMStateDescription htp_vmstate = {
+    .name = TYPE_CP_HTP,
+    .unmigratable = true,
+};
+
+static void htp_class_init(ObjectClass *klass, const void *data)
+{
+    DeviceClass *dc = DEVICE_CLASS(klass);
+
+    (void)data;
+    dc->realize = htp_realize;
+    dc->vmsd = &htp_vmstate;
+    device_class_set_legacy_reset(dc, htp_device_reset);
+    dc->desc = "Observed CP HTP words and bounded configuration registers";
+}
+
+/* shortcut: migration is undefined; implement it before restoring RAM snapshots. */
+static const TypeInfo htp_type = {
+    .name = TYPE_CP_HTP,
+    .parent = TYPE_SYS_BUS_DEVICE,
+    .instance_size = sizeof(CpHtpState),
+    .class_init = htp_class_init,
+};
+
+static void htp_register_types(void)
+{
+    type_register_static(&htp_type);
+    type_register_static(&htp_ext_type);
+}
+type_init(htp_register_types)

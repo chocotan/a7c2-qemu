@@ -8,7 +8,9 @@
  *
  * Covers: invalid profiles, failed init keeps state, all-zero virtual
  * reset, full 32-bit DATA writes on every mapped group, SET/CLR OR/AND~
- * semantics, write-only SET/CLR (reads reject), unknown/unaligned/past-
+ * semantics, ch0/ch7/ch21/ch32/ch34/ch35 shared reads, five independent PLL words,
+ * the plain SCU+0x124 PLL word 9 (r61: write 0x11, read back, no status bit),
+ * read-only/delayed/cancellable PLL lock, unknown/unaligned/past-
  * range offsets reject for read+write with sentinel *out and untouched
  * state, SRST group 4 (0x340/0x344/0x348) and 0x3a0 WDT_MISC rejection
  * with the watchdog-owned latch untouched, the original CP I2C0 bring-up
@@ -70,12 +72,20 @@ static void test_failed_init_keeps_state(void)
 static void test_virtual_reset_zero(void)
 {
     struct cp_scu s;
-    int i;
+    unsigned i;
 
     CHECK(cp_scu_init(&s, CP_SCU_PROFILE) == 0);
     /* Declared virtual reset = all zero; NOT the Sony physical reset. */
     for (i = 0; i < 9; i++) {
         CHECK(s.clock[i] == 0u);
+    }
+    CHECK(s.clock21 == 0u);
+    CHECK(s.clock32 == 0u);
+    CHECK(s.clock34 == 0u);
+    CHECK(s.clock35 == 0u);
+    for (i = 0; i < CP_SCU_PLL_WORDS; i++) {
+        CHECK(s.pll[i].control == 0u && s.pll[i].generation == 0u);
+        CHECK(!s.pll[i].pending && !s.pll[i].locked);
     }
     for (i = 0; i < 6; i++) {
         CHECK(s.reset[i] == 0u);
@@ -166,6 +176,336 @@ static void test_i2c0_evidence_sequence(void)
     CHECK(cp_scu_read(&s, 0x350u, &v) == 0 && v == 0u);
 }
 
+static void test_clock0_original_sequence(void)
+{
+    struct cp_scu s;
+    uint32_t v = 0xfeedfaceu;
+
+    CHECK(cp_scu_init(&s, CP_SCU_PROFILE) == 0);
+    /* Fresh r16: CLR 0x100 then read the still-zero shared DATA latch. */
+    CHECK(cp_scu_write(&s, 0x08u, 0x100u) == 0);
+    CHECK(cp_scu_read(&s, 0x08u, &v) == 0 && v == 0u);
+    CHECK(cp_scu_write(&s, 0x00u, 0x10u) == 0);
+    CHECK(cp_scu_write(&s, 0x04u, 0x20u) == 0);
+    CHECK(cp_scu_read(&s, 0x04u, &v) == 0 && v == 0x30u);
+    CHECK(cp_scu_write(&s, 0x08u, 0x10u) == 0);
+    CHECK(cp_scu_read(&s, 0x08u, &v) == 0 && v == 0x20u);
+    CHECK(cp_scu_read(&s, 0x00u, &v) == 0 && v == 0x20u);
+    /* Ch1 and other unobserved companion reads remain unimplemented. */
+    v = 0xfeedfaceu;
+    CHECK(cp_scu_read(&s, 0x14u, &v) == -1 && v == 0xfeedfaceu);
+    CHECK(cp_scu_read(&s, 0x18u, &v) == -1 && v == 0xfeedfaceu);
+    CHECK(cp_scu_read(&s, 0x24u, &v) == -1 && v == 0xfeedfaceu);
+    CHECK(cp_scu_read(&s, 0x28u, &v) == -1 && v == 0xfeedfaceu);
+    CHECK(cp_scu_read(&s, 0x0cu, &v) == -1 && v == 0xfeedfaceu);
+}
+
+static void test_clock7_original_sequence(void)
+{
+    struct cp_scu s;
+    uint32_t v = 0xfeedfaceu;
+
+    CHECK(cp_scu_init(&s, CP_SCU_PROFILE) == 0);
+    /* Fresh r14: CLR 0x400000 then read the still-zero shared DATA latch. */
+    CHECK(cp_scu_write(&s, 0x78u, 0x400000u) == 0);
+    CHECK(cp_scu_read(&s, 0x78u, &v) == 0 && v == 0u);
+    CHECK(cp_scu_write(&s, 0x70u, 0x10u) == 0);
+    CHECK(cp_scu_write(&s, 0x74u, 0x20u) == 0);
+    CHECK(cp_scu_read(&s, 0x74u, &v) == 0 && v == 0x30u);
+    CHECK(cp_scu_write(&s, 0x78u, 0x10u) == 0);
+    CHECK(cp_scu_read(&s, 0x78u, &v) == 0 && v == 0x20u);
+    CHECK(cp_scu_read(&s, 0x70u, &v) == 0 && v == 0x20u);
+    /* Neighboring base-channel companion reads remain unimplemented. */
+    v = 0xfeedfaceu;
+    CHECK(cp_scu_read(&s, 0x64u, &v) == -1 && v == 0xfeedfaceu);
+    CHECK(cp_scu_read(&s, 0x68u, &v) == -1 && v == 0xfeedfaceu);
+    CHECK(cp_scu_read(&s, 0x84u, &v) == -1 && v == 0xfeedfaceu);
+    CHECK(cp_scu_read(&s, 0x88u, &v) == -1 && v == 0xfeedfaceu);
+    CHECK(cp_scu_read(&s, 0x7cu, &v) == -1 && v == 0xfeedfaceu);
+}
+
+static void test_clock35_original_sequence(void)
+{
+    struct cp_scu s;
+    uint32_t v = 0xfeedfaceu;
+
+    CHECK(cp_scu_init(&s, CP_SCU_PROFILE) == 0);
+    /* USER_TSK_INIT2: original SET and CLR writes are both read back. */
+    CHECK(cp_scu_write(&s, 0x234u, 0u) == 0);
+    CHECK(cp_scu_read(&s, 0x234u, &v) == 0 && v == 0u);
+    CHECK(cp_scu_write(&s, 0x238u, 0x30000u) == 0);
+    CHECK(cp_scu_read(&s, 0x238u, &v) == 0 && v == 0u);
+    /* SET and CLR retain independent OR/AND~ semantics on the same latch. */
+    CHECK(cp_scu_write(&s, 0x230u, 0x10u) == 0);
+    CHECK(cp_scu_write(&s, 0x234u, 0x20u) == 0);
+    CHECK(cp_scu_read(&s, 0x234u, &v) == 0 && v == 0x30u);
+    CHECK(cp_scu_write(&s, 0x238u, 0x10u) == 0);
+    CHECK(cp_scu_read(&s, 0x230u, &v) == 0 && v == 0x20u);
+    CHECK(cp_scu_read(&s, 0x238u, &v) == 0 && v == 0x20u);
+    CHECK(cp_scu_write(&s, 0x234u, 0x08u) == 0);
+    CHECK(cp_scu_read(&s, 0x238u, &v) == 0 && v == 0x28u);
+    CHECK(cp_scu_write(&s, 0x238u, 0x20u) == 0);
+    CHECK(cp_scu_read(&s, 0x234u, &v) == 0 && v == 0x08u);
+    /* Adjacent unobserved clock groups remain unmapped (ch30, ch33, ch36). */
+    CHECK(cp_scu_write(&s, 0x1e0u, 1u) == -1);
+    CHECK(cp_scu_write(&s, 0x210u, 1u) == -1);
+    CHECK(cp_scu_write(&s, 0x240u, 1u) == -1);
+}
+
+static void test_clock34_original_sequence(void)
+{
+    struct cp_scu s;
+    uint32_t v = 0xfeedfaceu;
+
+    CHECK(cp_scu_init(&s, CP_SCU_PROFILE) == 0);
+    /* r60: the bit20 setter b742b2 with r0 = 0 writes SET 0 and reads it back,
+     * then writes CLR 0x100000 and reads that back (b716b0/b716cc). */
+    CHECK(cp_scu_write(&s, 0x224u, 0u) == 0);
+    CHECK(cp_scu_read(&s, 0x224u, &v) == 0 && v == 0u);
+    CHECK(cp_scu_write(&s, 0x228u, 0x100000u) == 0);
+    CHECK(cp_scu_read(&s, 0x228u, &v) == 0 && v == 0u);
+    /* DATA/SET/CLR share one latch with the same OR/AND~ semantics as ch35. */
+    CHECK(cp_scu_write(&s, 0x220u, 0x10u) == 0);
+    CHECK(cp_scu_write(&s, 0x224u, 0x20u) == 0);
+    CHECK(cp_scu_read(&s, 0x224u, &v) == 0 && v == 0x30u);
+    CHECK(cp_scu_write(&s, 0x228u, 0x10u) == 0);
+    CHECK(cp_scu_read(&s, 0x220u, &v) == 0 && v == 0x20u);
+    CHECK(cp_scu_read(&s, 0x228u, &v) == 0 && v == 0x20u);
+    CHECK(cp_scu_write(&s, 0x224u, 0x100000u) == 0);
+    CHECK(cp_scu_read(&s, 0x228u, &v) == 0 && v == 0x100020u);
+    /* ch34 is independent from its mapped neighbour ch35. */
+    CHECK(cp_scu_read(&s, 0x230u, &v) == 0 && v == 0u);
+    /* Unknown sub-offset and unaligned words of ch34 still reject. */
+    v = 0xfeedfaceu;
+    CHECK(cp_scu_read(&s, 0x22cu, &v) == -1);
+    CHECK(v == 0xfeedfaceu);
+    CHECK(cp_scu_write(&s, 0x22cu, 1u) == -1);
+    CHECK(cp_scu_write(&s, 0x221u, 1u) == -1);
+}
+
+static void test_clock21_original_sequence(void)
+{
+    struct cp_scu s;
+    uint32_t v = 0xfeedfaceu;
+
+    CHECK(cp_scu_init(&s, CP_SCU_PROFILE) == 0);
+    /* Fresh r11 reached a ch21 DATA read; SET/CLR use synthetic patterns. */
+    CHECK(cp_scu_read(&s, 0x150u, &v) == 0 && v == 0u);
+    CHECK(cp_scu_write(&s, 0x150u, 0x55u) == 0);
+    CHECK(cp_scu_write(&s, 0x154u, 0x0au) == 0);
+    CHECK(cp_scu_read(&s, 0x154u, &v) == 0 && v == 0x5fu);
+    CHECK(cp_scu_write(&s, 0x158u, 0x05u) == 0);
+    CHECK(cp_scu_read(&s, 0x158u, &v) == 0 && v == 0x5au);
+    CHECK(cp_scu_read(&s, 0x150u, &v) == 0 && v == 0x5au);
+    /* Adjacent unobserved ch20/ch22 remain unmapped. */
+    CHECK(cp_scu_write(&s, 0x140u, 1u) == -1);
+    CHECK(cp_scu_write(&s, 0x160u, 1u) == -1);
+}
+
+static uint64_t pll_on(struct cp_scu *s, unsigned index, uint32_t config)
+{
+    uint32_t offset = CP_SCU_PLL_BASE + 4u * index;
+
+    CHECK(cp_scu_write(s, offset, config) == 0);
+    CHECK(cp_scu_write(s, offset, config | CP_SCU_PLL_PREPARE) == 0);
+    CHECK(cp_scu_write(s, offset,
+                       config | CP_SCU_PLL_PREPARE | CP_SCU_PLL_ON) == 0);
+    return s->pll[index].generation;
+}
+
+static void test_pll_lock_sequence(void)
+{
+    struct cp_scu s;
+    uint32_t v = 0xfeedfaceu;
+    uint32_t config = 0x16b00u;
+    uint64_t generation;
+
+    CHECK(cp_scu_init(&s, CP_SCU_PROFILE) == 0);
+    /* LOCK is status, not a guest-writable ready input. */
+    CHECK(cp_scu_write(&s, 0x100u, CP_SCU_PLL_LOCK) == 0);
+    CHECK(cp_scu_read(&s, 0x100u, &v) == 0 && v == 0u);
+    CHECK(cp_scu_pll_complete(&s, 0, s.pll[0].generation) == 0);
+    /* ON alone, and ON+PREPARE without the original two-step sequence, fail. */
+    CHECK(cp_scu_write(&s, 0x100u, CP_SCU_PLL_ON) == 0);
+    CHECK(cp_scu_pll_complete(&s, 0, s.pll[0].generation) == 0);
+    CHECK(cp_scu_read(&s, 0x100u, &v) == 0 && v == CP_SCU_PLL_ON);
+    CHECK(cp_scu_write(&s, 0x100u, CP_SCU_PLL_ON | CP_SCU_PLL_PREPARE) == 0);
+    CHECK(cp_scu_pll_complete(&s, 0, s.pll[0].generation) == 0);
+    CHECK(!s.pll[0].pending && !s.pll[0].locked);
+
+    generation = pll_on(&s, 0, config);
+    CHECK(s.pll[0].pending && !s.pll[0].locked);
+    CHECK(cp_scu_read(&s, 0x100u, &v) == 0 && v == 0x18016b00u);
+    CHECK(cp_scu_pll_complete(&s, 0, generation - 1u) == 0);
+    CHECK(cp_scu_read(&s, 0x100u, &v) == 0 && v == 0x18016b00u);
+    CHECK(cp_scu_pll_complete(&s, 0, generation) == 1);
+    CHECK(cp_scu_read(&s, 0x100u, &v) == 0 && v == 0x19016b00u);
+    /* RMW of an already-visible LOCK preserves it; the write did not create it. */
+    CHECK(cp_scu_write(&s, 0x100u, 0x19016b00u) == 0);
+    CHECK(cp_scu_read(&s, 0x100u, &v) == 0 && v == 0x19016b00u);
+    CHECK(cp_scu_write(&s, 0x100u, config | CP_SCU_PLL_PREPARE) == 0);
+    CHECK(cp_scu_read(&s, 0x100u, &v) == 0 && v == 0x10016b00u);
+    CHECK(cp_scu_pll_complete(&s, 0, generation) == 0);
+}
+
+static void test_pll_pending_cancel(void)
+{
+    struct cp_scu s;
+    uint32_t v;
+    uint64_t generation;
+
+    CHECK(cp_scu_init(&s, CP_SCU_PROFILE) == 0);
+    generation = pll_on(&s, 0, 0x16b00u);
+    CHECK(cp_scu_write(&s, 0x100u, 0x10016b00u) == 0);
+    CHECK(!s.pll[0].pending && !s.pll[0].locked);
+    CHECK(cp_scu_pll_complete(&s, 0, generation) == 0);
+    CHECK(cp_scu_read(&s, 0x100u, &v) == 0 && v == 0x10016b00u);
+
+    generation = pll_on(&s, 0, 0x16b00u);
+    CHECK(s.pll[0].pending);
+    CHECK(cp_scu_write(&s, 0x100u, 0x18016a00u) == 0);
+    CHECK(!s.pll[0].pending && !s.pll[0].locked);
+    CHECK(cp_scu_pll_complete(&s, 0, generation) == 0);
+    CHECK(cp_scu_read(&s, 0x100u, &v) == 0 && v == 0x18016a00u);
+    /* Reconfiguration alone does not silently manufacture a later lock. */
+    CHECK(cp_scu_pll_complete(&s, 0, s.pll[0].generation) == 0);
+}
+
+static void test_pll_family_independent(void)
+{
+    struct cp_scu s;
+    uint64_t generations[CP_SCU_PLL_WORDS];
+    uint32_t v;
+    unsigned i;
+
+    CHECK(cp_scu_init(&s, CP_SCU_PROFILE) == 0);
+    for (i = 0; i < CP_SCU_PLL_WORDS; i++) {
+        generations[i] = pll_on(&s, i, 0x2000u + 4u * i);
+        CHECK(s.pll[i].pending && !s.pll[i].locked);
+    }
+    CHECK(cp_scu_write(&s, 0x104u, 0x10002004u) == 0);
+    CHECK(cp_scu_pll_complete(&s, 2, generations[2]) == 1);
+    for (i = 0; i < CP_SCU_PLL_WORDS; i++) {
+        uint32_t expected = 0x2000u + 4u * i;
+        if (i != 1) expected |= CP_SCU_PLL_PREPARE | CP_SCU_PLL_ON;
+        else expected |= CP_SCU_PLL_PREPARE;
+        if (i == 2) expected |= CP_SCU_PLL_LOCK;
+        CHECK(cp_scu_read(&s, CP_SCU_PLL_BASE + 4u * i, &v) == 0 &&
+              v == expected);
+    }
+    CHECK(cp_scu_pll_complete(&s, 1, generations[1]) == 0);
+    for (i = 0; i < CP_SCU_PLL_WORDS; i++) {
+        if (i == 1 || i == 2) continue;
+        CHECK(cp_scu_pll_complete(&s, i, generations[i]) == 1);
+        CHECK(s.pll[i].locked && !s.pll[i].pending);
+    }
+    CHECK(cp_scu_pll_complete(NULL, 0, 0) == -1);
+    CHECK(cp_scu_pll_complete(&s, CP_SCU_PLL_WORDS, 0) == -1);
+}
+
+static void test_pll_word9(void)
+{
+    struct cp_scu s;
+    uint32_t v = 0xfeedfaceu;
+    unsigned i;
+
+    CHECK(cp_scu_init(&s, CP_SCU_PROFILE) == 0);
+    CHECK(s.pll_word9 == 0u);
+    /* r61: 0xb715f6 writes 0x11 and the accessor reads the word back; plain storage. */
+    CHECK(cp_scu_write(&s, 0x124u, 0x11u) == 0);
+    CHECK(cp_scu_read(&s, 0x124u, &v) == 0 && v == 0x11u);
+    CHECK(cp_scu_write(&s, 0x124u, 1u) == 0);
+    CHECK(cp_scu_write(&s, 0x124u, 0u) == 0);
+    CHECK(cp_scu_read(&s, 0x124u, &v) == 0 && v == 0u);
+    CHECK(cp_scu_write(&s, 0x124u, 0xffffffffu) == 0);
+    CHECK(cp_scu_read(&s, 0x124u, &v) == 0 && v == 0xffffffffu);
+    CHECK(cp_scu_write(&s, 0x124u, 0x11u) == 0);
+    /* No lock/status logic: nothing changes without a write. */
+    CHECK(cp_scu_read(&s, 0x124u, &v) == 0 && v == 0x11u);
+    CHECK(cp_scu_read(&s, 0x124u, &v) == 0 && v == 0x11u);
+    /* The PLL0..4 words and the 0x220 group are independent. */
+    for (i = 0; i < CP_SCU_PLL_WORDS; i++) {
+        CHECK(s.pll[i].control == 0u && !s.pll[i].pending && !s.pll[i].locked);
+    }
+    CHECK(s.clock34 == 0u);
+    CHECK(cp_scu_read(&s, 0x100u, &v) == 0 && v == 0u);
+    /* Neighbours, unaligned and unknown words stay rejected and leave the word alone. */
+    CHECK(cp_scu_write(&s, 0x120u, 0x11u) == -1);
+    CHECK(cp_scu_write(&s, 0x128u, 0x11u) == -1);
+    CHECK(cp_scu_write(&s, 0x11cu, 0x11u) == -1);
+    CHECK(cp_scu_write(&s, 0x125u, 0x11u) == -1);
+    v = 0xfeedfaceu;
+    CHECK(cp_scu_read(&s, 0x120u, &v) == -1 && v == 0xfeedfaceu);
+    CHECK(cp_scu_read(&s, 0x128u, &v) == -1 && v == 0xfeedfaceu);
+    CHECK(cp_scu_read(&s, 0x125u, &v) == -1 && v == 0xfeedfaceu);
+    CHECK(cp_scu_read(&s, 0x124u, &v) == 0 && v == 0x11u);
+    /* Re-init returns it to the declared all-zero virtual reset. */
+    CHECK(cp_scu_init(&s, CP_SCU_PROFILE) == 0);
+    CHECK(s.pll_word9 == 0u);
+}
+
+static void test_clock32_original_sequence(void)
+{
+    struct cp_scu s;
+    uint32_t v = 0xfeedfaceu;
+
+    CHECK(cp_scu_init(&s, CP_SCU_PROFILE) == 0);
+    /* Fresh r9: SET 0xcc10 at 0xb716b8, then the shared latch is read. */
+    CHECK(cp_scu_write(&s, 0x204u, 0xcc10u) == 0);
+    CHECK(cp_scu_read(&s, 0x204u, &v) == 0 && v == 0xcc10u);
+    CHECK(cp_scu_write(&s, 0x208u, 0x10u) == 0);
+    CHECK(cp_scu_read(&s, 0x208u, &v) == 0 && v == 0xcc00u);
+    CHECK(cp_scu_read(&s, 0x200u, &v) == 0 && v == 0xcc00u);
+    CHECK(cp_scu_write(&s, 0x204u, 0x20u) == 0);
+    CHECK(cp_scu_read(&s, 0x208u, &v) == 0 && v == 0xcc20u);
+    CHECK(cp_scu_write(&s, 0x208u, 0xcc00u) == 0);
+    CHECK(cp_scu_read(&s, 0x204u, &v) == 0 && v == 0x20u);
+    /* Adjacent unobserved ch31/ch33 remain unmapped. */
+    CHECK(cp_scu_write(&s, 0x1f0u, 1u) == -1);
+    CHECK(cp_scu_write(&s, 0x210u, 1u) == -1);
+}
+
+static void test_pll3_original_sequence(void)
+{
+    struct cp_scu s;
+    uint32_t v = 0xfeedfaceu;
+
+    CHECK(cp_scu_init(&s, CP_SCU_PROFILE) == 0);
+    /* r12 reached PLL(3) at SCU+0x10c; divider/reset remain virtual. */
+    CHECK(cp_scu_read(&s, 0x10cu, &v) == 0 && v == 0u);
+    CHECK(cp_scu_write(&s, 0x10cu, 0xdeadbeefu) == 0);
+    CHECK(cp_scu_read(&s, 0x10cu, &v) == 0 && v == 0xdeadbeefu);
+    CHECK(cp_scu_write(&s, 0x10du, 1u) == -1);
+    CHECK(cp_scu_write(&s, 0x114u, 1u) == -1);
+    CHECK(cp_scu_read(&s, 0x10cu, &v) == 0 && v == 0xdeadbeefu);
+    CHECK(cp_scu_init(&s, CP_SCU_PROFILE) == 0);
+    CHECK(cp_scu_read(&s, 0x10cu, &v) == 0 && v == 0u);
+}
+
+static void test_pll4_original_sequence(void)
+{
+    struct cp_scu s;
+    uint32_t v = 0xfeedfaceu;
+
+    CHECK(cp_scu_init(&s, CP_SCU_PROFILE) == 0);
+    /* r13 reached PLL(4) at SCU+0x110; it must not alias PLL(3). */
+    CHECK(cp_scu_read(&s, 0x110u, &v) == 0 && v == 0u);
+    CHECK(cp_scu_write(&s, 0x110u, 0x2468ace0u) == 0);
+    CHECK(cp_scu_read(&s, 0x110u, &v) == 0 && v == 0x2468ace0u);
+    CHECK(cp_scu_read(&s, 0x10cu, &v) == 0 && v == 0u);
+    CHECK(cp_scu_write(&s, 0x10cu, 0x13579bdfu) == 0);
+    CHECK(cp_scu_read(&s, 0x110u, &v) == 0 && v == 0x2468ace0u);
+    v = 0xfeedfaceu;
+    CHECK(cp_scu_read(&s, 0x111u, &v) == -1 && v == 0xfeedfaceu);
+    CHECK(cp_scu_write(&s, 0x111u, 1u) == -1);
+    v = 0xfeedfaceu;
+    CHECK(cp_scu_read(&s, 0x114u, &v) == -1 && v == 0xfeedfaceu);
+    CHECK(cp_scu_write(&s, 0x114u, 1u) == -1);
+    CHECK(cp_scu_read(&s, 0x110u, &v) == 0 && v == 0x2468ace0u);
+    CHECK(cp_scu_init(&s, CP_SCU_PROFILE) == 0);
+    CHECK(cp_scu_read(&s, 0x110u, &v) == 0 && v == 0u);
+}
+
 static void test_set_clr_reads_reject(void)
 {
     struct cp_scu s;
@@ -174,6 +514,9 @@ static void test_set_clr_reads_reject(void)
 
     CHECK(cp_scu_init(&s, CP_SCU_PROFILE) == 0);
     for (i = 0; i < 14; i++) {
+        if (mapped_groups[i] == 0x00u || mapped_groups[i] == 0x70u) {
+            continue; /* observed ch0/ch7 companions are covered above */
+        }
         v = 0xfeedfaceu;
         CHECK(cp_scu_read(&s, mapped_groups[i] + 4u, &v) == -1);
         CHECK(v == 0xfeedfaceu); /* *out untouched on failure */
@@ -189,7 +532,8 @@ static const uint32_t bad_rw[] = {
     0x41u, 0x42u,                    /* unaligned clock ch4 */
     0x0cu, 0x1cu, 0x8cu,             /* unknown sub-offset 0xc */
     0x90u, 0x94u, 0x98u,             /* past clock ch8 */
-    0x100u, 0x290u, 0x2f0u,          /* far past clock range */
+    0x0f0u, 0x114u, 0x120u, 0x125u, 0x128u, 0x140u, 0x160u, /* adjacent clock/PLL holes; 0x124 is PLL word 9 */
+    0x1f0u, 0x210u, 0x22cu, 0x240u, 0x290u, 0x2f0u,
     0x301u, 0x305u, 0x349u, 0x351u,  /* unaligned SRST */
     0x30cu, 0x34cu, 0x35cu,          /* unknown sub-offset 0xc in SRST */
     0x340u, 0x344u, 0x348u,          /* SRST ch4: original watchdog */
@@ -272,7 +616,7 @@ static void test_reinit_reset(void)
 {
     struct cp_scu s;
     uint32_t v;
-    int i;
+    unsigned i;
 
     CHECK(cp_scu_init(&s, CP_SCU_PROFILE) == 0);
     CHECK(cp_scu_write(&s, 0x50u, 0xffffffffu) == 0);
@@ -283,6 +627,14 @@ static void test_reinit_reset(void)
     /* back to the declared all-zero virtual reset, incl. reserved ch4 */
     for (i = 0; i < 9; i++) {
         CHECK(s.clock[i] == 0u);
+    }
+    CHECK(s.clock21 == 0u);
+    CHECK(s.clock32 == 0u);
+    CHECK(s.clock34 == 0u);
+    CHECK(s.clock35 == 0u);
+    for (i = 0; i < CP_SCU_PLL_WORDS; i++) {
+        CHECK(s.pll[i].control == 0u && s.pll[i].generation == 0u);
+        CHECK(!s.pll[i].pending && !s.pll[i].locked);
     }
     for (i = 0; i < 6; i++) {
         CHECK(s.reset[i] == 0u);
@@ -329,6 +681,18 @@ int main(void)
     test_direct_32bit_writes_all_groups();
     test_set_clr_semantics();
     test_i2c0_evidence_sequence();
+    test_clock0_original_sequence();
+    test_clock7_original_sequence();
+    test_clock35_original_sequence();
+    test_clock34_original_sequence();
+    test_clock32_original_sequence();
+    test_clock21_original_sequence();
+    test_pll_lock_sequence();
+    test_pll_pending_cancel();
+    test_pll_family_independent();
+    test_pll_word9();
+    test_pll3_original_sequence();
+    test_pll4_original_sequence();
     test_set_clr_reads_reject();
     test_unknown_reject();
     test_watchdog_group_and_wdt_misc_reject();

@@ -19,6 +19,7 @@ import sys
 import time
 import traceback
 from types import ModuleType, SimpleNamespace
+import xml.etree.ElementTree as ET
 
 HERE = Path(__file__).absolute().parent
 PRODUCT = HERE.parent.parent
@@ -32,6 +33,8 @@ TOMCO_SHA = '02b202a9b4fbf7bdcbe93d032bfe475a21859019a3c02d1766ac133a779650d3'
 CP_ADDRESS, TOMCO_ADDRESS, BACKUP_ADDRESS = 0x108000, 0x100000, 0x04000000
 CP_RAM_SIZE = 128 * MIB
 ABORT, RECEIVER = 0x128190, 0x4b3a7c
+DFS_BASE = 0xf1388f48
+DFS_REGISTERS = (('request', 0), ('init', 4), ('trigger', 8), ('target', 12), ('status', 16))
 BREAKPOINTS = {ABORT: 4, RECEIVER: 2}
 PROFILE = 'virtual-native-ap-cp-link-v1'
 CLAIM = 'cp-admission.claim'
@@ -279,18 +282,22 @@ def argv(binary, pair, output, cp, tomco, backup, ram):
 def protocol_classes(records):
     """Load the shipped broker without adding research paths or changing the caller cwd."""
     base = PRODUCT / 'runtime' / 'analysis'
-    name = 'functional_face_source_snapshot'
-    snapshot = ModuleType(name)
-    snapshot.__dict__.update(runpy.run_path(str(base / (name + '.py'))))
-    previous = sys.modules.get(name)
-    sys.modules[name] = snapshot
+    names = ('functional_face_source_snapshot', 'diagnostic_fs_socket_roots',
+             'capture_socket_roots', 'single_ap_sockets')
+    previous = {}
     try:
+        for name in names:
+            module = ModuleType(name)
+            module.__dict__.update(runpy.run_path(str(base / (name + '.py'))))
+            previous[name] = sys.modules.get(name)
+            sys.modules[name] = module
         broker = runpy.run_path(str(base / 'functional_camera_broker.py'))
     finally:
-        if previous is None:
-            del sys.modules[name]
-        else:
-            sys.modules[name] = previous
+        for name, old in previous.items():
+            if old is None:
+                del sys.modules[name]
+            else:
+                sys.modules[name] = old
 
     class RSP(broker['RSP']):
         def __init__(self, path, timeout=2.0, *, expected_pid=None):
@@ -380,6 +387,55 @@ def registers(rsp):
     words = struct.unpack('<17I', bytes.fromhex(raw.decode('ascii')))
     return dict(raw_g_hex=raw.decode('ascii'), registers={
         **{'r' + str(index): value for index, value in enumerate(words[:16])}, 'cpsr': words[16]})
+
+
+def read_dfs_registers(rsp):
+    result = []
+    for name, offset in DFS_REGISTERS:
+        address = DFS_BASE + offset
+        raw = rsp.read(address, 4)
+        require(len(raw) == 4, 'Short CP DFS register read: ' + name)
+        result.append(dict(name=name, address=address, value=int.from_bytes(raw, 'little')))
+    return result
+
+
+def read_fault_system_registers(rsp):
+    """Read QEMU's raw banked CP15 view; no MCR/P register writes."""
+    chunks, offset = [], 0
+    while True:
+        reply = rsp.request(f'qXfer:features:read:system-registers.xml:{offset:x},400'.encode('ascii'))
+        require(reply[:1] in (b'm', b'l'), 'CP system-register XML read refused')
+        chunk = reply[1:]
+        require(chunk and offset + len(chunk) <= 256 * 1024, 'Invalid/oversized CP system-register XML')
+        chunks.append(chunk)
+        offset += len(chunk)
+        if reply[:1] == b'l':
+            break
+        require(offset < 256 * 1024, 'Unterminated CP system-register XML')
+    raw_xml = b''.join(chunks)
+    try:
+        root = ET.fromstring(raw_xml)
+    except ET.ParseError as error:
+        raise ValueError('Malformed CP system-register XML') from error
+    rows = []
+    for element in root.iter('reg'):
+        name = element.get('name', '')
+        if name not in ('DFAR', 'IFAR', 'DFSR', 'IFSR'):
+            continue
+        try:
+            number = int(element.get('regnum', ''))
+            bits = int(element.get('bitsize', ''))
+        except ValueError as error:
+            raise ValueError('Invalid CP fault register XML number') from error
+        require(number >= 0 and bits in (32, 64), 'Invalid CP fault register XML geometry')
+        raw = rsp.request(f'p{number:x}'.encode('ascii'))
+        require(len(raw) == bits // 4 and re.fullmatch(b'[0-9a-fA-F]+', raw),
+                'Short/nonhex CP fault system-register read: ' + name)
+        rows.append(dict(name=name, regnum=number, bitsize=bits, raw_hex=raw.decode('ascii'),
+                         value=int.from_bytes(bytes.fromhex(raw.decode('ascii')), 'little')))
+    require({'DFAR', 'IFAR', 'DFSR', 'IFSR'} <= {row['name'] for row in rows},
+            'CP15 DFAR/IFAR/DFSR/IFSR are not all exposed')
+    return dict(xml_sha256=hashlib.sha256(raw_xml).hexdigest(), registers=rows)
 
 
 def threads(rsp):
@@ -572,7 +628,12 @@ def check_external_ap_owner(result):
     require(admission==result['pair_admission'],'Native AP/CP pair admission changed')
     claim_proof,claim_raw=input_record(pair/'ap-admission.claim',keep=True,maximum=256*1024)
     claim=_strict_json(claim_raw,link)
-    command=link.ap_probe_command();command_raw=b'\0'.join(os.fsencode(word) for word in command)+b'\0'
+    default_command=link.ap_probe_command()
+    commands=(default_command,[word for word in default_command if word!='--observe'])
+    command=next((candidate for candidate in commands
+                  if type(claim) is dict and claim.get('command')==candidate),None)
+    require(command is not None,'External AP command is not an admitted fixed native route')
+    command_raw=b'\0'.join(os.fsencode(word) for word in command)+b'\0'
     require(type(claim) is dict and claim.get('schema')=='a7c2-native-ap-admission-v2' and
             claim.get('profile')==PROFILE and claim.get('pair')==str(pair) and
             claim.get('pair_admission')==admission and claim.get('binary_sha256')==admission['binary']['sha256'] and
@@ -709,6 +770,8 @@ def observe(rsp,qmp,process,seconds,result,ap_vm_pidfd=None):
                 'Initial original CP PC/A32 state differs')
     verify_loaded(rsp, [(name, address, result['inputs'][name]) for name, address in
                        (('cp', CP_ADDRESS), ('tomco', TOMCO_ADDRESS), ('backup', BACKUP_ADDRESS))], result)
+    result['initial_dfs_registers'] = read_dfs_registers(rsp)
+    result['initial_dfs_read_scope'] = 'Stopped original CP after full input readback, before initial continue'
     for address, length in BREAKPOINTS.items():
         require(rsp.request(f'Z1,{address:x},{length:x}'.encode('ascii')) == b'OK', 'Hardware breakpoint refused')
     result['breakpoints'] = [dict(type='Z1', address=address, bytes=length) for address, length in BREAKPOINTS.items()]
@@ -747,6 +810,9 @@ def observe(rsp,qmp,process,seconds,result,ap_vm_pidfd=None):
                 if hit['pc'] == ABORT and not hit['registers']['cpsr'] & 0x20:
                     item['kind'] = 'first-data-abort'
                     item['fault_pc_lr_minus_8'] = (hit['lr'] - 8) & 0xffffffff
+                    select_thread(rsp, bound_thread)
+                    item['fault_system_registers'] = read_fault_system_registers(rsp)
+                    item['dfs_registers'] = read_dfs_registers(rsp)
                     result['original_cp_execution_observed'] = True
                     result['first_data_abort_observed'] = True
                     break

@@ -2,6 +2,12 @@
 
 本批面向隔离本机 QEMU。源码集中在本目录；全部模块接好后统一构建、两个工作线程回归，再做原 CP / 原 AP 综合观察。这里的“源码已接”不代表原固件已经消费成功。
 
+## Native CP 实验候选边界
+
+当前 HTP/SCU/native-peer/low-alias 改动仅为实验性 native CP 模型，host/qtest 或合成配对结果不升级为正式修复。诊断中使用的人工 Backup 布局和 synthetic DmmCfg 注入只属于测试夹具，不是正式输入，也不证明 guest/DMA producer。
+
+因此 `real_producer_verified=false`、`physical_compatible=false`，且 `full_boot=false`、`original_ap_consumption=false`、`capture=false`。权威寄存器语义、真实 DmmCfg producer 与原固件完整业务链仍需独立证据。
+
 ## 本批新增功能模型（待验收）
 
 - 完整官方PP输入实测使CP越过旧 `0xbe9a14`，新首次故障为写 `0xf1388f4c=0x101`。CP原指令使用 `0xf1388f48..58` 进行DFS初始化/请求/目标/触发/状态；CP专用虚拟状态机与AP状态分离，支持目标0..6及同步/异步位，虚拟延时1000ns，不改变实际频率、不生成IRQ，物理复位和时序均未知。
@@ -19,6 +25,9 @@
 | 模块 | 本批源码合同 | 尚未覆盖 |
 |---|---|---|
 | SCU | 9 组 CLK、已命名 SRST 的完整32位 DATA/SET/CLR | 硅片复位值、未证明的 ready 位 |
+| HTP | 仅在两个精确小窗口开放原CP已观测的 `0xf54005d0`、`0xf54005d4`、`0xf54005e0`、`0xf54005e4`、`0xf5400dd0`、`0xf5400dd4` 独立32位写后读；首读及未知邻字拒绝 | 具体时钟语义、物理reset、ready/ACK/IRQ及其它寄存器 |
+| HTP FRC RTG2 | `0xf5408038`仅bit14选择配置；功能初值0，实际值由原CP RMW设置/清除产生，其它写位及邻字拒绝 | 物理reset、其它选择位、ready/ACK/IRQ |
+| MTG_SEL | `0xf5411000`低两位选择配置；功能初值0，原CP可对0..3 set/get，当前路径写3，其它写位及邻字拒绝 | 物理reset、其它字段、ready/ACK/IRQ |
 | DW I2C ×5 | 原 upstream 引擎，真实 clock/reset 门控，INTID429–433 | 没有接入的从设备返回 NACK；不造 ACK |
 | PL330 ×2 | 原 upstream 引擎，8 event/控制器，abort344/377，SRST3 bits14/15 | 未接请求端的外设握手 |
 | PL080 ×2 | 原 upstream 8通道引擎；masked TC/error 位逐通道送 INTID378–393 | SCU clock/reset 路由未知；stock 总线错误 IRQ 链不完整 |

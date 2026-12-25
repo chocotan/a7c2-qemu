@@ -49,8 +49,15 @@ def test_clean_real_transport_plan_does_not_change_caller(monkeypatch,tmp_path):
     assert '--headless-osd' not in command and '--dmm-service' not in command
     assert command[2].endswith('qemu-menu-probe.py') and proof=={'fixture':True}
     product=Path(__file__).resolve().parents[2]
-    claim_command=runpy.run_path(str(product/'source/cp-boot/native-link.py'))['ap_probe_command']()
+    link=runpy.run_path(str(product/'source/cp-boot/native-link.py'))
+    claim_command=link['ap_probe_command']()
     assert command==claim_command
+    control, _, _ = api.plan(pair, binary, 120, no_observer=True)
+    assert '--observe' not in control and control==link['ap_probe_command'](False)
+    with pytest.raises(ValueError, match='another observer'):
+        api.plan(pair, binary, 120, virtual_upm=True, no_observer=True)
+    with pytest.raises(ValueError, match='boolean'):
+        link['ap_probe_command'](1)
 
 
 def test_capture_diagnostic_rejects_missing_short_or_symlink_card(monkeypatch, tmp_path):
@@ -104,7 +111,7 @@ def test_main_writes_claim_before_exec_and_never_runs_a_second_launcher(monkeypa
     api=module();pair=tmp_path/'pair';pair.mkdir();binary=tmp_path/'qemu';binary.write_bytes(b'fixture')
     command=['python3','-B','qemu-menu-probe.py','--initramfs','--bootin']
     environment={'QEMU_NATIVE_AP_CP_LINK':'virtual-native-ap-cp-link-v1'};calls=[]
-    monkeypatch.setattr(api,'plan',lambda p,b,s,virtual_upm,capture,control_fd,p1_spi,observer_build:(command,environment,{'admitted':True}))
+    monkeypatch.setattr(api,'plan',lambda p,b,s,virtual_upm,capture,control_fd,p1_spi,observer_build,no_observer:(command,environment,{'admitted':True}))
     monkeypatch.setattr(api,'api',lambda:{'create_ap_admission_claim':
         lambda p,b,c:calls.append(('claim',p,b,c))})
     class ExecRequested(Exception):pass
@@ -174,7 +181,12 @@ def test_main_derives_selected_archive_before_claim(monkeypatch, tmp_path, captu
 def test_generated_linux_ddr_fits_existing_backing_and_peer_view(monkeypatch,profile,expected):
     product=Path(__file__).resolve().parents[2]
     source=(product/'runtime/analysis/qemu-kernel-probe.sh').read_text()
-    assignments=[line.strip() for line in source.splitlines() if line.strip().startswith('ddr_size =')]
+    assignments=[]
+    for line in source.splitlines():
+        if assignments and assignments[-1].count('(')>assignments[-1].count(')'):
+            assignments[-1]+=' '+line.strip()
+        elif line.strip().startswith('ddr_size ='):
+            assignments.append(line.strip())
     assert len(assignments)==1
     if profile is None:monkeypatch.delenv('QEMU_NATIVE_AP_CP_LINK',raising=False)
     else:monkeypatch.setenv('QEMU_NATIVE_AP_CP_LINK',profile)

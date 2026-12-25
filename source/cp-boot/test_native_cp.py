@@ -416,6 +416,7 @@ def test_qmp_paused_boundary_finds_first_abort_without_async_rsp(stop_packet,mon
     monkeypatch.setattr(cp,'check_external_ap_owner',lambda result:owner)
     monkeypatch.setattr(cp,'external_ap_cont_lock',lambda owner:nullcontext())
     monkeypatch.setattr(cp,'pidfd_exited',lambda fd:False)
+    monkeypatch.setattr(cp,'read_fault_system_registers',lambda rsp:{'fixture':'banked-cp15'})
     running = {'continued': False}
     commands = []
 
@@ -450,6 +451,7 @@ def test_qmp_paused_boundary_finds_first_abort_without_async_rsp(stop_packet,mon
     assert result['loaded_inputs_verified'] and result['first_data_abort_observed']
     assert result['original_cp_execution_observed'] and not result['window_completed']
     assert result['observations'][0]['kind'] == 'first-data-abort'
+    assert result['observations'][0]['fault_system_registers'] == {'fixture':'banked-cp15'}
     assert result['final_state']['complete'] and commands.count('cont') == 1
 
 
@@ -541,13 +543,15 @@ def test_external_ap_exit_after_full_readback_never_continues_cp(monkeypatch):
     replies={b'?':b'T05core:01;',b'qfThreadInfo':b'm1,2,3,4',b'qsThreadInfo':b'l',
              b'g':struct.pack('<17I',*words).hex().encode()}
     rsp=SimpleNamespace(request=lambda packet:b'OK' if packet.startswith((b'Hg',b'Z1')) else replies[packet],
-                        mode=lambda physical:None,read=lambda address,size:b'yes')
+                        mode=lambda physical:None,read=lambda address,size:b'yes' if size==3 else bytes(size))
     def dead(result):raise ValueError('External AP owner exited during full CP verification')
     monkeypatch.setattr(cp,'check_external_ap_owner',dead)
     proof={'size':3,'sha256':digest(b'yes')};result={'inputs':dict(cp=proof,tomco=proof,backup=proof),'loaded_inputs_verified':False}
     commands=[];qmp=SimpleNamespace(execute=lambda command:(commands.append(command) or {'running':False}))
     with pytest.raises(ValueError,match='External AP owner exited'):cp.observe(rsp,qmp,FakeProcess(),1,result)
     assert result['loaded_inputs_verified'] and commands==['query-status']
+    assert len(result['initial_dfs_registers']) == 5
+    assert all(row['value'] == 0 for row in result['initial_dfs_registers'])
 
 
 class FakeSocket:
@@ -569,6 +573,23 @@ def rsp_frame(raw):
     return b'$' + raw + b'#' + f'{sum(raw) % 256:02x}'.encode('ascii')
 
 
+def test_protocol_classes_loads_shipped_sibling_modules_without_sys_path_or_leaks(monkeypatch):
+    import sys
+
+    base = (cp.PRODUCT / 'runtime' / 'analysis').resolve()
+    names = ('functional_face_source_snapshot', 'diagnostic_fs_socket_roots',
+             'capture_socket_roots', 'single_ap_sockets')
+    monkeypatch.setattr(sys, 'path', [entry for entry in sys.path
+                                     if Path(entry or '.').resolve() != base])
+    for name in names:
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    before = list(sys.path)
+    RSP, QMP = cp.protocol_classes([])
+    assert RSP.__name__ == 'RSP' and QMP.__name__ == 'QMP'
+    assert sys.path == before
+    assert all(name not in sys.modules for name in names)
+
+
 def test_broker_rsp_keeps_asynchronous_stop_wire_and_original_checksum_validation():
     records = []
     RSP, _ = cp.protocol_classes(records)
@@ -584,6 +605,49 @@ def test_broker_rsp_keeps_asynchronous_stop_wire_and_original_checksum_validatio
     with pytest.raises(ValueError, match='checksum'):
         rsp.receive_stop(time.monotonic() + 3)
     assert records[-1]['raw_wire_hex'] == b'$T05thread:1;#00'.hex()
+
+
+def test_fault_system_registers_use_readonly_paged_xml_and_p_packets():
+    xml = (b'<feature name="org.qemu.gdb.arm.sys.regs">'
+           b'<reg name="DFAR" bitsize="32" regnum="42"/>'
+           b'<reg name="IFAR" bitsize="32" regnum="43"/>'
+           b'<reg name="DFSR" bitsize="32" regnum="44"/>'
+           b'<reg name="IFSR" bitsize="32" regnum="45"/>'
+           b'<reg name="SCTLR" bitsize="32" regnum="46"/></feature>')
+    xml += b'<!--' + b'x' * 1100 + b'-->'
+    values = {42:0xf1388004, 43:0xb716b8, 44:0x815, 45:0x302}
+    packets = []
+
+    def request(packet):
+        packets.append(packet)
+        if packet.startswith(b'qXfer:features:read:system-registers.xml:'):
+            offset, length = (int(word, 16) for word in packet.rsplit(b':', 1)[1].split(b','))
+            chunk = xml[offset:offset + length]
+            return (b'l' if offset + len(chunk) == len(xml) else b'm') + chunk
+        number = int(packet[1:], 16)
+        return struct.pack('<I', values[number]).hex().encode('ascii')
+
+    result = cp.read_fault_system_registers(SimpleNamespace(request=request))
+    assert {row['name']:row['value'] for row in result['registers']} == {
+        'DFAR':0xf1388004, 'IFAR':0xb716b8, 'DFSR':0x815, 'IFSR':0x302}
+    assert result['xml_sha256'] == digest(xml)
+    assert len(result['registers']) == 4
+    assert sum(packet.startswith(b'qXfer:features:read:') for packet in packets) >= 2
+    assert all(packet[:1] == b'p' or packet.startswith(b'qXfer:features:read:') for packet in packets)
+
+
+def test_first_abort_dfs_readback_uses_five_aligned_cp_registers():
+    expected = [0x101, 0x101, 1, 0x106, 0x100]
+    reads = []
+
+    def read(address, size):
+        reads.append((address, size))
+        return struct.pack('<I', expected[len(reads) - 1])
+
+    rows = cp.read_dfs_registers(SimpleNamespace(read=read))
+    assert reads == [(0xf1388f48 + offset, 4) for offset in (0, 4, 8, 12, 16)]
+    assert [row['name'] for row in rows] == ['request', 'init', 'trigger', 'target', 'status']
+    assert [row['value'] for row in rows] == expected
 
 
 @pytest.mark.parametrize(('supported', 'expected'), [

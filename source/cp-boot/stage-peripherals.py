@@ -33,7 +33,123 @@ UPSTREAM={
  'include/ui/input.h':'7ebddaca72c431b3fd91fd4b96fb5c23d2bdd99b416da655625339b8d515426f',
  'qapi/ui.json':'87ac10949caa0da383eaba3d0676f078915bed9ea96025a6c7fb1c08135548ba',
 }
-FILES=('scu.h','scu.c','scu-qemu.c','pl080-route-qemu.c','tpu.h','tpu.c','tpu-qemu.c',
+# r63: the ten isomorphic MTG groups g0..g9 (scu-ahead-r62.md section 5), named by the
+# b83e08 binding sites of mtg-special-ahead-r63.md: IIF0, IIF1, CAMLV, CAM0_1, CAM0_2,
+# CAM1_1, CAM1_2, DMYCAMLV, DMYCAM0, DMYCAM1. g0/g1 use 28-bit fields, g2..g9 26-bit fields; the
+# FINV_1/ASYNC_1 columns are the single bits each group setter writes (None: none).
+# The original wrappers pass zero to every g0..g9 FINV_1 field. Only the three
+# nonzero ASYNC_1 values observed in the original code are opened.
+MTG_GROUP_FINV_1_BITS=(None,None,None,None,None,None,None,None,None,None)
+MTG_GROUP_ASYNC_1_BITS=(None,None,None,None,None,None,None,5,12,13)
+HTP_MTG_GROUPS=[dict(sel_base=0xf5410118+8*g,sel_bytes=4,sel_mask=0x3000f,
+    ofst_base=0xf541011c+8*g,ofst_bytes=4,ofst_mask=0x8fffffff if g<2 else 0x83ffffff,
+    period_base=0xf5410858+16*g,period_bytes=4,period_mask=0x8fffffff if g<2 else 0x83ffffff,
+    window_base=0xf541085c+16*g,window_bytes=4,window_mask=0x0fffffff if g<2 else 0x03ffffff,
+    hsmode_base=0xf5410860+16*g,hsmode_bytes=4,hsmode_mask=0x3f003f,
+    hsperiod_base=0xf5410864+16*g,hsperiod_bytes=4,hsperiod_mask=0x0fffffff if g<2 else 0x03ffffff,
+    finv_1_bit=MTG_GROUP_FINV_1_BITS[g],async_1_bit=MTG_GROUP_ASYNC_1_BITS[g],functional_reset=0)
+    for g in range(10)]
+# r64: the two special groups are not on the regular groups' stride. Their OFST/
+# HSPERIOD words that share an existing REGLT1 window are deliberately called out.
+HTP_SPECIAL_GROUPS=[
+ dict(name='MTG_LNZCV',sel_base=0xf5410228,ofst_base=0xf541022c,
+      period_base=0xf5410a58,window_base=0xf5410a5c,
+      sel_mask=0x3000f,ofst_mask=0x803fffff,period_mask=0x803fffff,window_mask=0x003fffff,
+      async_2_bit=8,has_hsmode=False,ofst_through_reglt1_sel_window=False,
+      hsperiod_through_reglt1_period_window=False),
+ dict(name='ZPD',sel_base=0xf5410248,ofst_base=0xf541024c,
+      period_base=0xf5410a88,window_base=0xf5410a8c,hsmode_base=0xf5410a90,
+      hsperiod_base=0xf5410a94,sel_mask=0x3000f,ofst_mask=0x83ffffff,
+      period_mask=0x83ffffff,window_mask=0x03ffffff,hsmode_mask=0x3f003f,
+      hsperiod_mask=0x03ffffff,async_2_bit=16,has_hsmode=True,
+      ofst_through_reglt1_sel_window=True,hsperiod_through_reglt1_period_window=True),
+]
+# r65: the unnamed bit-table words and the exact bits on the observed init path.
+HTP_BIT_TABLE=[
+ dict(name='0x828',base=0xf5410828,mask=0xff,actual_value=0xff),
+ dict(name='0x82c',base=0xf541082c,mask=0x3,actual_value=3),
+ dict(name='0x830',base=0xf5410830,mask=0x1f,actual_value=0x1f),
+ dict(name='0x834',base=0xf5410834,mask=0x1,actual_value=1),
+]
+# r67: VPH_PNL, DMYVBB1 and FCS. Only the observed fields are opened.
+# r67b: the fresh pair writes FINV_0/ASYNC_0 as 0 and ASYNC_1 as 0x3020 for these groups,
+# so no shared bit 8/21/28 is claimed (r67-groups-evidence-correction.md #589).
+HTP_R67_GROUPS=[
+ dict(name='VPH_PNL',sel_base=0xf54101b8,ofst_base=0xf54101bc,
+      period_base=0xf54109a0,window_base=0xf54109a4,
+      # r68: sel window 16 bytes (adds VPH_LINE 0x1c0/0x1c4), period window 16 bytes (adds 0x9a8/0x9ac)
+      sel_mask=0xf,ofst_mask=0x803fffff,period_mask=0x83ffffff,window_mask=0x03ffffff,
+      finv_0_bit=None,async_0_bit=None,async_1_bit=None),
+ dict(name='DMYVBB1',sel_base=0xf5410170,ofst_base=0xf5410174,
+      period_base=0xf5410910,window_base=0xf5410914,hsmode_base=0xf5410918,
+      hsperiod_base=0xf541091c,sel_mask=0xf,ofst_mask=0x83ffffff,
+      # r68: sel window 16 bytes (adds DMYVBB2 0x178/0x17c), period window 32 bytes (adds 0x920..0x92c)
+      period_mask=0x83ffffff,window_mask=0x03ffffff,hsmode_mask=0x3f003f,
+      hsperiod_mask=0x03ffffff,finv_1_bit=None,async_1_bit=None),
+ dict(name='FCS',sel_base=0xf5410240,ofst_base=0xf5410244,
+      period_base=0xf5410a80,window_base=0xf5410a84,
+      sel_mask=0xf,ofst_mask=0x83ffffff,period_mask=0x83ffffff,window_mask=0x03ffffff,
+      finv_1_bit=None,async_1_bit=None,store_5000_value=3),
+]
+# r68: VPH_LINE and DMYVBB2; masks closed from the original setters b99762/b9db68/b9db08
+# and b98dc0/b9ce1a/b9cebe/b9cdba. The shared bits 0x818.4, FINV_0.9, ASYNC_0.9,
+# FINV_1.22 and ASYNC_1.22 have zero source words, so they are only ever written as
+# zero and the existing narrow masks are not widened.
+HTP_R68_GROUPS=[
+ dict(name='VPH_LINE',sel_base=0xf54101c0,ofst_base=0xf54101c4,
+      period_base=0xf54109a8,window_base=0xf54109ac,
+      sel_mask=0xf,ofst_mask=0x803fffff,period_mask=0x83ffffff,window_mask=0x03ffffff,
+      reg818_bit=4,finv_0_bit=9,async_0_bit=9,finv_1_bit=None,async_1_bit=None,
+      shared_bits_zero_only=True),
+ dict(name='DMYVBB2',sel_base=0xf5410178,ofst_base=0xf541017c,
+      period_base=0xf5410920,window_base=0xf5410924,hsmode_base=0xf5410928,
+      hsperiod_base=0xf541092c,sel_mask=0xf,ofst_mask=0x83ffffff,
+      period_mask=0x83ffffff,window_mask=0x03ffffff,hsmode_mask=0x3f003f,
+      hsperiod_mask=0x03ffffff,reg818_bit=None,finv_0_bit=None,async_0_bit=None,
+      finv_1_bit=22,async_1_bit=22,shared_bits_zero_only=True),
+]
+# r69: companion sysbus device (a7c2-cp-htp-ext) for non-adjacent HTP words. It links to the
+# main device; the main device keeps its 32 regions. VFC masks come from the original code.
+HTP_EXT_DEVICE='a7c2-cp-htp-ext'
+HTP_EXT_WINDOWS=[[0xf5411400,0xc],[0xf5400610,0x4],[0xf5400e10,0x4],[0xf5400620,0x4],[0xf5400630,0x4],[0xf5400e20,0x4],[0xf5400e30,0x4]]
+HTP_R69_GROUPS=[
+ dict(name='VFC',device=HTP_EXT_DEVICE,control_base=0xf5411400,en_base=0xf5411404,reset_base=0xf5411408,
+      control_mask=0x03ff0701,en_mask=0x28d,reset_mask=0x3ff,en_physical_reset_known=False,ready_or_ack=False),
+ dict(name='STROBE_0000',device='a7c2-cp-htp',base=0xf5410000,core_offset=0xfa40,mask=0x1,ready_or_ack=False),
+]
+# r79: opaque 32-bit words of the HTP selector-102 group through the companion device (#662/#663): 0xf5400e10 is
+# the r78 dynamic stop (the accessor b71662 stored 1); 0xf5400610 follows it in the static base0 order. Names,
+# fields and hardware effects are UNKNOWN: plain full-width storage, no RMW/set_bit contract, no mask, no fixed
+# read-back. The actual 0x610 value is not known and is not guessed (candidate_value None).
+HTP_R79_GROUPS=[
+ dict(name='WORD_0E10',device=HTP_EXT_DEVICE,base=0xf5400e10,core_offset=0x850,bytes=4,kind='candidate',fresh_actual=False,
+      candidate_value=1,candidate_source='#656 r78 dynamic stop: b71662 str r1,[r0,r2] with r0=0xe10, r1=1; the same-address ldr did not execute',
+      mask=None,ready_or_ack=False,physical_reset_known=False),
+ dict(name='WORD_0610',device=HTP_EXT_DEVICE,base=0xf5400610,core_offset=0x50,bytes=4,kind='opaque_storage',fresh_actual=False,
+      candidate_value=None,candidate_source='static base0 selector-102 order e10 -> 610 (#662/#663); the actual value is UNKNOWN and not guessed',
+      mask=None,ready_or_ack=False,physical_reset_known=False),
+]
+# r80: selector-103 is the current actual group from r79g (e20 stopped at 1), while 620's actual value is
+# still unknown. selector-104 is only a static candidate at build time and must not be marked consumed unless
+# the fresh run reaches it. All are opaque 32-bit words; no RMW/set_bit, fixed read-back or ready/ACK.
+HTP_R80_GROUPS=[
+ dict(name='WORD_0E20',group='selector103',device=HTP_EXT_DEVICE,base=0xf5400e20,core_offset=0x860,bytes=4,kind='candidate',fresh_actual=False,
+      candidate_value=1,candidate_source='#664/#665 r79g: selector 103 -> b71662, r0=0xe20, r1=1, then the unmapped store aborted',
+      mask=None,ready_or_ack=False,physical_reset_known=False),
+ dict(name='WORD_0620',group='selector103',device=HTP_EXT_DEVICE,base=0xf5400620,core_offset=0x60,bytes=4,kind='opaque_storage',fresh_actual=False,
+      candidate_value=None,candidate_source='static base0 selector-103 order e20 -> 620 (#662); actual value is UNKNOWN until observed',
+      mask=None,ready_or_ack=False,physical_reset_known=False),
+ dict(name='WORD_0E30',group='selector104_static_candidate',device=HTP_EXT_DEVICE,base=0xf5400e30,core_offset=0x870,bytes=4,kind='static_candidate',fresh_actual=False,
+      candidate_value=None,candidate_source='static base0 selector-104 order e30 -> 630 (#662); not reached/consumed unless a fresh run proves it',
+      mask=None,ready_or_ack=False,physical_reset_known=False),
+ dict(name='WORD_0630',group='selector104_static_candidate',device=HTP_EXT_DEVICE,base=0xf5400630,core_offset=0x70,bytes=4,kind='static_candidate',fresh_actual=False,
+      candidate_value=None,candidate_source='static base0 selector-104 order e30 -> 630 (#662); not reached/consumed unless a fresh run proves it',
+      mask=None,ready_or_ack=False,physical_reset_known=False),
+]
+# QDEV_MAX_MMIO is 32: no 33rd HTP region exists. The adjacent r67 windows are extended instead.
+HTP_R68_COVERED_BY=[[25,0xf54101b8,0x10],[26,0xf54109a0,0x10],[27,0xf5410170,0x10],[28,0xf5410910,0x20]]
+FILES=('scu.h','scu.c','scu-qemu.c','htp.h','htp.c','htp-qemu.c',
+       'pl080-route-qemu.c','tpu.h','tpu.c','tpu-qemu.c',
        'native-edma-qemu.c','native-peer-ram-qemu.c','native-link-board.h',
        'native-link-cp.inc','native-link-ap.inc','native-notify-qemu.c','component-gic-groups-qemu.c',
        'native-key-gpio-qemu.c','native-key-gpio-init.h')
@@ -95,6 +211,57 @@ INSERT='''    const char *peripherals = g_getenv("QEMU_CP_BOOT_PERIPHERALS");
             sysbus_realize_and_unref(tpu_bus, &error_fatal);
             sysbus_mmio_map(tpu_bus, 0, 0xf100b000 + bank * 0x1000);
         }
+        DeviceState *htp = qdev_new("a7c2-cp-htp");
+        SysBusDevice *htp_bus = SYS_BUS_DEVICE(htp);
+        sysbus_realize_and_unref(htp_bus, &error_fatal);
+        /* Exact observed HTP windows plus bounded MTG/FRC configuration. */
+        sysbus_mmio_map(htp_bus, 0, 0xf54005c0);
+        sysbus_mmio_map(htp_bus, 1, 0xf5400dc0);
+        sysbus_mmio_map(htp_bus, 2, 0xf5408030);
+        sysbus_mmio_map(htp_bus, 3, 0xf5410ff0);
+        sysbus_mmio_map(htp_bus, 4, 0xf5410000);
+        sysbus_mmio_map(htp_bus, 5, 0xf541020c);
+        sysbus_mmio_map(htp_bus, 6, 0xf5410a2c);
+        sysbus_mmio_map(htp_bus, 7, 0xf5410808);
+        sysbus_mmio_map(htp_bus, 8, 0xf54101fc);
+        sysbus_mmio_map(htp_bus, 9, 0xf5410a14);
+        sysbus_mmio_map(htp_bus, 10, 0xf5410164);
+        sysbus_mmio_map(htp_bus, 11, 0xf54108fc);
+        sysbus_mmio_map(htp_bus, 12, 0xf541024c);
+        sysbus_mmio_map(htp_bus, 13, 0xf5410a94);
+        sysbus_mmio_map(htp_bus, 14, 0xf5410804);
+        sysbus_mmio_map(htp_bus, 15, 0xf5410a24);
+        sysbus_mmio_map(htp_bus, 16, 0xf5410180);
+        sysbus_mmio_map(htp_bus, 17, 0xf5410930);
+        sysbus_mmio_map(htp_bus, 18, 0xf5410118);
+        sysbus_mmio_map(htp_bus, 19, 0xf5410858);
+        sysbus_mmio_map(htp_bus, 20, 0xf5410228);
+        sysbus_mmio_map(htp_bus, 21, 0xf5410248);
+        sysbus_mmio_map(htp_bus, 22, 0xf5410a58);
+        sysbus_mmio_map(htp_bus, 23, 0xf5410a88);
+        sysbus_mmio_map(htp_bus, 24, 0xf5410828);
+        sysbus_mmio_map(htp_bus, 25, 0xf54101b8);
+        sysbus_mmio_map(htp_bus, 26, 0xf54109a0);
+        sysbus_mmio_map(htp_bus, 27, 0xf5410170);
+        sysbus_mmio_map(htp_bus, 28, 0xf5410910);
+        sysbus_mmio_map(htp_bus, 29, 0xf5410240);
+        sysbus_mmio_map(htp_bus, 30, 0xf5410a80);
+        sysbus_mmio_map(htp_bus, 31, 0xf5405000);
+        /* r69: companion device for HTP words that are not adjacent to any of the 32 main
+         * windows (QDEV_MAX_MMIO). It holds a link to the main device and no state of its own. */
+        DeviceState *htp_ext = qdev_new("a7c2-cp-htp-ext");
+        object_property_set_link(OBJECT(htp_ext), "htp", OBJECT(htp), &error_abort);
+        SysBusDevice *htp_ext_bus = SYS_BUS_DEVICE(htp_ext);
+        sysbus_realize_and_unref(htp_ext_bus, &error_fatal);
+        sysbus_mmio_map(htp_ext_bus, 0, 0xf5411400);
+        /* r79: opaque selector-102 words, one 4-byte window each (state in the main device). */
+        sysbus_mmio_map(htp_ext_bus, 1, 0xf5400610);
+        sysbus_mmio_map(htp_ext_bus, 2, 0xf5400e10);
+        /* r80: selector-103/104 opaque words, one 4-byte window each. */
+        sysbus_mmio_map(htp_ext_bus, 3, 0xf5400620);
+        sysbus_mmio_map(htp_ext_bus, 4, 0xf5400630);
+        sysbus_mmio_map(htp_ext_bus, 5, 0xf5400e20);
+        sysbus_mmio_map(htp_ext_bus, 6, 0xf5400e30);
         DeviceState *scu = qdev_new("a7c2-cp-scu");
         for (unsigned bank = 0; bank < 5; bank++) {
             char property[8];
@@ -116,21 +283,30 @@ INSERT='''    const char *peripherals = g_getenv("QEMU_CP_BOOT_PERIPHERALS");
         for (unsigned group = 0; group < 9; group++) {
             sysbus_mmio_map(bus, group, 0xf1388000 + group * 0x10);
         }
+        /* USER_TSK_INIT2 accesses observed ch35, ch32, ch16 and ch21. */
+        sysbus_mmio_map(bus, 14, 0xf1388230);
+        sysbus_mmio_map(bus, 15, 0xf1388200);
+        sysbus_mmio_map(bus, 16, 0xf1388100);
+        sysbus_mmio_map(bus, 17, 0xf1388150);
         const unsigned reset_group[] = {0,1,2,3,5};
         for (unsigned i = 0; i < 5; i++) {
             /* SRST4 is composed separately; WDT_MISC remains with its owner. */
             memory_region_add_subregion_overlap(get_system_memory(),
                 0xf1388300 + reset_group[i] * 0x10,
                 sysbus_mmio_get_region(bus, 9 + i), 2);
-            sysbus_mmio_map(bus, 14 + i, 0xf1012000 + i * 0x1000);
+            sysbus_mmio_map(bus, 18 + i, 0xf1012000 + i * 0x1000);
         }
         for (unsigned i = 0; i < 4; i++) {
-            sysbus_mmio_map(bus, 19 + i, 0xf1056000 + i * 0x1000);
+            sysbus_mmio_map(bus, 23 + i, 0xf1056000 + i * 0x1000);
         }
         memory_region_add_subregion_overlap(get_system_memory(), 0xf1388340,
-            sysbus_mmio_get_region(bus, 23), 2);
+            sysbus_mmio_get_region(bus, 27), 2);
         /* CP DFS selector: SCU+0xf48, not the AP selector at SCU+0xf50. */
-        sysbus_mmio_map(bus, 24, 0xf1388f48);
+        sysbus_mmio_map(bus, 28, 0xf1388f48);
+        /* r60-observed original CP CLK ch34; appended region index 29. */
+        sysbus_mmio_map(bus, 29, 0xf1388220);
+        /* r61-observed original CP PLL word 9; appended region index 30. */
+        sysbus_mmio_map(bus, 30, 0xf1388124);
         Clock *uart_clock = clock_new(OBJECT(mch), "cp-functional-uart-clock");
         clock_set_hz(uart_clock, 12000000);
         for (unsigned i = 0; i < 5; i++) {
@@ -196,6 +372,378 @@ def validate_receipt(proof,inherited):
         proof.get('key_gpio_physical_mapping_verified') is not False or
         proof.get('cp_dfs_base')!=0xf1388f48 or proof.get('cp_dfs_bytes')!=0x14 or
         proof.get('cp_dfs_physical_compatible') is not False or proof.get('cp_dfs_clocks_changed') is not False or
+        proof.get('htp_reg5d0_base')!=0xf54005d0 or proof.get('htp_reg5d0_bytes')!=4 or
+        proof.get('htp_reg5d4_base')!=0xf54005d4 or proof.get('htp_reg5d4_bytes')!=4 or
+        proof.get('htp_reg5e0_base')!=0xf54005e0 or proof.get('htp_reg5e0_bytes')!=4 or
+        proof.get('htp_reg5e4_base')!=0xf54005e4 or proof.get('htp_reg5e4_bytes')!=4 or
+        proof.get('htp_regdd4_base')!=0xf5400dd4 or proof.get('htp_regdd4_bytes')!=4 or
+        proof.get('htp_regdd0_base')!=0xf5400dd0 or proof.get('htp_regdd0_bytes')!=4 or
+        proof.get('htp_reg5d4_window_base')!=0xf54005c0 or proof.get('htp_reg5d4_window_bytes')!=0x30 or
+        proof.get('htp_regdd4_window_base')!=0xf5400dc0 or proof.get('htp_regdd4_window_bytes')!=0x20 or
+        proof.get('htp_reg5d0_reset_known') is not False or proof.get('htp_reg5d0_ready_or_ack') is not False or
+        proof.get('htp_reg5d4_reset_known') is not False or proof.get('htp_reg5d4_ready_or_ack') is not False or
+        proof.get('htp_reg5e0_reset_known') is not False or proof.get('htp_reg5e0_ready_or_ack') is not False or
+        proof.get('htp_reg5e4_reset_known') is not False or proof.get('htp_reg5e4_ready_or_ack') is not False or
+        proof.get('htp_regdd4_reset_known') is not False or proof.get('htp_regdd4_ready_or_ack') is not False or
+        proof.get('htp_regdd0_reset_known') is not False or proof.get('htp_regdd0_ready_or_ack') is not False or
+        proof.get('htp_frcrtg2_base')!=0xf5408038 or proof.get('htp_frcrtg2_bytes')!=4 or
+        proof.get('htp_frcrtg2_mask')!=0x0001c000 or proof.get('htp_frcrtg2_functional_reset')!=0 or
+        proof.get('htp_frcrtg2_window_base')!=0xf5408030 or proof.get('htp_frcrtg2_window_bytes')!=0x10 or
+        proof.get('htp_frcrtg2_physical_reset_known') is not False or
+        proof.get('htp_frcrtg2_ready_or_ack') is not False or
+        proof.get('htp_reg8030_base')!=0xf5408030 or proof.get('htp_reg8030_mask')!=0x02400000 or
+        proof.get('htp_reg8030_functional_reset')!=0 or
+        proof.get('htp_reg8034_base')!=0xf5408034 or proof.get('htp_reg8034_mask')!=0x01200000 or
+        proof.get('htp_reg8034_functional_reset')!=0 or
+        proof.get('htp_reg803x_opaque_config') is not True or
+        proof.get('htp_reg803x_physical_reset_known') is not False or
+        proof.get('htp_reg803x_ready_or_ack') is not False or
+        proof.get('htp_mtg_sel_base')!=0xf5411000 or proof.get('htp_mtg_sel_bytes')!=4 or
+        proof.get('htp_mtg_sel_mask')!=3 or proof.get('htp_mtg_sel_functional_reset')!=0 or
+        proof.get('htp_mtg_sel_window_base')!=0xf5410ff0 or proof.get('htp_mtg_sel_window_bytes')!=0x30 or
+        proof.get('htp_mtg_sel_physical_reset_known') is not False or
+        proof.get('htp_mtg_sel_ready_or_ack') is not False or
+        proof.get('htp_mtg_sel_hd_period_base')!=0xf5411010 or
+        proof.get('htp_mtg_sel_hd_period_bytes')!=4 or
+        proof.get('htp_mtg_sel_hd_period_reset_known') is not False or
+        proof.get('htp_mtg_sel_hd_period_ready_or_ack') is not False or
+        proof.get('htp_mtg_sel_24_period_base')!=0xf5411014 or
+        proof.get('htp_mtg_sel_24_period_bytes')!=4 or
+        proof.get('htp_mtg_sel_24_period_reset_known') is not False or
+        proof.get('htp_mtg_sel_24_period_ready_or_ack') is not False or
+        proof.get('htp_mtg_ref_det_base')!=0xf5410004 or proof.get('htp_mtg_ref_det_bytes')!=4 or
+        proof.get('htp_mtg_ref_det_mask')!=0x000f0f0f or
+        proof.get('htp_mtg_ref_det_functional_reset')!=0 or
+        proof.get('htp_mtg_ref_det_window_base')!=0xf5410000 or
+        proof.get('htp_mtg_ref_det_window_bytes')!=0x20 or
+        proof.get('htp_mtg_ref_det_physical_reset_known') is not False or
+        proof.get('htp_mtg_ref_det_ready_or_ack') is not False or
+        proof.get('htp_mtg_ref_hd_base')!=0xf5410008 or proof.get('htp_mtg_ref_hd_bytes')!=4 or
+        proof.get('htp_mtg_ref_hd_reset_known') is not False or
+        proof.get('htp_mtg_ref_hd_ready_or_ack') is not False or
+        proof.get('htp_mtg_ref_24_base')!=0xf541000c or proof.get('htp_mtg_ref_24_bytes')!=4 or
+        proof.get('htp_mtg_ref_24_reset_known') is not False or
+        proof.get('htp_mtg_ref_24_ready_or_ack') is not False or
+        proof.get('htp_mtg_cdc_recv_sel_base')!=0xf5410210 or
+        proof.get('htp_mtg_cdc_recv_sel_bytes')!=4 or
+        proof.get('htp_mtg_cdc_recv_sel_mask')!=0xf or
+        proof.get('htp_mtg_cdc_recv_sel_functional_reset')!=0 or
+        proof.get('htp_mtg_cdc_recv_sel_window_base')!=0xf541020c or
+        proof.get('htp_mtg_cdc_recv_sel_window_bytes')!=0x10 or
+        proof.get('htp_mtg_cdc_recv_sel_physical_reset_known') is not False or
+        proof.get('htp_mtg_cdc_recv_sel_ready_or_ack') is not False or
+        proof.get('htp_mtg_cdc_recv_ofst_base')!=0xf5410214 or
+        proof.get('htp_mtg_cdc_recv_ofst_bytes')!=4 or
+        proof.get('htp_mtg_cdc_recv_ofst_mask')!=0x803fffff or
+        proof.get('htp_mtg_cdc_recv_ofst_functional_reset')!=0 or
+        proof.get('htp_mtg_cdc_recv_ofst_physical_reset_known') is not False or
+        proof.get('htp_mtg_cdc_recv_ofst_ready_or_ack') is not False or
+        proof.get('htp_mtg_syn_recv_period_base')!=0xf5410a30 or
+        proof.get('htp_mtg_syn_recv_period_bytes')!=4 or
+        proof.get('htp_mtg_syn_recv_period_mask')!=0x803fffff or
+        proof.get('htp_mtg_syn_recv_period_functional_reset')!=0 or
+        proof.get('htp_mtg_syn_recv_period_window_base')!=0xf5410a2c or
+        proof.get('htp_mtg_syn_recv_period_window_bytes')!=0x20 or
+        proof.get('htp_mtg_syn_recv_period_physical_reset_known') is not False or
+        proof.get('htp_mtg_syn_recv_period_ready_or_ack') is not False or
+        proof.get('htp_mtg_syn_recv_window_base')!=0xf5410a34 or
+        proof.get('htp_mtg_syn_recv_window_bytes')!=4 or
+        proof.get('htp_mtg_syn_recv_window_mask')!=0x003fffff or
+        proof.get('htp_mtg_syn_recv_window_functional_reset')!=0 or
+        proof.get('htp_mtg_syn_recv_window_physical_reset_known') is not False or
+        proof.get('htp_mtg_syn_recv_window_ready_or_ack') is not False or
+        proof.get('htp_mtg_syn_recv_hsmode_base')!=0xf5410a38 or
+        proof.get('htp_mtg_syn_recv_hsmode_bytes')!=4 or
+        proof.get('htp_mtg_syn_recv_hsmode_mask')!=0x003f003f or
+        proof.get('htp_mtg_syn_recv_hsmode_functional_reset')!=0 or
+        proof.get('htp_mtg_syn_recv_hsmode_physical_reset_known') is not False or
+        proof.get('htp_mtg_syn_recv_hsmode_ready_or_ack') is not False or
+        proof.get('htp_mtg_syn_recv_hsperiod_base')!=0xf5410a3c or
+        proof.get('htp_mtg_syn_recv_hsperiod_bytes')!=4 or
+        proof.get('htp_mtg_syn_recv_hsperiod_mask')!=0x003fffff or
+        proof.get('htp_mtg_syn_recv_hsperiod_functional_reset')!=0 or
+        proof.get('htp_mtg_syn_recv_hsperiod_physical_reset_known') is not False or
+        proof.get('htp_mtg_syn_recv_hsperiod_ready_or_ack') is not False or
+        proof.get('htp_mtg_syn_finv_1_base')!=0xf5410808 or
+        proof.get('htp_mtg_syn_finv_1_bytes')!=4 or
+        proof.get('htp_mtg_syn_finv_1_mask')!=0x00100000 or
+        proof.get('htp_mtg_syn_finv_1_functional_reset')!=0 or
+        proof.get('htp_mtg_syn_finv_1_window_base')!=0xf5410808 or
+        proof.get('htp_mtg_syn_finv_1_window_bytes')!=0x14 or
+        proof.get('htp_mtg_syn_finv_1_physical_reset_known') is not False or
+        proof.get('htp_mtg_syn_finv_1_ready_or_ack') is not False or
+        proof.get('htp_mtg_syn_async_0_base')!=0xf541080c or
+        proof.get('htp_mtg_syn_async_0_bytes')!=4 or
+        proof.get('htp_mtg_syn_async_0_mask')!=0x01000000 or
+        proof.get('htp_mtg_syn_async_0_functional_reset')!=0 or
+        proof.get('htp_mtg_syn_async_0_window_base')!=0xf5410808 or
+        proof.get('htp_mtg_syn_async_0_window_bytes')!=0x14 or
+        proof.get('htp_mtg_syn_async_0_physical_reset_known') is not False or
+        proof.get('htp_mtg_syn_async_0_ready_or_ack') is not False or
+        proof.get('htp_mtg_syn_async_1_base')!=0xf5410810 or
+        proof.get('htp_mtg_syn_async_1_bytes')!=4 or
+        proof.get('htp_mtg_syn_async_1_mask')!=0x00103020 or
+        proof.get('htp_mtg_syn_async_1_functional_reset')!=0 or
+        proof.get('htp_mtg_syn_async_1_window_base')!=0xf5410808 or
+        proof.get('htp_mtg_syn_async_1_window_bytes')!=0x14 or
+        proof.get('htp_mtg_syn_async_1_physical_reset_known') is not False or
+        proof.get('htp_mtg_syn_async_1_ready_or_ack') is not False or
+        proof.get('htp_mtg_syn_async_2_base')!=0xf5410814 or
+        proof.get('htp_mtg_syn_async_2_bytes')!=4 or
+        proof.get('htp_mtg_syn_async_2_mask')!=0x01010100 or
+        proof.get('htp_mtg_syn_async_2_functional_reset')!=0 or
+        proof.get('htp_mtg_syn_async_2_window_base')!=0xf5410808 or
+        proof.get('htp_mtg_syn_async_2_window_bytes')!=0x14 or
+        proof.get('htp_mtg_syn_async_2_physical_reset_known') is not False or
+        proof.get('htp_mtg_syn_async_2_ready_or_ack') is not False or
+        proof.get('htp_mtg_syn_dmyvbb0_period_base')!=0xf5410900 or
+        proof.get('htp_mtg_syn_dmyvbb0_period_bytes')!=4 or
+        proof.get('htp_mtg_syn_dmyvbb0_period_mask')!=0x83ffffff or
+        proof.get('htp_mtg_syn_dmyvbb0_period_functional_reset')!=0 or
+        proof.get('htp_mtg_syn_dmyvbb0_period_window_base')!=0xf54108fc or
+        proof.get('htp_mtg_syn_dmyvbb0_period_window_bytes')!=0x18 or
+        proof.get('htp_mtg_syn_dmyvbb0_period_physical_reset_known') is not False or
+        proof.get('htp_mtg_syn_dmyvbb0_period_ready_or_ack') is not False or
+        proof.get('htp_mtg_syn_dmyvbb0_window_base')!=0xf5410904 or
+        proof.get('htp_mtg_syn_dmyvbb0_window_bytes')!=4 or
+        proof.get('htp_mtg_syn_dmyvbb0_window_mask')!=0x03ffffff or
+        proof.get('htp_mtg_syn_dmyvbb0_window_functional_reset')!=0 or
+        proof.get('htp_mtg_syn_dmyvbb0_window_window_base')!=0xf54108fc or
+        proof.get('htp_mtg_syn_dmyvbb0_window_window_bytes')!=0x18 or
+        proof.get('htp_mtg_syn_dmyvbb0_window_physical_reset_known') is not False or
+        proof.get('htp_mtg_syn_dmyvbb0_window_ready_or_ack') is not False or
+        proof.get('htp_mtg_syn_dmyvbb0_hsmode_base')!=0xf5410908 or
+        proof.get('htp_mtg_syn_dmyvbb0_hsmode_bytes')!=4 or
+        proof.get('htp_mtg_syn_dmyvbb0_hsmode_mask')!=0x003f003f or
+        proof.get('htp_mtg_syn_dmyvbb0_hsmode_functional_reset')!=0 or
+        proof.get('htp_mtg_syn_dmyvbb0_hsmode_window_base')!=0xf54108fc or
+        proof.get('htp_mtg_syn_dmyvbb0_hsmode_window_bytes')!=0x18 or
+        proof.get('htp_mtg_syn_dmyvbb0_hsmode_physical_reset_known') is not False or
+        proof.get('htp_mtg_syn_dmyvbb0_hsmode_ready_or_ack') is not False or
+        proof.get('htp_mtg_syn_dmyvbb0_hsperiod_base')!=0xf541090c or
+        proof.get('htp_mtg_syn_dmyvbb0_hsperiod_bytes')!=4 or
+        proof.get('htp_mtg_syn_dmyvbb0_hsperiod_mask')!=0x03ffffff or
+        proof.get('htp_mtg_syn_dmyvbb0_hsperiod_functional_reset')!=0 or
+        proof.get('htp_mtg_syn_dmyvbb0_hsperiod_window_base')!=0xf54108fc or
+        proof.get('htp_mtg_syn_dmyvbb0_hsperiod_window_bytes')!=0x18 or
+        proof.get('htp_mtg_syn_dmyvbb0_hsperiod_physical_reset_known') is not False or
+        proof.get('htp_mtg_syn_dmyvbb0_hsperiod_ready_or_ack') is not False or
+        proof.get('htp_mtg_cdc_abb_sel_base')!=0xf5410200 or
+        proof.get('htp_mtg_cdc_abb_sel_bytes')!=4 or
+        proof.get('htp_mtg_cdc_abb_sel_mask')!=0xf or
+        proof.get('htp_mtg_cdc_abb_sel_functional_reset')!=0 or
+        proof.get('htp_mtg_cdc_abb_sel_window_base')!=0xf54101fc or
+        proof.get('htp_mtg_cdc_abb_sel_window_bytes')!=0x10 or
+        proof.get('htp_mtg_cdc_abb_sel_physical_reset_known') is not False or
+        proof.get('htp_mtg_cdc_abb_sel_ready_or_ack') is not False or
+        proof.get('htp_mtg_cdc_abb_ofst_base')!=0xf5410204 or
+        proof.get('htp_mtg_cdc_abb_ofst_bytes')!=4 or
+        proof.get('htp_mtg_cdc_abb_ofst_mask')!=0x803fffff or
+        proof.get('htp_mtg_cdc_abb_ofst_functional_reset')!=0 or
+        proof.get('htp_mtg_cdc_abb_ofst_physical_reset_known') is not False or
+        proof.get('htp_mtg_cdc_abb_ofst_ready_or_ack') is not False or
+        proof.get('htp_mtg_cdc_aud_sel_base')!=0xf5410208 or
+        proof.get('htp_mtg_cdc_aud_sel_bytes')!=4 or
+        proof.get('htp_mtg_cdc_aud_sel_mask')!=0xf or
+        proof.get('htp_mtg_cdc_aud_sel_functional_reset')!=0 or
+        proof.get('htp_mtg_cdc_aud_sel_window_base')!=0xf54101fc or
+        proof.get('htp_mtg_cdc_aud_sel_window_bytes')!=0x10 or
+        proof.get('htp_mtg_cdc_aud_sel_physical_reset_known') is not False or
+        proof.get('htp_mtg_cdc_aud_sel_ready_or_ack') is not False or
+        proof.get('htp_mtg_cdc_aud_ofst_base')!=0xf541020c or
+        proof.get('htp_mtg_cdc_aud_ofst_bytes')!=4 or
+        proof.get('htp_mtg_cdc_aud_ofst_mask')!=0x803fffff or
+        proof.get('htp_mtg_cdc_aud_ofst_functional_reset')!=0 or
+        proof.get('htp_mtg_cdc_aud_ofst_window_base')!=0xf541020c or
+        proof.get('htp_mtg_cdc_aud_ofst_window_bytes')!=0x10 or
+        proof.get('htp_mtg_cdc_aud_ofst_physical_reset_known') is not False or
+        proof.get('htp_mtg_cdc_aud_ofst_ready_or_ack') is not False or
+        proof.get('htp_mtg_syn_abb_period_base')!=0xf5410a18 or
+        proof.get('htp_mtg_syn_abb_period_bytes')!=4 or
+        proof.get('htp_mtg_syn_abb_period_mask')!=0x803fffff or
+        proof.get('htp_mtg_syn_abb_period_functional_reset')!=0 or
+        proof.get('htp_mtg_syn_abb_period_window_base')!=0xf5410a14 or
+        proof.get('htp_mtg_syn_abb_period_window_bytes')!=0x10 or
+        proof.get('htp_mtg_syn_abb_period_physical_reset_known') is not False or
+        proof.get('htp_mtg_syn_abb_period_ready_or_ack') is not False or
+        proof.get('htp_mtg_syn_abb_window_base')!=0xf5410a1c or
+        proof.get('htp_mtg_syn_abb_window_bytes')!=4 or
+        proof.get('htp_mtg_syn_abb_window_mask')!=0x003fffff or
+        proof.get('htp_mtg_syn_abb_window_functional_reset')!=0 or
+        proof.get('htp_mtg_syn_abb_window_physical_reset_known') is not False or
+        proof.get('htp_mtg_syn_abb_window_ready_or_ack') is not False or
+        proof.get('htp_mtg_cdc_dmyvbb0_sel_base')!=0xf5410168 or
+        proof.get('htp_mtg_cdc_dmyvbb0_sel_bytes')!=4 or
+        proof.get('htp_mtg_cdc_dmyvbb0_sel_mask')!=0xf or
+        proof.get('htp_mtg_cdc_dmyvbb0_sel_functional_reset')!=0 or
+        proof.get('htp_mtg_cdc_dmyvbb0_sel_window_base')!=0xf5410164 or
+        proof.get('htp_mtg_cdc_dmyvbb0_sel_window_bytes')!=0x10 or
+        proof.get('htp_mtg_cdc_dmyvbb0_sel_physical_reset_known') is not False or
+        proof.get('htp_mtg_cdc_dmyvbb0_sel_ready_or_ack') is not False or
+        proof.get('htp_mtg_cdc_dmyvbb0_ofst_base')!=0xf541016c or
+        proof.get('htp_mtg_cdc_dmyvbb0_ofst_bytes')!=4 or
+        proof.get('htp_mtg_cdc_dmyvbb0_ofst_mask')!=0x83ffffff or
+        proof.get('htp_mtg_cdc_dmyvbb0_ofst_functional_reset')!=0 or
+        proof.get('htp_mtg_cdc_dmyvbb0_ofst_physical_reset_known') is not False or
+        proof.get('htp_mtg_cdc_dmyvbb0_ofst_ready_or_ack') is not False or
+        proof.get('htp_mtg_cdc_reglt1_sel_base')!=0xf5410250 or
+        proof.get('htp_mtg_cdc_reglt1_sel_bytes')!=4 or
+        proof.get('htp_mtg_cdc_reglt1_sel_mask')!=0xf or
+        proof.get('htp_mtg_cdc_reglt1_sel_functional_reset')!=0 or
+        proof.get('htp_mtg_cdc_reglt1_sel_window_base')!=0xf541024c or
+        proof.get('htp_mtg_cdc_reglt1_sel_window_bytes')!=0x10 or
+        proof.get('htp_mtg_cdc_reglt1_sel_physical_reset_known') is not False or
+        proof.get('htp_mtg_cdc_reglt1_sel_ready_or_ack') is not False or
+        proof.get('htp_mtg_cdc_reglt1_ofst_base')!=0xf5410254 or
+        proof.get('htp_mtg_cdc_reglt1_ofst_bytes')!=4 or
+        proof.get('htp_mtg_cdc_reglt1_ofst_mask')!=0x83ffffff or
+        proof.get('htp_mtg_cdc_reglt1_ofst_functional_reset')!=0 or
+        proof.get('htp_mtg_cdc_reglt1_ofst_physical_reset_known') is not False or
+        proof.get('htp_mtg_cdc_reglt1_ofst_ready_or_ack') is not False or
+        proof.get('htp_mtg_syn_reglt1_period_base')!=0xf5410a98 or
+        proof.get('htp_mtg_syn_reglt1_period_bytes')!=4 or
+        proof.get('htp_mtg_syn_reglt1_period_mask')!=0x83ffffff or
+        proof.get('htp_mtg_syn_reglt1_period_functional_reset')!=0 or
+        proof.get('htp_mtg_syn_reglt1_period_window_base')!=0xf5410a94 or
+        proof.get('htp_mtg_syn_reglt1_period_window_bytes')!=0x10 or
+        proof.get('htp_mtg_syn_reglt1_period_physical_reset_known') is not False or
+        proof.get('htp_mtg_syn_reglt1_period_ready_or_ack') is not False or
+        proof.get('htp_mtg_syn_reglt1_window_base')!=0xf5410a9c or
+        proof.get('htp_mtg_syn_reglt1_window_bytes')!=4 or
+        proof.get('htp_mtg_syn_reglt1_window_mask')!=0x03ffffff or
+        proof.get('htp_mtg_syn_reglt1_window_functional_reset')!=0 or
+        proof.get('htp_mtg_syn_reglt1_window_physical_reset_known') is not False or
+        proof.get('htp_mtg_syn_reglt1_window_ready_or_ack') is not False or
+        proof.get('htp_mtg_syn_finv_0_base')!=0xf5410804 or
+        proof.get('htp_mtg_syn_finv_0_bytes')!=4 or
+        proof.get('htp_mtg_syn_finv_0_mask')!=0x10000000 or
+        proof.get('htp_mtg_syn_finv_0_functional_reset')!=0 or
+        proof.get('htp_mtg_syn_finv_0_window_base')!=0xf5410804 or
+        proof.get('htp_mtg_syn_finv_0_window_bytes')!=4 or
+        proof.get('htp_mtg_syn_finv_0_physical_reset_known') is not False or
+        proof.get('htp_mtg_syn_finv_0_ready_or_ack') is not False or
+        proof.get('htp_mtg_syn_aud_period_base')!=0xf5410a20 or
+        proof.get('htp_mtg_syn_aud_period_bytes')!=4 or
+        proof.get('htp_mtg_syn_aud_period_mask')!=0x003fffff or
+        proof.get('htp_mtg_syn_aud_period_functional_reset')!=0 or
+        proof.get('htp_mtg_syn_aud_period_window_base')!=0xf5410a14 or
+        proof.get('htp_mtg_syn_aud_period_window_bytes')!=0x10 or
+        proof.get('htp_mtg_syn_aud_period_physical_reset_known') is not False or
+        proof.get('htp_mtg_syn_aud_period_ready_or_ack') is not False or
+        proof.get('htp_mtg_syn_aud_window_base')!=0xf5410a24 or
+        proof.get('htp_mtg_syn_aud_window_bytes')!=4 or
+        proof.get('htp_mtg_syn_aud_window_mask')!=0x003fffff or
+        proof.get('htp_mtg_syn_aud_window_functional_reset')!=0 or
+        proof.get('htp_mtg_syn_aud_window_window_base')!=0xf5410a24 or
+        proof.get('htp_mtg_syn_aud_window_window_bytes')!=8 or
+        proof.get('htp_mtg_syn_aud_window_physical_reset_known') is not False or
+        proof.get('htp_mtg_syn_aud_window_ready_or_ack') is not False or
+        proof.get('htp_mtg_syn_aud_halfperiod_base')!=0xf5410a28 or
+        proof.get('htp_mtg_syn_aud_halfperiod_bytes')!=4 or
+        proof.get('htp_mtg_syn_aud_halfperiod_mask')!=0x003fffff or
+        proof.get('htp_mtg_syn_aud_halfperiod_functional_reset')!=0 or
+        proof.get('htp_mtg_syn_aud_halfperiod_window_base')!=0xf5410a24 or
+        proof.get('htp_mtg_syn_aud_halfperiod_window_bytes')!=8 or
+        proof.get('htp_mtg_syn_aud_halfperiod_physical_reset_known') is not False or
+        proof.get('htp_mtg_syn_aud_halfperiod_ready_or_ack') is not False or
+        proof.get('htp_mtg_cdc_dmyvbb3_sel_base')!=0xf5410180 or
+        proof.get('htp_mtg_cdc_dmyvbb3_sel_bytes')!=4 or
+        proof.get('htp_mtg_cdc_dmyvbb3_sel_mask')!=0xf or
+        proof.get('htp_mtg_cdc_dmyvbb3_sel_functional_reset')!=0 or
+        proof.get('htp_mtg_cdc_dmyvbb3_sel_window_base')!=0xf5410180 or
+        proof.get('htp_mtg_cdc_dmyvbb3_sel_window_bytes')!=8 or
+        proof.get('htp_mtg_cdc_dmyvbb3_sel_physical_reset_known') is not False or
+        proof.get('htp_mtg_cdc_dmyvbb3_sel_ready_or_ack') is not False or
+        proof.get('htp_mtg_cdc_dmyvbb3_ofst_base')!=0xf5410184 or
+        proof.get('htp_mtg_cdc_dmyvbb3_ofst_bytes')!=4 or
+        proof.get('htp_mtg_cdc_dmyvbb3_ofst_mask')!=0x83ffffff or
+        proof.get('htp_mtg_cdc_dmyvbb3_ofst_functional_reset')!=0 or
+        proof.get('htp_mtg_cdc_dmyvbb3_ofst_window_base')!=0xf5410180 or
+        proof.get('htp_mtg_cdc_dmyvbb3_ofst_window_bytes')!=8 or
+        proof.get('htp_mtg_cdc_dmyvbb3_ofst_physical_reset_known') is not False or
+        proof.get('htp_mtg_cdc_dmyvbb3_ofst_ready_or_ack') is not False or
+        proof.get('htp_mtg_syn_dmyvbb3_period_base')!=0xf5410930 or
+        proof.get('htp_mtg_syn_dmyvbb3_period_bytes')!=4 or
+        proof.get('htp_mtg_syn_dmyvbb3_period_mask')!=0x83ffffff or
+        proof.get('htp_mtg_syn_dmyvbb3_period_functional_reset')!=0 or
+        proof.get('htp_mtg_syn_dmyvbb3_period_window_base')!=0xf5410930 or
+        proof.get('htp_mtg_syn_dmyvbb3_period_window_bytes')!=16 or
+        proof.get('htp_mtg_syn_dmyvbb3_period_physical_reset_known') is not False or
+        proof.get('htp_mtg_syn_dmyvbb3_period_ready_or_ack') is not False or
+        proof.get('htp_mtg_syn_dmyvbb3_window_base')!=0xf5410934 or
+        proof.get('htp_mtg_syn_dmyvbb3_window_bytes')!=4 or
+        proof.get('htp_mtg_syn_dmyvbb3_window_mask')!=0x03ffffff or
+        proof.get('htp_mtg_syn_dmyvbb3_window_functional_reset')!=0 or
+        proof.get('htp_mtg_syn_dmyvbb3_window_window_base')!=0xf5410930 or
+        proof.get('htp_mtg_syn_dmyvbb3_window_window_bytes')!=16 or
+        proof.get('htp_mtg_syn_dmyvbb3_window_physical_reset_known') is not False or
+        proof.get('htp_mtg_syn_dmyvbb3_window_ready_or_ack') is not False or
+        proof.get('htp_mtg_syn_dmyvbb3_hsmode_base')!=0xf5410938 or
+        proof.get('htp_mtg_syn_dmyvbb3_hsmode_bytes')!=4 or
+        proof.get('htp_mtg_syn_dmyvbb3_hsmode_mask')!=0x003f003f or
+        proof.get('htp_mtg_syn_dmyvbb3_hsmode_functional_reset')!=0 or
+        proof.get('htp_mtg_syn_dmyvbb3_hsmode_window_base')!=0xf5410930 or
+        proof.get('htp_mtg_syn_dmyvbb3_hsmode_window_bytes')!=16 or
+        proof.get('htp_mtg_syn_dmyvbb3_hsmode_physical_reset_known') is not False or
+        proof.get('htp_mtg_syn_dmyvbb3_hsmode_ready_or_ack') is not False or
+        proof.get('htp_mtg_syn_dmyvbb3_hsperiod_base')!=0xf541093c or
+        proof.get('htp_mtg_syn_dmyvbb3_hsperiod_bytes')!=4 or
+        proof.get('htp_mtg_syn_dmyvbb3_hsperiod_mask')!=0x03ffffff or
+        proof.get('htp_mtg_syn_dmyvbb3_hsperiod_functional_reset')!=0 or
+        proof.get('htp_mtg_syn_dmyvbb3_hsperiod_window_base')!=0xf5410930 or
+        proof.get('htp_mtg_syn_dmyvbb3_hsperiod_window_bytes')!=16 or
+        proof.get('htp_mtg_syn_dmyvbb3_hsperiod_physical_reset_known') is not False or
+        proof.get('htp_mtg_syn_dmyvbb3_hsperiod_ready_or_ack') is not False or
+        proof.get('htp_mtg_group_count')!=10 or
+        proof.get('htp_mtg_group_sel_window_base')!=0xf5410118 or
+        proof.get('htp_mtg_group_sel_window_bytes')!=0x4c or
+        proof.get('htp_mtg_group_period_window_base')!=0xf5410858 or
+        proof.get('htp_mtg_group_period_window_bytes')!=0xa0 or
+        proof.get('htp_mtg_group_g9_ofst_in_dmyvbb0_sel_window') is not True or
+        proof.get('htp_mtg_group_finv_1_bits')!=0 or
+        proof.get('htp_mtg_group_async_1_bits')!=0x3020 or
+        proof.get('htp_mtg_groups')!=HTP_MTG_GROUPS or
+        proof.get('htp_mtg_group_physical_reset_known') is not False or
+        proof.get('htp_mtg_group_ready_or_ack') is not False or
+        proof.get('htp_special_group_count')!=2 or
+        proof.get('htp_lnzcv_sel_window_base')!=0xf5410228 or
+        proof.get('htp_lnzcv_sel_window_bytes')!=8 or
+        proof.get('htp_lnzcv_period_window_base')!=0xf5410a58 or
+        proof.get('htp_lnzcv_period_window_bytes')!=8 or
+        proof.get('htp_zpd_sel_window_base')!=0xf5410248 or
+        proof.get('htp_zpd_sel_window_bytes')!=4 or
+        proof.get('htp_zpd_period_window_base')!=0xf5410a88 or
+        proof.get('htp_zpd_period_window_bytes')!=0xc or
+        proof.get('htp_zpd_ofst_through_reglt1_sel_window') is not True or
+        proof.get('htp_zpd_hsperiod_through_reglt1_period_window') is not True or
+        proof.get('htp_special_groups')!=HTP_SPECIAL_GROUPS or
+        proof.get('htp_special_physical_reset_known') is not False or
+        proof.get('htp_special_ready_or_ack') is not False or
+        proof.get('htp_bit_table_window_base')!=0xf5410828 or
+        proof.get('htp_bit_table_window_bytes')!=0x10 or
+        proof.get('htp_bit_table')!=HTP_BIT_TABLE or
+        proof.get('htp_bit_table_physical_reset_known') is not False or
+        proof.get('htp_bit_table_ready_or_ack') is not False or
+        proof.get('htp_r67_groups')!=HTP_R67_GROUPS or
+        proof.get('htp_vph_pnl_sel_window_base')!=0xf54101b8 or proof.get('htp_vph_pnl_sel_window_bytes')!=0x10 or
+        proof.get('htp_vph_pnl_period_window_base')!=0xf54109a0 or proof.get('htp_vph_pnl_period_window_bytes')!=0x10 or
+        proof.get('htp_dmyvbb1_sel_window_base')!=0xf5410170 or proof.get('htp_dmyvbb1_sel_window_bytes')!=0x10 or
+        proof.get('htp_dmyvbb1_period_window_base')!=0xf5410910 or proof.get('htp_dmyvbb1_period_window_bytes')!=0x20 or
+        proof.get('htp_fcs_sel_window_base')!=0xf5410240 or proof.get('htp_fcs_sel_window_bytes')!=8 or
+        proof.get('htp_fcs_period_window_base')!=0xf5410a80 or proof.get('htp_fcs_period_window_bytes')!=8 or
+        proof.get('htp_fcs_5000_window_base')!=0xf5405000 or proof.get('htp_fcs_5000_window_bytes')!=4 or
+        proof.get('htp_reg818_mask')!=1 or
+        proof.get('htp_r67_physical_reset_known') is not False or
+        proof.get('htp_r67_ready_or_ack') is not False or
+        proof.get('htp_r68_groups')!=HTP_R68_GROUPS or
+        proof.get('htp_r68_covered_by')!=HTP_R68_COVERED_BY or
+        proof.get('htp_ext_device')!=HTP_EXT_DEVICE or proof.get('htp_ext_windows')!=HTP_EXT_WINDOWS or
+        proof.get('htp_ext_state')!='link:htp' or proof.get('htp_main_regions')!=32 or
+        proof.get('htp_r69_groups')!=HTP_R69_GROUPS or
+        proof.get('htp_r79_groups')!=HTP_R79_GROUPS or
+        proof.get('htp_r80_groups')!=HTP_R80_GROUPS or
+        proof.get('htp_r68_physical_reset_known') is not False or
+        proof.get('htp_r68_ready_or_ack') is not False or
         proof.get('p1_spi_component_profile')!='virtual-p1-pl022-component-v1' or
         proof.get('p1_spi_component_default_off') is not True or proof.get('p1_spi_peer_verified') is not False or
         proof.get('p1_dma_max_bytes')!=24*1024*1024 or
@@ -341,7 +889,7 @@ def stage(tree):
     if config.count(config_anchor)!=1:raise ValueError('Unknown ARM_VIRT Kconfig anchor')
     planned={'hw/core/null-machine.c':board.encode(),'hw/arm/virt.c':virt.encode(),
         'hw/arm/Kconfig':config.replace(config_anchor,config_anchor+'    select DESIGNWARE_I2C\n    select PL330\n    select PL080\n    select PL011\n').encode(),
-        'hw/misc/meson.build':originals['hw/misc/meson.build']+b"system_ss.add(when: 'CONFIG_ARM_VIRT', if_true: files('a7c2-cp/scu.c', 'a7c2-cp/scu-qemu.c', 'a7c2-cp/pl080-route-qemu.c', 'a7c2-cp/tpu.c', 'a7c2-cp/tpu-qemu.c', 'a7c2-cp/native-edma-qemu.c', 'a7c2-cp/native-peer-ram-qemu.c', 'a7c2-cp/registers.c', 'a7c2-cp/lli.c', 'a7c2-cp/sony_atu.c', 'a7c2-cp/atu_core.c', 'a7c2-cp/component-gic-groups-qemu.c', 'a7c2-cp/native-key-gpio-qemu.c'))\n"}
+        'hw/misc/meson.build':originals['hw/misc/meson.build']+b"system_ss.add(when: 'CONFIG_ARM_VIRT', if_true: files('a7c2-cp/scu.c', 'a7c2-cp/scu-qemu.c', 'a7c2-cp/htp.c', 'a7c2-cp/htp-qemu.c', 'a7c2-cp/pl080-route-qemu.c', 'a7c2-cp/tpu.c', 'a7c2-cp/tpu-qemu.c', 'a7c2-cp/native-edma-qemu.c', 'a7c2-cp/native-peer-ram-qemu.c', 'a7c2-cp/registers.c', 'a7c2-cp/lli.c', 'a7c2-cp/sony_atu.c', 'a7c2-cp/atu_core.c', 'a7c2-cp/component-gic-groups-qemu.c', 'a7c2-cp/native-key-gpio-qemu.c'))\n"}
     sources={}
     for name in FILES:
         target='hw/gpio/notify-qemu.c' if name=='native-notify-qemu.c' else 'hw/misc/a7c2-cp/'+name
@@ -367,6 +915,213 @@ def stage(tree):
         clock_bits=list(range(18,23)),reset_bits=list(range(24,29)),
         watchdog_original_semantics_preserved=True,shared_srst4_proxy=True,watchdog_misc_shadowed=False,
         cp_dfs_base=0xf1388f48,cp_dfs_bytes=0x14,cp_dfs_physical_compatible=False,cp_dfs_clocks_changed=False,
+        htp_reg5d0_base=0xf54005d0,htp_reg5d0_bytes=4,
+        htp_reg5d4_base=0xf54005d4,htp_reg5d4_bytes=4,
+        htp_reg5e0_base=0xf54005e0,htp_reg5e0_bytes=4,
+        htp_reg5e4_base=0xf54005e4,htp_reg5e4_bytes=4,
+        htp_regdd4_base=0xf5400dd4,htp_regdd4_bytes=4,
+        htp_regdd0_base=0xf5400dd0,htp_regdd0_bytes=4,
+        htp_reg5d4_window_base=0xf54005c0,htp_reg5d4_window_bytes=0x30,
+        htp_regdd4_window_base=0xf5400dc0,htp_regdd4_window_bytes=0x20,
+        htp_reg5d0_reset_known=False,htp_reg5d0_ready_or_ack=False,
+        htp_reg5d4_reset_known=False,htp_reg5d4_ready_or_ack=False,
+        htp_reg5e0_reset_known=False,htp_reg5e0_ready_or_ack=False,
+        htp_reg5e4_reset_known=False,htp_reg5e4_ready_or_ack=False,
+        htp_regdd4_reset_known=False,htp_regdd4_ready_or_ack=False,
+        htp_regdd0_reset_known=False,htp_regdd0_ready_or_ack=False,
+        htp_frcrtg2_base=0xf5408038,htp_frcrtg2_bytes=4,
+        htp_frcrtg2_mask=0x0001c000,htp_frcrtg2_functional_reset=0,
+        htp_frcrtg2_window_base=0xf5408030,htp_frcrtg2_window_bytes=0x10,
+        htp_frcrtg2_physical_reset_known=False,htp_frcrtg2_ready_or_ack=False,
+        htp_reg8030_base=0xf5408030,htp_reg8030_mask=0x02400000,htp_reg8030_functional_reset=0,
+        htp_reg8034_base=0xf5408034,htp_reg8034_mask=0x01200000,htp_reg8034_functional_reset=0,
+        htp_reg803x_opaque_config=True,htp_reg803x_physical_reset_known=False,htp_reg803x_ready_or_ack=False,
+        htp_mtg_sel_base=0xf5411000,htp_mtg_sel_bytes=4,
+        htp_mtg_sel_mask=3,htp_mtg_sel_functional_reset=0,
+        htp_mtg_sel_window_base=0xf5410ff0,htp_mtg_sel_window_bytes=0x30,
+        htp_mtg_sel_physical_reset_known=False,htp_mtg_sel_ready_or_ack=False,
+        htp_mtg_sel_hd_period_base=0xf5411010,htp_mtg_sel_hd_period_bytes=4,
+        htp_mtg_sel_hd_period_reset_known=False,htp_mtg_sel_hd_period_ready_or_ack=False,
+        htp_mtg_sel_24_period_base=0xf5411014,htp_mtg_sel_24_period_bytes=4,
+        htp_mtg_sel_24_period_reset_known=False,htp_mtg_sel_24_period_ready_or_ack=False,
+        htp_mtg_ref_det_base=0xf5410004,htp_mtg_ref_det_bytes=4,
+        htp_mtg_ref_det_mask=0x000f0f0f,htp_mtg_ref_det_functional_reset=0,
+        htp_mtg_ref_det_window_base=0xf5410000,htp_mtg_ref_det_window_bytes=0x20,
+        htp_mtg_ref_det_physical_reset_known=False,htp_mtg_ref_det_ready_or_ack=False,
+        htp_mtg_ref_hd_base=0xf5410008,htp_mtg_ref_hd_bytes=4,
+        htp_mtg_ref_hd_reset_known=False,htp_mtg_ref_hd_ready_or_ack=False,
+        htp_mtg_ref_24_base=0xf541000c,htp_mtg_ref_24_bytes=4,
+        htp_mtg_ref_24_reset_known=False,htp_mtg_ref_24_ready_or_ack=False,
+        htp_mtg_cdc_recv_sel_base=0xf5410210,htp_mtg_cdc_recv_sel_bytes=4,
+        htp_mtg_cdc_recv_sel_mask=0xf,htp_mtg_cdc_recv_sel_functional_reset=0,
+        htp_mtg_cdc_recv_sel_window_base=0xf541020c,htp_mtg_cdc_recv_sel_window_bytes=0x10,
+        htp_mtg_cdc_recv_sel_physical_reset_known=False,htp_mtg_cdc_recv_sel_ready_or_ack=False,
+        htp_mtg_cdc_recv_ofst_base=0xf5410214,htp_mtg_cdc_recv_ofst_bytes=4,
+        htp_mtg_cdc_recv_ofst_mask=0x803fffff,htp_mtg_cdc_recv_ofst_functional_reset=0,
+        htp_mtg_cdc_recv_ofst_physical_reset_known=False,htp_mtg_cdc_recv_ofst_ready_or_ack=False,
+        htp_mtg_syn_recv_period_base=0xf5410a30,htp_mtg_syn_recv_period_bytes=4,
+        htp_mtg_syn_recv_period_mask=0x803fffff,htp_mtg_syn_recv_period_functional_reset=0,
+        htp_mtg_syn_recv_period_window_base=0xf5410a2c,htp_mtg_syn_recv_period_window_bytes=0x20,
+        htp_mtg_syn_recv_period_physical_reset_known=False,htp_mtg_syn_recv_period_ready_or_ack=False,
+        htp_mtg_syn_recv_window_base=0xf5410a34,htp_mtg_syn_recv_window_bytes=4,
+        htp_mtg_syn_recv_window_mask=0x003fffff,htp_mtg_syn_recv_window_functional_reset=0,
+        htp_mtg_syn_recv_window_physical_reset_known=False,htp_mtg_syn_recv_window_ready_or_ack=False,
+        htp_mtg_syn_recv_hsmode_base=0xf5410a38,htp_mtg_syn_recv_hsmode_bytes=4,
+        htp_mtg_syn_recv_hsmode_mask=0x003f003f,htp_mtg_syn_recv_hsmode_functional_reset=0,
+        htp_mtg_syn_recv_hsmode_physical_reset_known=False,htp_mtg_syn_recv_hsmode_ready_or_ack=False,
+        htp_mtg_syn_recv_hsperiod_base=0xf5410a3c,htp_mtg_syn_recv_hsperiod_bytes=4,
+        htp_mtg_syn_recv_hsperiod_mask=0x003fffff,htp_mtg_syn_recv_hsperiod_functional_reset=0,
+        htp_mtg_syn_recv_hsperiod_physical_reset_known=False,htp_mtg_syn_recv_hsperiod_ready_or_ack=False,
+        htp_mtg_syn_finv_1_base=0xf5410808,htp_mtg_syn_finv_1_bytes=4,
+        htp_mtg_syn_finv_1_mask=0x00100000,htp_mtg_syn_finv_1_functional_reset=0,
+        htp_mtg_syn_finv_1_window_base=0xf5410808,htp_mtg_syn_finv_1_window_bytes=0x14,
+        htp_mtg_syn_finv_1_physical_reset_known=False,htp_mtg_syn_finv_1_ready_or_ack=False,
+        htp_mtg_syn_async_0_base=0xf541080c,htp_mtg_syn_async_0_bytes=4,
+        htp_mtg_syn_async_0_mask=0x01000000,htp_mtg_syn_async_0_functional_reset=0,
+        htp_mtg_syn_async_0_window_base=0xf5410808,htp_mtg_syn_async_0_window_bytes=0x14,
+        htp_mtg_syn_async_0_physical_reset_known=False,htp_mtg_syn_async_0_ready_or_ack=False,
+        htp_mtg_syn_async_1_base=0xf5410810,htp_mtg_syn_async_1_bytes=4,
+        htp_mtg_syn_async_1_mask=0x00103020,htp_mtg_syn_async_1_functional_reset=0,
+        htp_mtg_syn_async_1_window_base=0xf5410808,htp_mtg_syn_async_1_window_bytes=0x14,
+        htp_mtg_syn_async_1_physical_reset_known=False,htp_mtg_syn_async_1_ready_or_ack=False,
+        htp_mtg_syn_async_2_base=0xf5410814,htp_mtg_syn_async_2_bytes=4,
+        htp_mtg_syn_async_2_mask=0x01010100,htp_mtg_syn_async_2_functional_reset=0,
+        htp_mtg_syn_async_2_window_base=0xf5410808,htp_mtg_syn_async_2_window_bytes=0x14,
+        htp_mtg_syn_async_2_physical_reset_known=False,htp_mtg_syn_async_2_ready_or_ack=False,
+        htp_mtg_syn_dmyvbb0_period_base=0xf5410900,htp_mtg_syn_dmyvbb0_period_bytes=4,
+        htp_mtg_syn_dmyvbb0_period_mask=0x83ffffff,htp_mtg_syn_dmyvbb0_period_functional_reset=0,
+        htp_mtg_syn_dmyvbb0_period_window_base=0xf54108fc,htp_mtg_syn_dmyvbb0_period_window_bytes=0x18,
+        htp_mtg_syn_dmyvbb0_period_physical_reset_known=False,htp_mtg_syn_dmyvbb0_period_ready_or_ack=False,
+        htp_mtg_syn_dmyvbb0_window_base=0xf5410904,htp_mtg_syn_dmyvbb0_window_bytes=4,
+        htp_mtg_syn_dmyvbb0_window_mask=0x03ffffff,htp_mtg_syn_dmyvbb0_window_functional_reset=0,
+        htp_mtg_syn_dmyvbb0_window_window_base=0xf54108fc,htp_mtg_syn_dmyvbb0_window_window_bytes=0x18,
+        htp_mtg_syn_dmyvbb0_window_physical_reset_known=False,htp_mtg_syn_dmyvbb0_window_ready_or_ack=False,
+        htp_mtg_syn_dmyvbb0_hsmode_base=0xf5410908,htp_mtg_syn_dmyvbb0_hsmode_bytes=4,
+        htp_mtg_syn_dmyvbb0_hsmode_mask=0x003f003f,htp_mtg_syn_dmyvbb0_hsmode_functional_reset=0,
+        htp_mtg_syn_dmyvbb0_hsmode_window_base=0xf54108fc,htp_mtg_syn_dmyvbb0_hsmode_window_bytes=0x18,
+        htp_mtg_syn_dmyvbb0_hsmode_physical_reset_known=False,htp_mtg_syn_dmyvbb0_hsmode_ready_or_ack=False,
+        htp_mtg_syn_dmyvbb0_hsperiod_base=0xf541090c,htp_mtg_syn_dmyvbb0_hsperiod_bytes=4,
+        htp_mtg_syn_dmyvbb0_hsperiod_mask=0x03ffffff,htp_mtg_syn_dmyvbb0_hsperiod_functional_reset=0,
+        htp_mtg_syn_dmyvbb0_hsperiod_window_base=0xf54108fc,htp_mtg_syn_dmyvbb0_hsperiod_window_bytes=0x18,
+        htp_mtg_syn_dmyvbb0_hsperiod_physical_reset_known=False,htp_mtg_syn_dmyvbb0_hsperiod_ready_or_ack=False,
+        htp_mtg_cdc_abb_sel_base=0xf5410200,htp_mtg_cdc_abb_sel_bytes=4,
+        htp_mtg_cdc_abb_sel_mask=0xf,htp_mtg_cdc_abb_sel_functional_reset=0,
+        htp_mtg_cdc_abb_sel_window_base=0xf54101fc,htp_mtg_cdc_abb_sel_window_bytes=0x10,
+        htp_mtg_cdc_abb_sel_physical_reset_known=False,htp_mtg_cdc_abb_sel_ready_or_ack=False,
+        htp_mtg_cdc_abb_ofst_base=0xf5410204,htp_mtg_cdc_abb_ofst_bytes=4,
+        htp_mtg_cdc_abb_ofst_mask=0x803fffff,htp_mtg_cdc_abb_ofst_functional_reset=0,
+        htp_mtg_cdc_abb_ofst_physical_reset_known=False,htp_mtg_cdc_abb_ofst_ready_or_ack=False,
+        htp_mtg_cdc_aud_sel_base=0xf5410208,htp_mtg_cdc_aud_sel_bytes=4,
+        htp_mtg_cdc_aud_sel_mask=0xf,htp_mtg_cdc_aud_sel_functional_reset=0,
+        htp_mtg_cdc_aud_sel_window_base=0xf54101fc,htp_mtg_cdc_aud_sel_window_bytes=0x10,
+        htp_mtg_cdc_aud_sel_physical_reset_known=False,htp_mtg_cdc_aud_sel_ready_or_ack=False,
+        htp_mtg_cdc_aud_ofst_base=0xf541020c,htp_mtg_cdc_aud_ofst_bytes=4,
+        htp_mtg_cdc_aud_ofst_mask=0x803fffff,htp_mtg_cdc_aud_ofst_functional_reset=0,
+        htp_mtg_cdc_aud_ofst_window_base=0xf541020c,htp_mtg_cdc_aud_ofst_window_bytes=0x10,
+        htp_mtg_cdc_aud_ofst_physical_reset_known=False,htp_mtg_cdc_aud_ofst_ready_or_ack=False,
+        htp_mtg_syn_abb_period_base=0xf5410a18,htp_mtg_syn_abb_period_bytes=4,
+        htp_mtg_syn_abb_period_mask=0x803fffff,htp_mtg_syn_abb_period_functional_reset=0,
+        htp_mtg_syn_abb_period_window_base=0xf5410a14,htp_mtg_syn_abb_period_window_bytes=0x10,
+        htp_mtg_syn_abb_period_physical_reset_known=False,htp_mtg_syn_abb_period_ready_or_ack=False,
+        htp_mtg_syn_abb_window_base=0xf5410a1c,htp_mtg_syn_abb_window_bytes=4,
+        htp_mtg_syn_abb_window_mask=0x003fffff,htp_mtg_syn_abb_window_functional_reset=0,
+        htp_mtg_syn_abb_window_physical_reset_known=False,htp_mtg_syn_abb_window_ready_or_ack=False,
+        htp_mtg_cdc_dmyvbb0_sel_base=0xf5410168,htp_mtg_cdc_dmyvbb0_sel_bytes=4,
+        htp_mtg_cdc_dmyvbb0_sel_mask=0xf,htp_mtg_cdc_dmyvbb0_sel_functional_reset=0,
+        htp_mtg_cdc_dmyvbb0_sel_window_base=0xf5410164,htp_mtg_cdc_dmyvbb0_sel_window_bytes=0x10,
+        htp_mtg_cdc_dmyvbb0_sel_physical_reset_known=False,htp_mtg_cdc_dmyvbb0_sel_ready_or_ack=False,
+        htp_mtg_cdc_dmyvbb0_ofst_base=0xf541016c,htp_mtg_cdc_dmyvbb0_ofst_bytes=4,
+        htp_mtg_cdc_dmyvbb0_ofst_mask=0x83ffffff,htp_mtg_cdc_dmyvbb0_ofst_functional_reset=0,
+        htp_mtg_cdc_dmyvbb0_ofst_physical_reset_known=False,htp_mtg_cdc_dmyvbb0_ofst_ready_or_ack=False,
+        htp_mtg_cdc_reglt1_sel_base=0xf5410250,htp_mtg_cdc_reglt1_sel_bytes=4,
+        htp_mtg_cdc_reglt1_sel_mask=0xf,htp_mtg_cdc_reglt1_sel_functional_reset=0,
+        htp_mtg_cdc_reglt1_sel_window_base=0xf541024c,htp_mtg_cdc_reglt1_sel_window_bytes=0x10,
+        htp_mtg_cdc_reglt1_sel_physical_reset_known=False,htp_mtg_cdc_reglt1_sel_ready_or_ack=False,
+        htp_mtg_cdc_reglt1_ofst_base=0xf5410254,htp_mtg_cdc_reglt1_ofst_bytes=4,
+        htp_mtg_cdc_reglt1_ofst_mask=0x83ffffff,htp_mtg_cdc_reglt1_ofst_functional_reset=0,
+        htp_mtg_cdc_reglt1_ofst_physical_reset_known=False,htp_mtg_cdc_reglt1_ofst_ready_or_ack=False,
+        htp_mtg_syn_reglt1_period_base=0xf5410a98,htp_mtg_syn_reglt1_period_bytes=4,
+        htp_mtg_syn_reglt1_period_mask=0x83ffffff,htp_mtg_syn_reglt1_period_functional_reset=0,
+        htp_mtg_syn_reglt1_period_window_base=0xf5410a94,htp_mtg_syn_reglt1_period_window_bytes=0x10,
+        htp_mtg_syn_reglt1_period_physical_reset_known=False,htp_mtg_syn_reglt1_period_ready_or_ack=False,
+        htp_mtg_syn_reglt1_window_base=0xf5410a9c,htp_mtg_syn_reglt1_window_bytes=4,
+        htp_mtg_syn_reglt1_window_mask=0x03ffffff,htp_mtg_syn_reglt1_window_functional_reset=0,
+        htp_mtg_syn_reglt1_window_physical_reset_known=False,htp_mtg_syn_reglt1_window_ready_or_ack=False,
+        htp_mtg_syn_finv_0_base=0xf5410804,htp_mtg_syn_finv_0_bytes=4,
+        htp_mtg_syn_finv_0_mask=0x10000000,htp_mtg_syn_finv_0_functional_reset=0,
+        htp_mtg_syn_finv_0_window_base=0xf5410804,htp_mtg_syn_finv_0_window_bytes=4,
+        htp_mtg_syn_finv_0_physical_reset_known=False,htp_mtg_syn_finv_0_ready_or_ack=False,
+        htp_mtg_syn_aud_period_base=0xf5410a20,htp_mtg_syn_aud_period_bytes=4,
+        htp_mtg_syn_aud_period_mask=0x003fffff,htp_mtg_syn_aud_period_functional_reset=0,
+        htp_mtg_syn_aud_period_window_base=0xf5410a14,htp_mtg_syn_aud_period_window_bytes=0x10,
+        htp_mtg_syn_aud_period_physical_reset_known=False,htp_mtg_syn_aud_period_ready_or_ack=False,
+        htp_mtg_syn_aud_window_base=0xf5410a24,htp_mtg_syn_aud_window_bytes=4,
+        htp_mtg_syn_aud_window_mask=0x003fffff,htp_mtg_syn_aud_window_functional_reset=0,
+        htp_mtg_syn_aud_window_window_base=0xf5410a24,htp_mtg_syn_aud_window_window_bytes=8,
+        htp_mtg_syn_aud_window_physical_reset_known=False,htp_mtg_syn_aud_window_ready_or_ack=False,
+        htp_mtg_syn_aud_halfperiod_base=0xf5410a28,htp_mtg_syn_aud_halfperiod_bytes=4,
+        htp_mtg_syn_aud_halfperiod_mask=0x003fffff,htp_mtg_syn_aud_halfperiod_functional_reset=0,
+        htp_mtg_syn_aud_halfperiod_window_base=0xf5410a24,htp_mtg_syn_aud_halfperiod_window_bytes=8,
+        htp_mtg_syn_aud_halfperiod_physical_reset_known=False,htp_mtg_syn_aud_halfperiod_ready_or_ack=False,
+        htp_mtg_cdc_dmyvbb3_sel_base=0xf5410180,htp_mtg_cdc_dmyvbb3_sel_bytes=4,
+        htp_mtg_cdc_dmyvbb3_sel_mask=0xf,htp_mtg_cdc_dmyvbb3_sel_functional_reset=0,
+        htp_mtg_cdc_dmyvbb3_sel_window_base=0xf5410180,htp_mtg_cdc_dmyvbb3_sel_window_bytes=8,
+        htp_mtg_cdc_dmyvbb3_sel_physical_reset_known=False,htp_mtg_cdc_dmyvbb3_sel_ready_or_ack=False,
+        htp_mtg_cdc_dmyvbb3_ofst_base=0xf5410184,htp_mtg_cdc_dmyvbb3_ofst_bytes=4,
+        htp_mtg_cdc_dmyvbb3_ofst_mask=0x83ffffff,htp_mtg_cdc_dmyvbb3_ofst_functional_reset=0,
+        htp_mtg_cdc_dmyvbb3_ofst_window_base=0xf5410180,htp_mtg_cdc_dmyvbb3_ofst_window_bytes=8,
+        htp_mtg_cdc_dmyvbb3_ofst_physical_reset_known=False,htp_mtg_cdc_dmyvbb3_ofst_ready_or_ack=False,
+        htp_mtg_syn_dmyvbb3_period_base=0xf5410930,htp_mtg_syn_dmyvbb3_period_bytes=4,
+        htp_mtg_syn_dmyvbb3_period_mask=0x83ffffff,htp_mtg_syn_dmyvbb3_period_functional_reset=0,
+        htp_mtg_syn_dmyvbb3_period_window_base=0xf5410930,htp_mtg_syn_dmyvbb3_period_window_bytes=0x10,
+        htp_mtg_syn_dmyvbb3_period_physical_reset_known=False,htp_mtg_syn_dmyvbb3_period_ready_or_ack=False,
+        htp_mtg_syn_dmyvbb3_window_base=0xf5410934,htp_mtg_syn_dmyvbb3_window_bytes=4,
+        htp_mtg_syn_dmyvbb3_window_mask=0x03ffffff,htp_mtg_syn_dmyvbb3_window_functional_reset=0,
+        htp_mtg_syn_dmyvbb3_window_window_base=0xf5410930,htp_mtg_syn_dmyvbb3_window_window_bytes=0x10,
+        htp_mtg_syn_dmyvbb3_window_physical_reset_known=False,htp_mtg_syn_dmyvbb3_window_ready_or_ack=False,
+        htp_mtg_syn_dmyvbb3_hsmode_base=0xf5410938,htp_mtg_syn_dmyvbb3_hsmode_bytes=4,
+        htp_mtg_syn_dmyvbb3_hsmode_mask=0x003f003f,htp_mtg_syn_dmyvbb3_hsmode_functional_reset=0,
+        htp_mtg_syn_dmyvbb3_hsmode_window_base=0xf5410930,htp_mtg_syn_dmyvbb3_hsmode_window_bytes=0x10,
+        htp_mtg_syn_dmyvbb3_hsmode_physical_reset_known=False,htp_mtg_syn_dmyvbb3_hsmode_ready_or_ack=False,
+        htp_mtg_syn_dmyvbb3_hsperiod_base=0xf541093c,htp_mtg_syn_dmyvbb3_hsperiod_bytes=4,
+        htp_mtg_syn_dmyvbb3_hsperiod_mask=0x03ffffff,htp_mtg_syn_dmyvbb3_hsperiod_functional_reset=0,
+        htp_mtg_syn_dmyvbb3_hsperiod_window_base=0xf5410930,htp_mtg_syn_dmyvbb3_hsperiod_window_bytes=0x10,
+        htp_mtg_syn_dmyvbb3_hsperiod_physical_reset_known=False,htp_mtg_syn_dmyvbb3_hsperiod_ready_or_ack=False,
+        htp_mtg_group_count=10,htp_mtg_group_sel_window_base=0xf5410118,htp_mtg_group_sel_window_bytes=0x4c,
+        htp_mtg_group_period_window_base=0xf5410858,htp_mtg_group_period_window_bytes=0xa0,
+        htp_mtg_group_g9_ofst_in_dmyvbb0_sel_window=True,
+        htp_mtg_group_finv_1_bits=0,htp_mtg_group_async_1_bits=0x3020,
+        htp_mtg_groups=[dict(g) for g in HTP_MTG_GROUPS],
+        htp_mtg_group_physical_reset_known=False,htp_mtg_group_ready_or_ack=False,
+        htp_special_group_count=2,
+        htp_lnzcv_sel_window_base=0xf5410228,htp_lnzcv_sel_window_bytes=8,
+        htp_lnzcv_period_window_base=0xf5410a58,htp_lnzcv_period_window_bytes=8,
+        htp_zpd_sel_window_base=0xf5410248,htp_zpd_sel_window_bytes=4,
+        htp_zpd_period_window_base=0xf5410a88,htp_zpd_period_window_bytes=0xc,
+        htp_zpd_ofst_through_reglt1_sel_window=True,
+        htp_zpd_hsperiod_through_reglt1_period_window=True,
+        htp_special_groups=[dict(g) for g in HTP_SPECIAL_GROUPS],
+        htp_special_physical_reset_known=False,htp_special_ready_or_ack=False,
+        htp_bit_table_window_base=0xf5410828,htp_bit_table_window_bytes=0x10,
+        htp_bit_table=[dict(g) for g in HTP_BIT_TABLE],
+        htp_bit_table_physical_reset_known=False,htp_bit_table_ready_or_ack=False,
+        htp_r67_groups=[dict(g) for g in HTP_R67_GROUPS],
+        htp_vph_pnl_sel_window_base=0xf54101b8,htp_vph_pnl_sel_window_bytes=0x10,
+        htp_vph_pnl_period_window_base=0xf54109a0,htp_vph_pnl_period_window_bytes=0x10,
+        htp_dmyvbb1_sel_window_base=0xf5410170,htp_dmyvbb1_sel_window_bytes=0x10,
+        htp_dmyvbb1_period_window_base=0xf5410910,htp_dmyvbb1_period_window_bytes=0x20,
+        htp_fcs_sel_window_base=0xf5410240,htp_fcs_sel_window_bytes=8,
+        htp_fcs_period_window_base=0xf5410a80,htp_fcs_period_window_bytes=8,
+        htp_fcs_5000_window_base=0xf5405000,htp_fcs_5000_window_bytes=4,
+        htp_reg818_mask=1,htp_r67_physical_reset_known=False,htp_r67_ready_or_ack=False,
+        htp_r68_groups=[dict(g) for g in HTP_R68_GROUPS],
+        htp_r68_covered_by=[list(x) for x in HTP_R68_COVERED_BY],
+        htp_ext_device=HTP_EXT_DEVICE,htp_ext_windows=[list(w) for w in HTP_EXT_WINDOWS],
+        htp_ext_state='link:htp',htp_main_regions=32,
+        htp_r69_groups=[dict(g) for g in HTP_R69_GROUPS],
+        htp_r79_groups=[dict(g) for g in HTP_R79_GROUPS],
+        htp_r80_groups=[dict(g) for g in HTP_R80_GROUPS],
+        htp_r68_physical_reset_known=False,htp_r68_ready_or_ack=False,
         p1_spi_component_profile='virtual-p1-pl022-component-v1',p1_spi_component_default_off=True,p1_spi_peer_verified=False,
         p1_dma_max_bytes=24*1024*1024,
         tpu_bases=[0xf100b000+i*0x1000 for i in range(6)],tpu_configuration_only=True,tpu_runtime_supported=False,

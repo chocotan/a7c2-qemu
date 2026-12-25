@@ -573,8 +573,9 @@ def test_cli_prepare_and_admit_ap_json_only(inputs, monkeypatch, capsys):
     assert not stderr.out and json.loads(stderr.err)['admitted'] is False
 
 
-def test_ap_claim_binds_generation_nonce_and_is_not_replayable(pair):
-    command=link.ap_probe_command()
+@pytest.mark.parametrize('observe',[True,False])
+def test_ap_claim_binds_generation_nonce_and_is_not_replayable(pair,observe):
+    command=link.ap_probe_command(observe)
     claim,claim_sha=link.create_ap_admission_claim(pair.directory,pair.binary,command)
     loaded,loaded_sha=link.read_ap_admission_claim(pair.directory)
     assert loaded==claim and loaded_sha==claim_sha

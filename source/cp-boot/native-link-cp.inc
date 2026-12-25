@@ -16,4 +16,12 @@
                 sysbus_connect_irq(edma_bus, 1 + i,
                     qdev_get_gpio_in_named(gate, "edma", i));
             }
+            /* r77 experimental candidate (physical=false, not a Sony map proof): CPU-visible
+             * low window 0x09000000..0x10000000 on the same peer backing (region 1 of the peer
+             * view, identity source offset). Priority -1 keeps the CP OOM region (0x0ca21000,
+             * priority 0) on top. Only the CP machine maps it; the eDMA container is unchanged. */
+            memory_region_add_subregion_overlap(get_system_memory(), 0x09000000,
+                sysbus_mmio_get_region(SYS_BUS_DEVICE(view), 1), -1);
+            fprintf(stderr, "NATIVE_LINK side=cp cp_low_peer_alias=0x09000000..0x10000000 "
+                    "same_peer_backing=1 experimental=1 physical_compatible=0\n");
         }

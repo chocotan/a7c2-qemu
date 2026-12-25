@@ -85,7 +85,8 @@ def test_dfs_clock_runs_and_always_restores_pause(failure):
     assert cp.events.count('cont')==1 and cp.events.count('stop')==1
 
 
-def test_single_scu_selection_never_claims_full_batch(tmp_path, monkeypatch):
+@pytest.mark.parametrize('selection',['scu_i2c','htp'])
+def test_single_component_selection_never_claims_full_batch(tmp_path, monkeypatch, selection):
     api=checker();namespace=api['run'].__globals__
     binary=tmp_path/'fixture-qemu';binary.write_bytes(b'not executed')
     class Endpoint:
@@ -105,12 +106,13 @@ def test_single_scu_selection_never_claims_full_batch(tmp_path, monkeypatch):
         if str(path).endswith('native-qtest.py'):return {'NativeEndpoint':Endpoint}
         raise AssertionError(path)
     monkeypatch.setattr(namespace['runpy'],'run_path',load)
-    monkeypatch.setitem(namespace,'scu_i2c',lambda _cp:{'fixture':True})
-    result=api['run'](binary,tmp_path/'output',only='scu_i2c')
+    function_name='scu_i2c' if selection=='scu_i2c' else 'htp_reg5d4_transactions'
+    monkeypatch.setitem(namespace,function_name,lambda _cp:{'fixture':True})
+    result=api['run'](binary,tmp_path/'output',only=selection)
     assert result['schema']=='a7c2-native-device-batch-v3'
     assert result['selected_checks_verified'] and not result['verified']
-    assert result['selection']=='scu_i2c' and result['executed_checks']==['scu_i2c']
-    assert list(result['checks'])==['scu_i2c'] and not result['original_cp_consumption_verified']
+    assert result['selection']==selection and result['executed_checks']==[selection]
+    assert list(result['checks'])==[selection] and not result['original_cp_consumption_verified']
 
 
 def test_rejected_reads_direct_child_fd_output_with_integer_log_name(tmp_path):
@@ -124,6 +126,19 @@ def test_rejected_reads_direct_child_fd_output_with_integer_log_name(tmp_path):
         machine=SimpleNamespace(log=stream,out=tmp_path,side='cp',read=read)
         result=checker()['rejected'](machine,0xf10120fc,'CP_SCU')
         assert result['address']=='0xf10120fc' and 'result=1' in result['raw_log']
+
+
+def test_rejected_writes_direct_child_fd_output_with_integer_log_name(tmp_path):
+    path=tmp_path/'cp.stderr'
+    fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+    with os.fdopen(fd,'wb') as stream:
+        assert isinstance(stream.name,int)
+        def write(address,value):
+            os.write(stream.fileno(),b'CP_HTP op=write offset=0x7a78 value=0x4001 result=-1\n')
+        machine=SimpleNamespace(log=stream,out=tmp_path,side='cp',write=write)
+        result=checker()['rejected_write'](machine,0xf5408038,0x4001,'CP_HTP')
+        assert result['address']=='0xf5408038' and result['value']=='0x4001'
+        assert 'result=-1' in result['raw_log']
 
 
 def test_connected_uses_fixed_endpoint_log_paths(tmp_path):

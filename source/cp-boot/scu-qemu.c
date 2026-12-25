@@ -17,7 +17,7 @@
 
 #define TYPE_CP_SCU "a7c2-cp-scu"
 OBJECT_DECLARE_SIMPLE_TYPE(CpScuState, CP_SCU)
-#define SCU_REGIONS 14
+#define SCU_REGIONS 18
 #define I2C_BANKS 5
 #define DMA_BANKS 4
 #define PL330_BANKS 2
@@ -25,16 +25,26 @@ OBJECT_DECLARE_SIMPLE_TYPE(CpScuState, CP_SCU)
 #define TPU_BANKS 6
 #define TIMER_RESET_REGION (SCU_REGIONS + BUS_BANKS)
 #define DFS_REGION (TIMER_RESET_REGION + 1)
+#define CLK34_REGION (DFS_REGION + 1) /* appended; earlier indices keep their meanings */
+#define PLL_WORD9_REGION (CLK34_REGION + 1) /* appended; earlier indices keep their meanings */
 #define DFS_DELAY_NS 1000u
+#define PLL_DELAY_NS 1000u /* explicit virtual delay; not physical calibration */
 #define WDT_RESET_BIT (1u << 18)
 #define TPU_RESET_MASK (0x3fu << 20)
 struct CpScuRegion { CpScuState *owner; uint32_t base; int bank; };
+struct CpScuPllTimer {
+    CpScuState *owner;
+    QEMUTimer *timer;
+    unsigned index;
+    uint64_t generation;
+};
 struct CpScuState {
     SysBusDevice parent_obj;
-    MemoryRegion regions[SCU_REGIONS + BUS_BANKS + 2];
-    struct CpScuRegion contexts[SCU_REGIONS + BUS_BANKS + 2];
+    MemoryRegion regions[SCU_REGIONS + BUS_BANKS + 4];
+    struct CpScuRegion contexts[SCU_REGIONS + BUS_BANKS + 4];
     struct cp_scu state;
     QEMUTimer *dfs_timer;
+    struct CpScuPllTimer pll_timer[CP_SCU_PLL_WORDS];
     DeviceState *i2c[I2C_BANKS];
     DeviceState *dma[DMA_BANKS];
     AddressSpace *bus_spaces[BUS_BANKS];
@@ -47,6 +57,10 @@ struct CpScuState {
 static const uint32_t region_bases[SCU_REGIONS] = {
     0,0x10,0x20,0x30,0x40,0x50,0x60,0x70,0x80,
     0x300,0x310,0x320,0x330,0x350,
+    0x230, /* original CP CLK ch35; retained region index 14 */
+    0x200, /* r9-observed original CP CLK ch32 */
+    0x100, /* five independent PLL words; retained region index 16 */
+    0x150, /* r11-observed original CP CLK ch21 */
 };
 
 static void observe(CpScuState *s, const char *op, int bank, hwaddr offset,
@@ -65,6 +79,29 @@ static void dfs_tick(void *opaque)
     if (cp_scu_dfs_complete(&s->state)) {
         fprintf(stderr, "CP_DFS complete target=0x%x virtual=1 clocks_changed=0 physical_compatible=0\n",
                 s->state.dfs_target);
+    }
+}
+static void pll_tick(void *opaque)
+{
+    struct CpScuPllTimer *timer = opaque;
+    CpScuState *s = timer->owner;
+    if (cp_scu_pll_complete(&s->state, timer->index, timer->generation)) {
+        fprintf(stderr, "CP_PLL complete index=%u value=0x%x virtual=1 delay_ns=%u"
+                " physical_timing_calibrated=0 irq_generated=0\n",
+                timer->index, s->state.pll[timer->index].control | CP_SCU_PLL_LOCK,
+                PLL_DELAY_NS);
+    }
+}
+static void sync_pll_timer(CpScuState *s, unsigned index)
+{
+    struct CpScuPllTimer *timer = &s->pll_timer[index];
+    struct cp_scu_pll *pll = &s->state.pll[index];
+    if (!pll->pending) {
+        timer_del(timer->timer);
+        timer->generation = pll->generation;
+    } else if (timer->generation != pll->generation) {
+        timer->generation = pll->generation;
+        timer_mod(timer->timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + PLL_DELAY_NS);
     }
 }
 static void update_tpu_lines(CpScuState *s)
@@ -213,8 +250,13 @@ static MemTxResult scu_write(void *opaque, hwaddr offset, uint64_t value,
     } else if (size == 4 && !(offset & 3) && value <= UINT32_MAX) {
         uint32_t old_i2c_reset = s->state.reset[5];
         uint32_t old_dma_reset = s->state.reset[3];
-        if (!cp_scu_write(&s->state, region->base + offset, value)) {
+        uint32_t address = region->base + offset;
+        if (!cp_scu_write(&s->state, address, value)) {
             rc = MEMTX_OK;
+            if (address >= CP_SCU_PLL_BASE &&
+                address < CP_SCU_PLL_BASE + 4u * CP_SCU_PLL_WORDS) {
+                sync_pll_timer(s, (address - CP_SCU_PLL_BASE) / 4u);
+            }
             update_tpu_lines(s);
             uint32_t asserted = s->state.reset[5] & ~old_i2c_reset;
             for (unsigned bank = 0; bank < I2C_BANKS; bank++) {
@@ -243,6 +285,10 @@ static void scu_reset(DeviceState *dev)
 {
     CpScuState *s = CP_SCU(dev);
     if (s->dfs_timer) timer_del(s->dfs_timer);
+    for (unsigned index = 0; index < CP_SCU_PLL_WORDS; index++) {
+        if (s->pll_timer[index].timer) timer_del(s->pll_timer[index].timer);
+        s->pll_timer[index].generation = 0;
+    }
     if (cp_scu_init(&s->state, CP_SCU_PROFILE)) {
         abort();
     }
@@ -291,6 +337,12 @@ static void scu_realize(DeviceState *dev, Error **errp)
         s->initialized_bus_spaces++;
     }
     s->dfs_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, dfs_tick, s);
+    for (unsigned index = 0; index < CP_SCU_PLL_WORDS; index++) {
+        s->pll_timer[index].owner = s;
+        s->pll_timer[index].index = index;
+        s->pll_timer[index].timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, pll_tick,
+                                                 &s->pll_timer[index]);
+    }
     scu_reset(dev);
     for (unsigned i = 0; i < SCU_REGIONS + BUS_BANKS; i++) {
         bool is_bus = i >= SCU_REGIONS;
@@ -300,7 +352,8 @@ static void scu_realize(DeviceState *dev, Error **errp)
         s->contexts[i].bank = is_bus ? (int)bank : -1;
         memory_region_init_io(&s->regions[i], OBJECT(dev), &scu_ops,
             &s->contexts[i], is_bus ? "cp-scu-gated-controller" : "cp-scu-registers",
-            !is_bus ? 0x10 : bank < I2C_BANKS ? 0x100 : 0x1000);
+            !is_bus ? (i == 16 ? 0x18 : 0x10) :
+            bank < I2C_BANKS ? 0x100 : 0x1000);
         sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regions[i]);
     }
     s->contexts[TIMER_RESET_REGION] = (struct CpScuRegion){s, 0x340, -2};
@@ -311,11 +364,24 @@ static void scu_realize(DeviceState *dev, Error **errp)
     memory_region_init_io(&s->regions[DFS_REGION], OBJECT(dev), &scu_ops,
         &s->contexts[DFS_REGION], "cp-virtual-dfs-selector", 0x14);
     sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regions[DFS_REGION]);
+    /* r60-observed original CP CLK ch34 (group 0x220), appended as index29. */
+    s->contexts[CLK34_REGION] = (struct CpScuRegion){s, 0x220, -1};
+    memory_region_init_io(&s->regions[CLK34_REGION], OBJECT(dev), &scu_ops,
+        &s->contexts[CLK34_REGION], "cp-scu-registers-ch34", 0x10);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regions[CLK34_REGION]);
+    /* r61-observed original CP PLL word 9 (SCU+0x124), appended as index30. */
+    s->contexts[PLL_WORD9_REGION] = (struct CpScuRegion){s, 0x124, -1};
+    memory_region_init_io(&s->regions[PLL_WORD9_REGION], OBJECT(dev), &scu_ops,
+        &s->contexts[PLL_WORD9_REGION], "cp-scu-registers-pll-word9", 0x4);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regions[PLL_WORD9_REGION]);
 }
 static void scu_finalize(Object *obj)
 {
     CpScuState *s = CP_SCU(obj);
     if (s->dfs_timer) timer_free(s->dfs_timer);
+    for (unsigned index = 0; index < CP_SCU_PLL_WORDS; index++) {
+        if (s->pll_timer[index].timer) timer_free(s->pll_timer[index].timer);
+    }
     for (unsigned bank = 0; bank < s->initialized_bus_spaces; bank++) {
         address_space_destroy_free(s->bus_spaces[bank]);
     }

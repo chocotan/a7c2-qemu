@@ -1,0 +1,2449 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "htp.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static unsigned checks;
+static unsigned failures;
+#define CHECK(cond) do {                                                   \
+    checks++;                                                              \
+    if (!(cond)) {                                                         \
+        failures++;                                                        \
+        fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);       \
+    }                                                                      \
+} while (0)
+
+static void test_original_write_read_sequence(void)
+{
+    static const uint32_t values5d4[] = {
+        1u, 4u, 0x10u, 0x100u, 0x400u, 0x1000u, 0x4000u,
+    };
+    static const uint32_t values5e4[] = {1u, 4u, 0x10u, 0x40u};
+    static const uint32_t valuesdd4[] = {1u, 0x10u};
+    static const uint32_t valuesdd0[] = {1u};
+    static const uint32_t values5d0[] = {1u};
+    static const uint32_t values5e0[] = {1u};
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_REG5D4_ADDRESS == 0xf54005d4u);
+    CHECK(CP_HTP_REG5E4_ADDRESS == 0xf54005e4u);
+    CHECK(CP_HTP_REGDD4_ADDRESS == 0xf5400dd4u);
+    CHECK(CP_HTP_REGDD0_ADDRESS == 0xf5400dd0u);
+    CHECK(CP_HTP_REG5D0_ADDRESS == 0xf54005d0u);
+    CHECK(CP_HTP_REG5E0_ADDRESS == 0xf54005e0u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(!s.reg5d4_initialized);
+    CHECK(!s.reg5e4_initialized);
+    CHECK(!s.regdd4_initialized);
+    CHECK(!s.regdd0_initialized);
+    CHECK(!s.reg5d0_initialized);
+    CHECK(!s.reg5e0_initialized);
+    CHECK(cp_htp_read(&s, CP_HTP_REG5D4_OFFSET, &value) ==
+          CP_HTP_ERR_UNINITIALIZED);
+    CHECK(value == 0xfeedfaceu);
+    for (unsigned i = 0; i < sizeof(values5d4) / sizeof(values5d4[0]); i++) {
+        CHECK(cp_htp_write(&s, CP_HTP_REG5D4_OFFSET, values5d4[i]) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, CP_HTP_REG5D4_OFFSET, &value) == CP_HTP_OK);
+        CHECK(value == values5d4[i]);
+    }
+    CHECK(cp_htp_write(&s, CP_HTP_REG5D4_OFFSET, 0xdeadbeefu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_REG5D4_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0xdeadbeefu);
+    CHECK(cp_htp_read(&s, CP_HTP_REG5E4_OFFSET, &value) ==
+          CP_HTP_ERR_UNINITIALIZED);
+    for (unsigned i = 0; i < sizeof(values5e4) / sizeof(values5e4[0]); i++) {
+        CHECK(cp_htp_write(&s, CP_HTP_REG5E4_OFFSET, values5e4[i]) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, CP_HTP_REG5E4_OFFSET, &value) == CP_HTP_OK);
+        CHECK(value == values5e4[i]);
+    }
+    CHECK(cp_htp_write(&s, CP_HTP_REG5E4_OFFSET, 0x90abcdefu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_REG5E4_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x90abcdefu);
+    CHECK(cp_htp_read(&s, CP_HTP_REG5D4_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0xdeadbeefu);
+    CHECK(cp_htp_read(&s, CP_HTP_REGDD4_OFFSET, &value) ==
+          CP_HTP_ERR_UNINITIALIZED);
+    for (unsigned i = 0; i < sizeof(valuesdd4) / sizeof(valuesdd4[0]); i++) {
+        CHECK(cp_htp_write(&s, CP_HTP_REGDD4_OFFSET, valuesdd4[i]) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, CP_HTP_REGDD4_OFFSET, &value) == CP_HTP_OK);
+        CHECK(value == valuesdd4[i]);
+    }
+    CHECK(cp_htp_write(&s, CP_HTP_REGDD4_OFFSET, 0x13579bdfu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_REGDD4_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x13579bdfu);
+    CHECK(cp_htp_read(&s, CP_HTP_REG5E4_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x90abcdefu);
+    CHECK(cp_htp_read(&s, CP_HTP_REG5D4_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0xdeadbeefu);
+    CHECK(cp_htp_read(&s, CP_HTP_REGDD0_OFFSET, &value) ==
+          CP_HTP_ERR_UNINITIALIZED);
+    for (unsigned i = 0; i < sizeof(valuesdd0) / sizeof(valuesdd0[0]); i++) {
+        CHECK(cp_htp_write(&s, CP_HTP_REGDD0_OFFSET, valuesdd0[i]) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, CP_HTP_REGDD0_OFFSET, &value) == CP_HTP_OK);
+        CHECK(value == valuesdd0[i]);
+    }
+    CHECK(cp_htp_write(&s, CP_HTP_REGDD0_OFFSET, 0x2468ace0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_REGDD0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x2468ace0u);
+    CHECK(cp_htp_read(&s, CP_HTP_REGDD4_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x13579bdfu);
+    CHECK(cp_htp_read(&s, CP_HTP_REG5E4_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x90abcdefu);
+    CHECK(cp_htp_read(&s, CP_HTP_REG5D4_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0xdeadbeefu);
+    CHECK(cp_htp_read(&s, CP_HTP_REG5D0_OFFSET, &value) ==
+          CP_HTP_ERR_UNINITIALIZED);
+    for (unsigned i = 0; i < sizeof(values5d0) / sizeof(values5d0[0]); i++) {
+        CHECK(cp_htp_write(&s, CP_HTP_REG5D0_OFFSET, values5d0[i]) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, CP_HTP_REG5D0_OFFSET, &value) == CP_HTP_OK);
+        CHECK(value == values5d0[i]);
+    }
+    CHECK(cp_htp_write(&s, CP_HTP_REG5D0_OFFSET, 0x0f0f0f0fu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_REG5D0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x0f0f0f0fu);
+    CHECK(cp_htp_read(&s, CP_HTP_REGDD0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x2468ace0u);
+    CHECK(cp_htp_read(&s, CP_HTP_REGDD4_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x13579bdfu);
+    CHECK(cp_htp_read(&s, CP_HTP_REG5E4_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x90abcdefu);
+    CHECK(cp_htp_read(&s, CP_HTP_REG5D4_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0xdeadbeefu);
+    CHECK(cp_htp_read(&s, CP_HTP_REG5E0_OFFSET, &value) ==
+          CP_HTP_ERR_UNINITIALIZED);
+    for (unsigned i = 0; i < sizeof(values5e0) / sizeof(values5e0[0]); i++) {
+        CHECK(cp_htp_write(&s, CP_HTP_REG5E0_OFFSET, values5e0[i]) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, CP_HTP_REG5E0_OFFSET, &value) == CP_HTP_OK);
+        CHECK(value == values5e0[i]);
+    }
+    CHECK(cp_htp_write(&s, CP_HTP_REG5E0_OFFSET, 0x33cc55aau) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_REG5E0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x33cc55aau);
+    CHECK(cp_htp_read(&s, CP_HTP_REG5D0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x0f0f0f0fu);
+    CHECK(cp_htp_read(&s, CP_HTP_REGDD0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x2468ace0u);
+    CHECK(cp_htp_read(&s, CP_HTP_REGDD4_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x13579bdfu);
+    CHECK(cp_htp_read(&s, CP_HTP_REG5E4_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x90abcdefu);
+    CHECK(cp_htp_read(&s, CP_HTP_REG5D4_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0xdeadbeefu);
+}
+
+static void test_unknown_boundaries_and_reset(void)
+{
+    static const uint32_t bad[] = {
+        0u, 1u, 3u, 5u, 8u, 0xcu, 0x11u, 0x18u, 0x1cu, 0x21u,
+        0x25u, 0x28u, 0x2cu, 0x30u,
+        0x800u, 0x80cu, 0x811u, 0x818u, 0x81cu, 0x820u, 0xffffffffu,
+    };
+    struct cp_htp s, before;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_REG5D4_OFFSET, 0x12345678u) == CP_HTP_OK);
+    memcpy(&before, &s, sizeof(s));
+    for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        CHECK(cp_htp_read(&s, bad[i], &value) == CP_HTP_ERR_ACCESS);
+        CHECK(value == 0xfeedfaceu);
+        CHECK(cp_htp_write(&s, bad[i], 0xffffffffu) == CP_HTP_ERR_ACCESS);
+        CHECK(memcmp(&s, &before, sizeof(s)) == 0);
+    }
+    CHECK(cp_htp_init(NULL) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(NULL, CP_HTP_REG5D4_OFFSET, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_REG5D4_OFFSET, NULL) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(NULL, CP_HTP_REG5D4_OFFSET, 1u) == CP_HTP_ERR_ACCESS);
+    CHECK(memcmp(&s, &before, sizeof(s)) == 0);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(!s.reg5d4_initialized);
+    CHECK(!s.reg5e4_initialized);
+    CHECK(!s.regdd4_initialized);
+    CHECK(!s.regdd0_initialized);
+    CHECK(!s.reg5d0_initialized);
+    CHECK(!s.reg5e0_initialized);
+    CHECK(cp_htp_read(&s, CP_HTP_REG5D4_OFFSET, &value) ==
+          CP_HTP_ERR_UNINITIALIZED);
+    CHECK(cp_htp_read(&s, CP_HTP_REG5E4_OFFSET, &value) ==
+          CP_HTP_ERR_UNINITIALIZED);
+    CHECK(cp_htp_read(&s, CP_HTP_REGDD4_OFFSET, &value) ==
+          CP_HTP_ERR_UNINITIALIZED);
+    CHECK(cp_htp_read(&s, CP_HTP_REGDD0_OFFSET, &value) ==
+          CP_HTP_ERR_UNINITIALIZED);
+    CHECK(cp_htp_read(&s, CP_HTP_REG5D0_OFFSET, &value) ==
+          CP_HTP_ERR_UNINITIALIZED);
+    CHECK(cp_htp_read(&s, CP_HTP_REG5E0_OFFSET, &value) ==
+          CP_HTP_ERR_UNINITIALIZED);
+    CHECK(value == 0xfeedfaceu);
+}
+
+static void test_frcrtg2_rmw(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_REG8038_ADDRESS == 0xf5408038u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_REG8038_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_REG8038_OFFSET,
+                       value | CP_HTP_FRCRTG2_SEL_MASK) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_REG8038_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == CP_HTP_FRCRTG2_SEL_MASK);
+    CHECK(cp_htp_write(&s, CP_HTP_REG8038_OFFSET,
+                       CP_HTP_FRCRTG2_SEL_MASK | 1u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_REG8038_OFFSET, 0xdeadbeefu) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_REG8038_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == CP_HTP_FRCRTG2_SEL_MASK);
+    /* r66: the lower word is opaque 0x8034 config and is accepted; 0x803c stays unmapped. */
+    CHECK(cp_htp_read(&s, CP_HTP_REG8038_OFFSET - 4u, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_REG8038_OFFSET + 4u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_REG8038_OFFSET - 4u, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_REG8038_OFFSET + 4u, 0u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_REG8038_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == CP_HTP_FRCRTG2_SEL_MASK);
+    CHECK(cp_htp_write(&s, CP_HTP_REG8038_OFFSET,
+                       value & ~CP_HTP_FRCRTG2_SEL_MASK) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_REG8038_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_REG8038_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+}
+
+static void test_mtg_sel_rmw(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_MTG_SEL_ADDRESS == 0xf5411000u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    for (uint32_t mode = 0; mode <= CP_HTP_MTG_SEL_MASK; mode++) {
+        CHECK(cp_htp_write(&s, CP_HTP_MTG_SEL_OFFSET, mode) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, CP_HTP_MTG_SEL_OFFSET, &value) == CP_HTP_OK);
+        CHECK(value == mode);
+    }
+    CHECK(value == CP_HTP_MTG_SEL_MASK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SEL_OFFSET, 4u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SEL_OFFSET, 0xffffffffu) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == CP_HTP_MTG_SEL_MASK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SEL_OFFSET - 4u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SEL_OFFSET + 4u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SEL_OFFSET - 4u, 0u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SEL_OFFSET + 4u, 0u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == CP_HTP_MTG_SEL_MASK);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+}
+
+static void test_mtg_sel_periods(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_MTG_SEL_HD_PERIOD_ADDRESS == 0xf5411010u);
+    CHECK(CP_HTP_MTG_SEL_24_PERIOD_ADDRESS == 0xf5411014u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SEL_OFFSET, 2u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SEL_HD_PERIOD_OFFSET, &value) ==
+          CP_HTP_ERR_UNINITIALIZED);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SEL_HD_PERIOD_OFFSET, 0x1b7e47u) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SEL_HD_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x1b7e47u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SEL_HD_PERIOD_OFFSET, 0xa5c35a7eu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SEL_HD_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0xa5c35a7eu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SEL_HD_PERIOD_OFFSET - 4u, &value) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SEL_24_PERIOD_OFFSET, &value) ==
+          CP_HTP_ERR_UNINITIALIZED);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SEL_HD_PERIOD_OFFSET - 4u, 0u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SEL_24_PERIOD_OFFSET, 0x225dd9u) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SEL_24_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x225dd9u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SEL_24_PERIOD_OFFSET, 0x5aa5c33cu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SEL_24_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x5aa5c33cu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SEL_24_PERIOD_OFFSET + 4u, &value) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SEL_24_PERIOD_OFFSET + 4u, 0u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SEL_24_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x5aa5c33cu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SEL_HD_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0xa5c35a7eu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 2u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SEL_HD_PERIOD_OFFSET, &value) ==
+          CP_HTP_ERR_UNINITIALIZED);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SEL_24_PERIOD_OFFSET, &value) ==
+          CP_HTP_ERR_UNINITIALIZED);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+}
+
+static void test_mtg_ref_det_rmw(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_MTG_REF_DET_ADDRESS == 0xf5410004u);
+    CHECK(CP_HTP_MTG_REF_HD_ADDRESS == 0xf5410008u);
+    CHECK(CP_HTP_MTG_REF_24_ADDRESS == 0xf541000cu);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_REF_DET_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    value = (value & ~0x3u) | 1u;
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_REF_DET_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_REF_DET_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    value = (value & ~(0x3u << 8)) | (2u << 8);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_REF_DET_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_REF_DET_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x201u);
+    value = (value & ~(0x3u << 16)) | (1u << 16);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_REF_DET_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_REF_DET_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x10201u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_REF_DET_OFFSET, value | 0x10u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_REF_DET_OFFSET, 0xffffffffu) ==
+          CP_HTP_ERR_ACCESS);
+    /* r69: 0xfa40 below REF_DET is the 0xf5410000 strobe word (tested in test_r69_vfc). */
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_REF_DET_OFFSET + 0xcu, &value) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_REF_HD_OFFSET, &value) ==
+          CP_HTP_ERR_UNINITIALIZED);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_REF_DET_OFFSET + 0xcu, 0u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_REF_HD_OFFSET, 0x1b7e47u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_REF_HD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x1b7e47u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_REF_HD_OFFSET, 0xc35aa55cu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_REF_HD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0xc35aa55cu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_REF_24_OFFSET, &value) ==
+          CP_HTP_ERR_UNINITIALIZED);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_REF_24_OFFSET, 0x225dd9u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_REF_24_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x225dd9u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_REF_24_OFFSET, 0x3cc55aa3u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_REF_24_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x3cc55aa3u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_REF_24_OFFSET + 4u, &value) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_REF_24_OFFSET + 4u, 0u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_REF_24_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x3cc55aa3u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_REF_HD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0xc35aa55cu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_REF_DET_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x10201u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_REF_DET_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_REF_HD_OFFSET, &value) ==
+          CP_HTP_ERR_UNINITIALIZED);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_REF_24_OFFSET, &value) ==
+          CP_HTP_ERR_UNINITIALIZED);
+}
+
+static void test_mtg_cdc_recv_sel_rmw(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_MTG_CDC_RECV_SEL_ADDRESS == 0xf5410210u);
+    CHECK(CP_HTP_MTG_CDC_RECV_OFST_ADDRESS == 0xf5410214u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_RECV_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    value = (value & ~0xfu) | 1u;
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_RECV_SEL_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_RECV_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_RECV_SEL_OFFSET, 0xfu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_RECV_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0xfu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_RECV_SEL_OFFSET, 0x11u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_RECV_SEL_OFFSET, 0xffffffffu) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_RECV_SEL_OFFSET - 4u, &value) ==
+          CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_RECV_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_RECV_OFST_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_RECV_OFST_OFFSET, 0x003fffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_RECV_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003fffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_RECV_OFST_OFFSET, 0x803fffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_RECV_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x803fffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_RECV_OFST_OFFSET, 0x80400000u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_RECV_OFST_OFFSET + 4u, &value) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_RECV_SEL_OFFSET - 4u, 0u) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_RECV_OFST_OFFSET + 4u, 0u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_RECV_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0xfu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_RECV_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x803fffffu);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_RECV_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_RECV_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+}
+
+static void test_mtg_syn_recv_period_rmw(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_MTG_SYN_RECV_PERIOD_ADDRESS == 0xf5410a30u);
+    CHECK(CP_HTP_MTG_SYN_RECV_WINDOW_ADDRESS == 0xf5410a34u);
+    CHECK(CP_HTP_MTG_SYN_RECV_HSMODE_ADDRESS == 0xf5410a38u);
+    CHECK(CP_HTP_MTG_SYN_RECV_HSPERIOD_ADDRESS == 0xf5410a3cu);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_RECV_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    value = (value & ~0x003fffffu) | 0x000dbf23u;
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_RECV_PERIOD_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_RECV_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x000dbf23u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_RECV_PERIOD_OFFSET, 0x003fffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_RECV_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003fffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_RECV_PERIOD_OFFSET, 0x803fffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_RECV_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x803fffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_RECV_PERIOD_OFFSET, 0x003fffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_RECV_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003fffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_RECV_PERIOD_OFFSET, 0x00400000u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_RECV_PERIOD_OFFSET, 0xffffffffu) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_RECV_PERIOD_OFFSET - 4u, &value) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_RECV_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    value = (value & ~0x003fffffu) | 2u;
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_RECV_WINDOW_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_RECV_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 2u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_RECV_WINDOW_OFFSET, 0x003fffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_RECV_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003fffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_RECV_WINDOW_OFFSET, 0x00400000u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_RECV_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_RECV_HSMODE_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_RECV_HSMODE_OFFSET, 0x3fu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_RECV_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x3fu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_RECV_HSMODE_OFFSET, 0x003f003fu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_RECV_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003f003fu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_RECV_HSMODE_OFFSET, 0x40u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_RECV_HSPERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    value = (value & ~0x003fffffu) | 0x000dbf23u;
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_RECV_HSPERIOD_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_RECV_HSPERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x000dbf23u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_RECV_HSPERIOD_OFFSET, 0x003fffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_RECV_HSPERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003fffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_RECV_HSPERIOD_OFFSET, 0x00400000u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_RECV_HSPERIOD_OFFSET + 4u, &value) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_RECV_PERIOD_OFFSET - 4u, 0u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_RECV_HSPERIOD_OFFSET + 4u, 0u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_RECV_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003fffffu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_RECV_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003fffffu);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_RECV_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_RECV_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_RECV_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_RECV_HSPERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+}
+
+static void test_mtg_syn_finv_async_rmw(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_MTG_SYN_FINV_1_ADDRESS == 0xf5410808u);
+    CHECK(CP_HTP_MTG_SYN_ASYNC_0_ADDRESS == 0xf541080cu);
+    CHECK(CP_HTP_MTG_SYN_ASYNC_1_ADDRESS == 0xf5410810u);
+    CHECK(CP_HTP_MTG_SYN_ASYNC_2_ADDRESS == 0xf5410814u);
+    CHECK(CP_HTP_MTG_SYN_DMYVBB0_PERIOD_ADDRESS == 0xf5410900u);
+    CHECK(CP_HTP_MTG_SYN_DMYVBB0_WINDOW_ADDRESS == 0xf5410904u);
+    CHECK(CP_HTP_MTG_SYN_DMYVBB0_HSMODE_ADDRESS == 0xf5410908u);
+    CHECK(CP_HTP_MTG_SYN_DMYVBB0_HSPERIOD_ADDRESS == 0xf541090cu);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET - 4u, &value) ==
+          CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET - 4u, 0u) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, 0x00100000u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x00100000u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, 0u) == CP_HTP_OK);
+    /* bit2 is outside the narrowed r63 mask (bit20 only for FINV_1). */
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, 4u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_0_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_0_OFFSET, 0x01000000u) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x01000000u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_0_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_0_OFFSET, 1u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_0_OFFSET, 0x00100000u) ==
+          CP_HTP_ERR_ACCESS);
+
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, 0x00100000u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x00100000u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, 4u) == CP_HTP_ERR_ACCESS);
+
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_2_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    value = (value & ~0x01000000u) | 0u;
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_2_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_2_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_2_OFFSET, 0x01000000u) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_2_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x01000000u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_2_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_2_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_2_OFFSET, 0x00100000u) ==
+          CP_HTP_ERR_ACCESS);
+    /* r67: 0x818 is accepted for the zero-valued VPH_PNL bit0 path. */
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_2_OFFSET + 4u, &value) ==
+          CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_2_OFFSET + 4u, 0u) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_2_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    value = (value & ~0x03ffffffu) | 0x000dbf23u;
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB0_PERIOD_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x000dbf23u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB0_PERIOD_OFFSET, 0x800dbf23u) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x800dbf23u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB0_PERIOD_OFFSET, 0x83ffffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x83ffffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB0_PERIOD_OFFSET, 0x03ffffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x03ffffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB0_PERIOD_OFFSET, 0x04000000u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x03ffffffu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_PERIOD_OFFSET - 4u, &value) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB0_PERIOD_OFFSET - 4u, 0u) ==
+          CP_HTP_ERR_ACCESS);
+
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    value = (value & ~0x03ffffffu) | 2u;
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB0_WINDOW_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 2u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB0_WINDOW_OFFSET, 0x03ffffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x03ffffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB0_WINDOW_OFFSET, 0x04000000u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x03ffffffu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    value = (value & ~0x003f003fu) | 0u;
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB0_HSMODE_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB0_HSMODE_OFFSET, 0x3fu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x3fu);
+    value = (value & ~0x003f0000u) | 0x003f0000u;
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB0_HSMODE_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003f003fu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB0_HSMODE_OFFSET, 0x00400040u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003f003fu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_HSPERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    value = (value & ~0x03ffffffu) | 0x000dbf23u;
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB0_HSPERIOD_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_HSPERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x000dbf23u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB0_HSPERIOD_OFFSET, 0x03ffffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_HSPERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x03ffffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB0_HSPERIOD_OFFSET, 0x04000000u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_HSPERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x03ffffffu);
+    /* r67: the next word is DMYVBB1_PERIOD and is accepted. */
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_HSPERIOD_OFFSET + 4u, &value) ==
+          CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB0_HSPERIOD_OFFSET + 4u, 0u) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003f003fu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x03ffffffu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x03ffffffu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_2_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_2_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_HSPERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+}
+
+static void test_mtg_cdc_abb_sel_rmw(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_MTG_CDC_ABB_SEL_ADDRESS == 0xf5410200u);
+    CHECK(CP_HTP_MTG_CDC_ABB_OFST_ADDRESS == 0xf5410204u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_ABB_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    value = (value & ~0xfu) | 1u;
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_ABB_SEL_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_ABB_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_ABB_SEL_OFFSET, 0xfu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_ABB_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0xfu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_ABB_SEL_OFFSET, 0x11u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_ABB_SEL_OFFSET, 0xffffffffu) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_ABB_SEL_OFFSET - 4u, &value) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_ABB_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_ABB_OFST_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_ABB_OFST_OFFSET, 0x003fffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_ABB_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003fffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_ABB_OFST_OFFSET, 0x803fffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_ABB_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x803fffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_ABB_OFST_OFFSET, 0x80400000u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_AUD_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_ABB_SEL_OFFSET - 4u, 0u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_AUD_SEL_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_ABB_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0xfu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_ABB_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x803fffffu);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_ABB_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_ABB_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+}
+
+static void test_mtg_cdc_aud_sel_rmw(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_MTG_CDC_AUD_SEL_ADDRESS == 0xf5410208u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_AUD_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    value = (value & ~0xfu) | 0u;
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_AUD_SEL_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_AUD_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_AUD_SEL_OFFSET, 0xfu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_AUD_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0xfu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_AUD_SEL_OFFSET, 0x11u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_AUD_SEL_OFFSET, 0x00010000u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_AUD_SEL_OFFSET, 0xffffffffu) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_AUD_SEL_OFFSET + 4u, &value) ==
+          CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_AUD_SEL_OFFSET + 4u, 0u) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_AUD_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0xfu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_ABB_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_ABB_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_AUD_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+}
+
+static void test_mtg_cdc_aud_ofst_rmw(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_MTG_CDC_AUD_OFST_ADDRESS == 0xf541020cu);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_AUD_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    value = (value & ~0x803fffffu) | 0u;
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_AUD_OFST_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_AUD_OFST_OFFSET, 0x003fffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_AUD_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003fffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_AUD_OFST_OFFSET, 0x803fffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_AUD_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x803fffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_AUD_OFST_OFFSET, 0x003fffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_AUD_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003fffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_AUD_OFST_OFFSET, 0x80400000u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_AUD_OFST_OFFSET, 0x00400000u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_AUD_SEL_OFFSET, 0xfu) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_RECV_SEL_OFFSET, 0xfu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_AUD_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003fffffu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_AUD_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0xfu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_RECV_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0xfu);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_AUD_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+}
+
+static void test_mtg_syn_aud_group_rmw(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_MTG_SYN_FINV_0_ADDRESS == 0xf5410804u);
+    CHECK(CP_HTP_MTG_SYN_AUD_PERIOD_ADDRESS == 0xf5410a20u);
+    CHECK(CP_HTP_MTG_SYN_AUD_WINDOW_ADDRESS == 0xf5410a24u);
+    CHECK(CP_HTP_MTG_SYN_AUD_HALFPERIOD_ADDRESS == 0xf5410a28u);
+    CHECK(CP_HTP_MTG_SYN_FINV_0_WINDOW_SIZE == 4u);
+    CHECK(CP_HTP_MTG_SYN_AUD_WINDOW_WINDOW_SIZE == 8u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    /* b9e62e entry 0: FINV_0.bit28 <- 0, AUD_PERIOD <- 0x1b7e47,
+     * AUD_WINDOW <- 2 and AUD_HALFPERIOD <- 0. */
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    value = (value & ~CP_HTP_MTG_SYN_FINV_0_MASK) | 0u;
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET, 0x10000000u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x10000000u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET, 0u) == CP_HTP_OK);
+    /* r67b: VPH_PNL writes FINV_0 bit8 as zero (fresh raw #621-622), so bit8 stays
+     * rejected together with bit0 and leaves the word unchanged. */
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET, 0x1u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET, 0x100u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET, 0x20000000u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET, 0x80000000u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_AUD_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_AUD_PERIOD_OFFSET, 0x1b7e47u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_AUD_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x1b7e47u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_AUD_PERIOD_OFFSET, 0x225dd9u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_AUD_PERIOD_OFFSET, 0x003fffffu) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_AUD_PERIOD_OFFSET, 0x00400000u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_AUD_PERIOD_OFFSET, 0x803fffffu) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_AUD_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003fffffu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_AUD_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_AUD_WINDOW_OFFSET, 2u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_AUD_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 2u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_AUD_WINDOW_OFFSET, 0x003fffffu) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_AUD_WINDOW_OFFSET, 0x00400000u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_AUD_HALFPERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_AUD_HALFPERIOD_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_AUD_HALFPERIOD_OFFSET, 0x003fffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_AUD_HALFPERIOD_OFFSET, 0x80000000u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_AUD_HALFPERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003fffffu);
+    /* Each word keeps its own state; the words outside the closed set stay rejected. */
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET - 4u, &value) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET - 4u, 0u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ABB_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_RECV_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_AUD_HALFPERIOD_OFFSET + 4u, &value) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_AUD_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_AUD_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_AUD_HALFPERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+}
+
+static void test_mtg_cdc_dmyvbb3_group_rmw(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_MTG_CDC_DMYVBB3_SEL_ADDRESS == 0xf5410180u);
+    CHECK(CP_HTP_MTG_CDC_DMYVBB3_OFST_ADDRESS == 0xf5410184u);
+    CHECK(CP_HTP_MTG_CDC_DMYVBB3_SEL_WINDOW_SIZE == 8u);
+    CHECK(CP_HTP_MTG_SYN_DMYVBB3_PERIOD_ADDRESS == 0xf5410930u);
+    CHECK(CP_HTP_MTG_SYN_DMYVBB3_WINDOW_ADDRESS == 0xf5410934u);
+    CHECK(CP_HTP_MTG_SYN_DMYVBB3_HSMODE_ADDRESS == 0xf5410938u);
+    CHECK(CP_HTP_MTG_SYN_DMYVBB3_HSPERIOD_ADDRESS == 0xf541093cu);
+    CHECK(CP_HTP_MTG_SYN_DMYVBB3_PERIOD_WINDOW_SIZE == 16u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    /* b98ed2 entry 0: SEL <- 1, OFST <- 0, bit31 <- 0. */
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB3_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    value = (value & ~CP_HTP_MTG_CDC_DMYVBB3_SEL_MASK) | 1u;
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_DMYVBB3_SEL_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB3_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_DMYVBB3_SEL_OFFSET, 0xfu) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_DMYVBB3_SEL_OFFSET, 0x11u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_DMYVBB3_SEL_OFFSET, 0x00010000u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB3_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_DMYVBB3_OFST_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_DMYVBB3_OFST_OFFSET, 0x03ffffffu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB3_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x03ffffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_DMYVBB3_OFST_OFFSET, 0x83ffffffu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB3_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x83ffffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_DMYVBB3_OFST_OFFSET, 0x84000000u) ==
+          CP_HTP_ERR_ACCESS);
+    /* b9cfaa/b9d04e entry 0 and b9cf4a: PERIOD <- 0xdbf23 then bit31 <- 1,
+     * WINDOW <- 2, HSMODE <- 0, HSPERIOD <- 0xdbf23. */
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB3_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB3_PERIOD_OFFSET, 0x000dbf23u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB3_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x000dbf23u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB3_PERIOD_OFFSET, 0x800dbf23u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB3_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x800dbf23u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB3_PERIOD_OFFSET, 0x03ffffffu) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB3_PERIOD_OFFSET, 0x04000000u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB3_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x03ffffffu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB3_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB3_WINDOW_OFFSET, 2u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB3_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 2u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB3_WINDOW_OFFSET, 0x03ffffffu) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB3_WINDOW_OFFSET, 0x04000000u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB3_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB3_HSMODE_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB3_HSMODE_OFFSET, 0x003f003fu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB3_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003f003fu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB3_HSMODE_OFFSET, 0x00400040u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB3_HSPERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB3_HSPERIOD_OFFSET, 0x000dbf23u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB3_HSPERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x000dbf23u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB3_HSPERIOD_OFFSET, 0x03ffffffu) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_DMYVBB3_HSPERIOD_OFFSET, 0x80000000u) ==
+          CP_HTP_ERR_ACCESS);
+    /* Each word keeps its own state; the words outside the two windows stay rejected. */
+    /* r68: 0x17c below the SEL window is DMYVBB2_OFST and is tested there. */
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB3_OFST_OFFSET + 4u, &value) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB3_HSPERIOD_OFFSET + 4u, &value) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB3_HSPERIOD_OFFSET + 4u, &value) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB0_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB3_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB3_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB3_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB3_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB3_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB3_HSPERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+}
+
+static void test_mtg_syn_abb_period_rmw(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_MTG_SYN_ABB_PERIOD_ADDRESS == 0xf5410a18u);
+    CHECK(CP_HTP_MTG_SYN_ABB_WINDOW_ADDRESS == 0xf5410a1cu);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ABB_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    value = (value & ~0x003fffffu) | 0x000dbf23u;
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ABB_PERIOD_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ABB_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x000dbf23u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ABB_PERIOD_OFFSET, 0x003fffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ABB_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003fffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ABB_PERIOD_OFFSET, 0x803fffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ABB_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x803fffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ABB_PERIOD_OFFSET, 0x003fffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ABB_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003fffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ABB_PERIOD_OFFSET, 0x00400000u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ABB_PERIOD_OFFSET, 0xffffffffu) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ABB_PERIOD_OFFSET - 4u, &value) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ABB_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    value = (value & ~0x003fffffu) | 2u;
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ABB_WINDOW_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ABB_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 2u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ABB_WINDOW_OFFSET, 0x003fffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ABB_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003fffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ABB_WINDOW_OFFSET, 0x00400000u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ABB_WINDOW_OFFSET + 4u, &value) ==
+          CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ABB_PERIOD_OFFSET - 4u, 0u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ABB_WINDOW_OFFSET + 4u, 0u) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ABB_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003fffffu);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ABB_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ABB_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+}
+
+static void test_mtg_cdc_dmyvbb0_sel_rmw(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_MTG_CDC_DMYVBB0_SEL_ADDRESS == 0xf5410168u);
+    CHECK(CP_HTP_MTG_CDC_DMYVBB0_OFST_ADDRESS == 0xf541016cu);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB0_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    value = (value & ~0xfu) | 1u;
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_DMYVBB0_SEL_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB0_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_DMYVBB0_SEL_OFFSET, 0xfu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB0_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0xfu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_DMYVBB0_SEL_OFFSET, 0x11u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_DMYVBB0_SEL_OFFSET, 0xffffffffu) ==
+          CP_HTP_ERR_ACCESS);
+    /* r63: 0xf5410164 is the MTG g9 OFST word, reached through this window. */
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB0_SEL_OFFSET - 4u, &value) ==
+          CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB0_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    value = (value & ~0x03ffffffu) | 0x36u;
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_DMYVBB0_OFST_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB0_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x36u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_DMYVBB0_OFST_OFFSET, 0x03ffffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB0_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x03ffffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_DMYVBB0_OFST_OFFSET, 0x83ffffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB0_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x83ffffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_DMYVBB0_OFST_OFFSET, 0x84000000u) ==
+          CP_HTP_ERR_ACCESS);
+    /* r67: the next word is DMYVBB1_SEL and is accepted. */
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB0_OFST_OFFSET + 4u, &value) ==
+          CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_DMYVBB0_SEL_OFFSET - 4u, 0u) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_DMYVBB0_OFST_OFFSET + 4u, 0u) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB0_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0xfu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB0_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x83ffffffu);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB0_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB0_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+}
+
+static void test_mtg_cdc_reglt1_sel_rmw(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_MTG_CDC_REGLT1_SEL_ADDRESS == 0xf5410250u);
+    CHECK(CP_HTP_MTG_CDC_REGLT1_OFST_ADDRESS == 0xf5410254u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    /* r64: 0xf541024c is ZPD OFST, the first word of this existing window. */
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_REGLT1_SEL_OFFSET - 4u, &value) ==
+          CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_REGLT1_SEL_OFFSET - 4u, 0u) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_REGLT1_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    value = (value & ~0xfu) | 1u;
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_REGLT1_SEL_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_REGLT1_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_REGLT1_SEL_OFFSET, 0xfu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_REGLT1_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0xfu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_REGLT1_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    value = (value & ~0x03ffffffu) | 0u;
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_REGLT1_OFST_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_REGLT1_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_REGLT1_OFST_OFFSET, 0x03ffffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_REGLT1_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x03ffffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_REGLT1_OFST_OFFSET, 0x83ffffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_REGLT1_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x83ffffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_REGLT1_SEL_OFFSET, 0x11u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_REGLT1_SEL_OFFSET, 0xffffffffu) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_REGLT1_OFST_OFFSET, 0x04000000u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_REGLT1_OFST_OFFSET + 4u, &value) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_CDC_REGLT1_OFST_OFFSET + 4u, 0u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_REGLT1_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0xfu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_REGLT1_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x83ffffffu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB0_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB0_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_REGLT1_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_REGLT1_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+}
+
+static void test_mtg_syn_reglt1_period_rmw(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_MTG_SYN_REGLT1_PERIOD_ADDRESS == 0xf5410a98u);
+    CHECK(CP_HTP_MTG_SYN_REGLT1_WINDOW_ADDRESS == 0xf5410a9cu);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    /* r64: 0xf5410a94 is ZPD HSPERIOD, the first word of this existing window. */
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_REGLT1_PERIOD_OFFSET - 4u, &value) ==
+          CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_REGLT1_PERIOD_OFFSET - 4u, 0u) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_REGLT1_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    value = (value & ~0x03ffffffu) | 0x000dbf23u;
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_REGLT1_PERIOD_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_REGLT1_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x000dbf23u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_REGLT1_PERIOD_OFFSET, 0x03ffffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_REGLT1_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x03ffffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_REGLT1_PERIOD_OFFSET, 0x800dbf23u) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_REGLT1_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x800dbf23u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_REGLT1_PERIOD_OFFSET, 0x83ffffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_REGLT1_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x83ffffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_REGLT1_PERIOD_OFFSET, 0x03ffffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_REGLT1_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x03ffffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_REGLT1_PERIOD_OFFSET, 0x04000000u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_REGLT1_PERIOD_OFFSET, 0xffffffffu) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_REGLT1_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    value = (value & ~0x03ffffffu) | 2u;
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_REGLT1_WINDOW_OFFSET, value) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_REGLT1_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 2u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_REGLT1_WINDOW_OFFSET, 0x03ffffffu) ==
+          CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_REGLT1_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x03ffffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_REGLT1_WINDOW_OFFSET, 0x04000000u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_REGLT1_WINDOW_OFFSET + 4u, &value) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_REGLT1_WINDOW_OFFSET + 4u, 0u) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_REGLT1_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x03ffffffu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_REGLT1_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x03ffffffu);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ABB_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_DMYVBB0_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_REGLT1_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_REGLT1_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_REGLT1_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+}
+
+static void test_mtg_groups_r63(void)
+{
+    /* The wrappers pass zero to every FINV_1 field. Only these ASYNC_1 bits are
+     * nonzero in the original sequence; 32 means a zero write, not a shift. */
+    static const uint32_t async_bit[CP_HTP_MTG_GROUPS] = {32u, 32u, 32u, 32u, 32u, 32u, 32u,
+                                                          5u, 12u, 13u};
+    static const uint32_t period_value[CP_HTP_MTG_GROUPS] = {
+        0x0012542fu, 0x0012542fu, 0x000dbf23u, 0x000dbf23u, 0x000dbf23u,
+        0x000dbf23u, 0x000dbf23u, 0x000dbf23u, 0x000dbf23u, 0x000dbf23u};
+    static const uint32_t ofst_value[CP_HTP_MTG_GROUPS] = {
+        0u, 0u, 0u, 0u, 0u, 0u, 0u, 0x0000fd20u, 0x0000fd20u, 0x0000fd20u};
+    static const uint32_t window_value[CP_HTP_MTG_GROUPS] = {
+        4u, 4u, 3u, 3u, 3u, 3u, 3u, 0x000093abu, 0x000093abu, 0x000093abu};
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+    uint32_t finv = 0u;
+    uint32_t async = 0u;
+
+    CHECK(CP_HTP_MTG_GROUP_SEL_WINDOW_BASE == 0xf5410118u);
+    CHECK(CP_HTP_MTG_GROUP_SEL_WINDOW_SIZE == 0x4cu);
+    CHECK(CP_HTP_MTG_GROUP_PERIOD_WINDOW_BASE == 0xf5410858u);
+    CHECK(CP_HTP_MTG_GROUP_PERIOD_WINDOW_SIZE == 0xa0u);
+    CHECK(CP_HTP_MTG_GROUP_OFST_ADDRESS(0) == 0xf541011cu);
+    CHECK(CP_HTP_MTG_GROUP_OFST_ADDRESS(9) == 0xf5410164u);
+    CHECK(CP_HTP_MTG_GROUP_OFST_ADDRESS(9) - CP_HTP_WINDOW_BASE ==
+          CP_HTP_MTG_CDC_DMYVBB0_SEL_OFFSET - 4u);
+    CHECK(CP_HTP_MTG_GROUP_PERIOD_ADDRESS(9) == 0xf54108e8u);
+    CHECK(CP_HTP_MTG_SYN_FINV_1_MASK == 0x00100000u);
+    CHECK(CP_HTP_MTG_SYN_ASYNC_1_MASK == 0x00103020u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    for (unsigned g = 0; g < CP_HTP_MTG_GROUPS; g++) {
+        uint32_t sel = CP_HTP_MTG_GROUP_SEL_WINDOW_BASE - CP_HTP_WINDOW_BASE + 8u * g;
+        uint32_t period = CP_HTP_MTG_GROUP_PERIOD_WINDOW_BASE - CP_HTP_WINDOW_BASE + 16u * g;
+        uint32_t low = g < 2u ? 0x0fffffffu : 0x03ffffffu;
+        uint32_t bad = g < 2u ? 0x10000000u : 0x04000000u;
+        uint32_t bit31 = g == 1u ? 0u : 0x80000000u;
+
+        /* C_g (b9808a..b98a2c, r0 = 0): read, [17:16] <- 0, write, read-back. */
+        CHECK(cp_htp_read(&s, sel, &value) == CP_HTP_OK);
+        CHECK(value == 0u);
+        CHECK(cp_htp_write(&s, sel, value & ~0x30000u) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, sel, &value) == CP_HTP_OK);
+        CHECK(value == 0u);
+        /* A_g part 1: SEL[3:0] <- 1; OFST uses the actual wrapper value. */
+        CHECK(cp_htp_write(&s, sel, (value & ~0xfu) | 1u) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, sel + 4u, &value) == CP_HTP_OK);
+        CHECK(value == 0u);
+        CHECK(cp_htp_write(&s, sel + 4u, (value & ~low) | ofst_value[g]) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, sel + 4u, &value) == CP_HTP_OK);
+        CHECK(value == ofst_value[g]);
+        CHECK(cp_htp_write(&s, sel + 4u, (value & ~0x80000000u) | ofst_value[g]) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, sel + 4u, &value) == CP_HTP_OK);
+        CHECK(value == ofst_value[g]);
+        CHECK(cp_htp_read(&s, sel, &value) == CP_HTP_OK);
+        CHECK(value == 1u);
+        /* A_g part 2: every FINV_1 argument is zero on this path. */
+        if (g != 7u) {
+            CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, &value) == CP_HTP_OK);
+            CHECK(value == finv);
+            CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, value) == CP_HTP_OK);
+            CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, &value) == CP_HTP_OK);
+            CHECK(value == finv);
+        }
+        CHECK(cp_htp_read(&s, period, &value) == CP_HTP_OK);
+        CHECK(value == 0u);
+        CHECK(cp_htp_write(&s, period, (value & ~low) | period_value[g]) == CP_HTP_OK);
+        CHECK(cp_htp_write(&s, period, bad) == CP_HTP_ERR_ACCESS);
+        CHECK(cp_htp_read(&s, period, &value) == CP_HTP_OK);
+        CHECK(value == period_value[g]);
+        CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, &value) == CP_HTP_OK);
+        CHECK(value == async);
+        if (async_bit[g] != 32u) {
+            async |= 1u << async_bit[g];
+            CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET,
+                               value | (1u << async_bit[g])) == CP_HTP_OK);
+        } else {
+            CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, value) == CP_HTP_OK);
+        }
+        CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, &value) == CP_HTP_OK);
+        CHECK(value == async);
+        CHECK(cp_htp_read(&s, period + 4u, &value) == CP_HTP_OK);
+        CHECK(value == 0u);
+        CHECK(cp_htp_write(&s, period + 4u, (value & ~low) | window_value[g]) == CP_HTP_OK);
+        CHECK(cp_htp_write(&s, period + 4u, bad) == CP_HTP_ERR_ACCESS);
+        CHECK(cp_htp_read(&s, period + 4u, &value) == CP_HTP_OK);
+        CHECK(value == window_value[g]);
+        /* A_g part 3: HSMODE[5:0] <- 0, HSPERIOD <- period_value, HSMODE[21:16] <- 0. */
+        CHECK(cp_htp_read(&s, period + 8u, &value) == CP_HTP_OK);
+        CHECK(value == 0u);
+        CHECK(cp_htp_write(&s, period + 8u, value & ~0x3fu) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, period + 12u, &value) == CP_HTP_OK);
+        CHECK(value == 0u);
+        CHECK(cp_htp_write(&s, period + 12u, (value & ~low) | period_value[g]) == CP_HTP_OK);
+        CHECK(cp_htp_write(&s, period + 12u, bad) == CP_HTP_ERR_ACCESS);
+        CHECK(cp_htp_read(&s, period + 8u, &value) == CP_HTP_OK);
+        CHECK(cp_htp_write(&s, period + 8u, value & ~0x003f0000u) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, period + 8u, &value) == CP_HTP_OK);
+        CHECK(value == 0u);
+        CHECK(cp_htp_write(&s, period + 8u, 0x003f003fu) == CP_HTP_OK);
+        CHECK(cp_htp_write(&s, period + 8u, 0x00000040u) == CP_HTP_ERR_ACCESS);
+        CHECK(cp_htp_write(&s, period + 8u, 0x00400000u) == CP_HTP_ERR_ACCESS);
+        CHECK(cp_htp_write(&s, period + 8u, 0u) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, period + 12u, &value) == CP_HTP_OK);
+        CHECK(value == period_value[g]);
+        /* B_g (b9bb36..b9c90a, r0 = 1 except g1): PERIOD bit31 <- r0. */
+        CHECK(cp_htp_write(&s, period, (period_value[g] & ~0x80000000u) | bit31) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, period, &value) == CP_HTP_OK);
+        CHECK(value == (bit31 | period_value[g]));
+    }
+    /* Every word keeps its own state; the words around the two windows stay rejected. */
+    for (unsigned g = 0; g < CP_HTP_MTG_GROUPS; g++) {
+        uint32_t sel = CP_HTP_MTG_GROUP_SEL_WINDOW_BASE - CP_HTP_WINDOW_BASE + 8u * g;
+        uint32_t period = CP_HTP_MTG_GROUP_PERIOD_WINDOW_BASE - CP_HTP_WINDOW_BASE + 16u * g;
+        CHECK(cp_htp_read(&s, sel, &value) == CP_HTP_OK);
+        CHECK(value == 1u);
+        CHECK(cp_htp_read(&s, sel + 4u, &value) == CP_HTP_OK);
+        CHECK(value == ofst_value[g]);
+        CHECK(cp_htp_read(&s, period, &value) == CP_HTP_OK);
+        CHECK(value == ((g == 1u ? 0u : 0x80000000u) | period_value[g]));
+    }
+    CHECK(finv == 0u && async == 0x00003020u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB0_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_CDC_DMYVBB3_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, 0x00100000u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, 0x00000001u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, 0x00004000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, 0x00200000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, 0x00103020u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, 0x00000001u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, 0x00000002u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, 0x00004000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, 0x00800000u) == CP_HTP_ERR_ACCESS);
+    value = 0xfeedfaceu;
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_GROUP_SEL_WINDOW_BASE - CP_HTP_WINDOW_BASE - 4u, &value) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_GROUP_SEL_WINDOW_BASE - CP_HTP_WINDOW_BASE + 1u, &value) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_GROUP_PERIOD_WINDOW_BASE - CP_HTP_WINDOW_BASE - 4u, &value) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_GROUP_PERIOD_WINDOW_BASE - CP_HTP_WINDOW_BASE + CP_HTP_MTG_GROUP_PERIOD_WINDOW_SIZE, &value) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_GROUP_PERIOD_WINDOW_BASE - CP_HTP_WINDOW_BASE + 2u, &value) ==
+          CP_HTP_ERR_ACCESS);
+    CHECK(value == 0xfeedfaceu);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    for (unsigned g = 0; g < CP_HTP_MTG_GROUPS; g++) {
+        for (unsigned w = 0; w < 6u; w++) {
+            CHECK(s.mtg_group[g][w] == 0u);
+        }
+    }
+}
+
+static void test_mtg_special_r64(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_MTG_LNZCV_SEL_WINDOW_BASE == 0xf5410228u);
+    CHECK(CP_HTP_MTG_LNZCV_PERIOD_WINDOW_BASE == 0xf5410a58u);
+    CHECK(CP_HTP_MTG_ZPD_SEL_WINDOW_BASE == 0xf5410248u);
+    CHECK(CP_HTP_MTG_ZPD_PERIOD_WINDOW_BASE == 0xf5410a88u);
+    CHECK(CP_HTP_MTG_LNZCV_OFST_MASK == 0x803fffffu);
+    CHECK(CP_HTP_MTG_ZPD_OFST_MASK == 0x83ffffffu);
+    CHECK(CP_HTP_MTG_SYN_ASYNC_2_MASK == 0x01010100u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+
+    /* MTG_LNZCV: SEL[17:16]<-0, SEL[3:0]<-1, OFST=0, PERIOD=0x1ace,
+     * ASYNC_2 bit8, WINDOW=3, then PERIOD=0x80001ace. */
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_LNZCV_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_LNZCV_SEL_OFFSET, value & ~0x30000u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_LNZCV_SEL_OFFSET, 1u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_LNZCV_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_LNZCV_SEL_OFFSET, 0x10u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_LNZCV_SEL_OFFSET, 0x40000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_LNZCV_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_LNZCV_OFST_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_LNZCV_OFST_OFFSET, 0x003fffffu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_LNZCV_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003fffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_LNZCV_OFST_OFFSET, 0x803fffffu) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_LNZCV_OFST_OFFSET, 0x00400000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_LNZCV_OFST_OFFSET, 0x40000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_LNZCV_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_LNZCV_PERIOD_OFFSET, 0x1aceu) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_LNZCV_PERIOD_OFFSET, 0x80001aceu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_LNZCV_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x80001aceu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_LNZCV_PERIOD_OFFSET, 0x00400000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_LNZCV_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_LNZCV_WINDOW_OFFSET, 3u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_LNZCV_WINDOW_OFFSET, 0x003fffffu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_LNZCV_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003fffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_LNZCV_WINDOW_OFFSET, 0x00400000u) == CP_HTP_ERR_ACCESS);
+
+    /* ZPD: OFST=0, PERIOD/WINDOW/HSPERIOD=T1, HSMODE two zero fields,
+     * ASYNC_2 bit16, then PERIOD bit31. */
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_ZPD_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_ZPD_SEL_OFFSET, value & ~0x30000u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_ZPD_SEL_OFFSET, 1u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_ZPD_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_ZPD_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_ZPD_OFST_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_ZPD_OFST_OFFSET, 0x03ffffffu) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_ZPD_OFST_OFFSET, 0x83ffffffu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_ZPD_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x83ffffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_ZPD_OFST_OFFSET, 0x04000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_ZPD_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_ZPD_PERIOD_OFFSET, 0x000dbf23u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_ZPD_PERIOD_OFFSET, 0x800dbf23u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_ZPD_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x800dbf23u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_ZPD_PERIOD_OFFSET, 0x04000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_ZPD_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_ZPD_WINDOW_OFFSET, 0x000dbf23u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_ZPD_WINDOW_OFFSET, 0x03ffffffu) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_ZPD_WINDOW_OFFSET, 0x04000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_ZPD_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_ZPD_HSMODE_OFFSET, 0x003f003fu) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_ZPD_HSMODE_OFFSET, 0x00000040u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_ZPD_HSMODE_OFFSET, 0x00400000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_ZPD_HSPERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_ZPD_HSPERIOD_OFFSET, 0x000dbf23u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_ZPD_HSPERIOD_OFFSET, 0x03ffffffu) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_ZPD_HSPERIOD_OFFSET, 0x04000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_ZPD_HSPERIOD_OFFSET, 0x80000000u) == CP_HTP_ERR_ACCESS);
+
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_2_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_2_OFFSET, 0x00000100u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_2_OFFSET, 0x00010100u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_2_OFFSET, 0x01010100u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_2_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x01010100u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_2_OFFSET, 1u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_2_OFFSET, 2u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_2_OFFSET, 0x00800000u) == CP_HTP_ERR_ACCESS);
+
+    /* Only the documented holes stay rejected; ZPD OFST/HSPERIOD are accepted
+     * through the existing REGLT1 windows. */
+    value = 0xfeedfaceu;
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_LNZCV_SEL_OFFSET - 4u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_LNZCV_OFST_OFFSET + 4u, &value) == CP_HTP_ERR_ACCESS);
+    /* r67: FCS SEL is accepted. */
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_ZPD_SEL_OFFSET - 4u, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_LNZCV_PERIOD_OFFSET - 4u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_LNZCV_WINDOW_OFFSET + 4u, &value) == CP_HTP_ERR_ACCESS);
+    /* r67: FCS WINDOW is accepted. */
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_ZPD_PERIOD_OFFSET - 4u, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    value = 0xfeedfaceu;
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_LNZCV_SEL_OFFSET + 1u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(value == 0xfeedfaceu);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    for (unsigned g = 0; g < CP_HTP_MTG_SPECIAL_GROUPS; g++) {
+        for (unsigned w = 0; w < 6u; w++) {
+            CHECK(s.mtg_special[g][w] == 0u);
+        }
+    }
+}
+
+static void test_bit_table_r65(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_BIT_TABLE_WINDOW_BASE == 0xf5410828u);
+    CHECK(CP_HTP_BIT_TABLE_WINDOW_SIZE == 0x10u);
+    CHECK(CP_HTP_BIT_TABLE_828_MASK == 0xffu);
+    CHECK(CP_HTP_BIT_TABLE_82C_MASK == 0x3u);
+    CHECK(CP_HTP_BIT_TABLE_830_MASK == 0x1fu);
+    CHECK(CP_HTP_BIT_TABLE_834_MASK == 1u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+
+    /* The actual call order is k0, k1, k41, k10..k17, k48, k46, k49, k50, k51. */
+    CHECK(cp_htp_read(&s, CP_HTP_BIT_TABLE_82C_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_BIT_TABLE_82C_OFFSET, 1u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_BIT_TABLE_82C_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_write(&s, CP_HTP_BIT_TABLE_82C_OFFSET, 3u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_BIT_TABLE_82C_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 3u);
+    CHECK(cp_htp_write(&s, CP_HTP_BIT_TABLE_82C_OFFSET, 4u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_BIT_TABLE_82C_OFFSET, 0x80000000u) == CP_HTP_ERR_ACCESS);
+
+    CHECK(cp_htp_read(&s, CP_HTP_BIT_TABLE_834_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_BIT_TABLE_834_OFFSET, 1u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_BIT_TABLE_834_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_write(&s, CP_HTP_BIT_TABLE_834_OFFSET, 2u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_BIT_TABLE_834_OFFSET, 0x80000000u) == CP_HTP_ERR_ACCESS);
+
+    for (unsigned bit = 0; bit < 8u; bit++) {
+        uint32_t want = (1u << (bit + 1u)) - 1u;
+        CHECK(cp_htp_read(&s, CP_HTP_BIT_TABLE_828_OFFSET, &value) == CP_HTP_OK);
+        CHECK(value == (bit ? (1u << bit) - 1u : 0u));
+        CHECK(cp_htp_write(&s, CP_HTP_BIT_TABLE_828_OFFSET, value | (1u << bit)) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, CP_HTP_BIT_TABLE_828_OFFSET, &value) == CP_HTP_OK);
+        CHECK(value == want);
+    }
+    CHECK(cp_htp_write(&s, CP_HTP_BIT_TABLE_828_OFFSET, 0x100u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_BIT_TABLE_828_OFFSET, 0x80000000u) == CP_HTP_ERR_ACCESS);
+
+    static const uint32_t seq[5] = {0x10u, 0x11u, 0x19u, 0x1bu, 0x1fu};
+    for (unsigned i = 0; i < 5u; i++) {
+        CHECK(cp_htp_read(&s, CP_HTP_BIT_TABLE_830_OFFSET, &value) == CP_HTP_OK);
+        CHECK(value == (i ? seq[i - 1u] : 0u));
+        CHECK(cp_htp_write(&s, CP_HTP_BIT_TABLE_830_OFFSET, seq[i]) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, CP_HTP_BIT_TABLE_830_OFFSET, &value) == CP_HTP_OK);
+        CHECK(value == seq[i]);
+    }
+    CHECK(cp_htp_write(&s, CP_HTP_BIT_TABLE_830_OFFSET, 0x20u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_BIT_TABLE_830_OFFSET, 0x80000000u) == CP_HTP_ERR_ACCESS);
+
+    CHECK(cp_htp_read(&s, CP_HTP_BIT_TABLE_82C_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 3u);
+    CHECK(cp_htp_read(&s, CP_HTP_BIT_TABLE_834_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_read(&s, CP_HTP_BIT_TABLE_828_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0xffu);
+    CHECK(cp_htp_read(&s, CP_HTP_BIT_TABLE_830_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x1fu);
+    value = 0xfeedfaceu;
+    CHECK(cp_htp_read(&s, CP_HTP_BIT_TABLE_828_OFFSET - 4u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_BIT_TABLE_834_OFFSET + 4u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_BIT_TABLE_828_OFFSET + 1u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(value == 0xfeedfaceu);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    for (unsigned i = 0; i < 4u; i++) {
+        CHECK(s.bit_table[i] == 0u);
+    }
+}
+
+static void test_reg803x_r66(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_REG8030_MASK == 0x02400000u);
+    CHECK(CP_HTP_REG8034_MASK == 0x01200000u);
+    CHECK(CP_HTP_FRCRTG2_SEL_MASK == 0x0001c000u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+
+    /* b746e0: clear bit22 then set bit25; also prove an actual set bit22 clears. */
+    CHECK(cp_htp_read(&s, CP_HTP_REG8030_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_REG8030_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_REG8030_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_REG8030_OFFSET, 0x02000000u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_REG8030_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x02000000u);
+    CHECK(cp_htp_write(&s, CP_HTP_REG8030_OFFSET, 0x02400000u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_REG8030_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x02400000u);
+    CHECK(cp_htp_write(&s, CP_HTP_REG8030_OFFSET, 0x02000000u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_REG8030_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x02000000u);
+    CHECK(cp_htp_write(&s, CP_HTP_REG8030_OFFSET, 1u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_REG8030_OFFSET, 0x00800000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_REG8030_OFFSET, 0x80000000u) == CP_HTP_ERR_ACCESS);
+
+    /* b74708: set bit21 then bit24. */
+    CHECK(cp_htp_read(&s, CP_HTP_REG8034_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_REG8034_OFFSET, 0x00200000u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_REG8034_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x00200000u);
+    CHECK(cp_htp_write(&s, CP_HTP_REG8034_OFFSET, 0x01200000u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_REG8034_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x01200000u);
+    CHECK(cp_htp_write(&s, CP_HTP_REG8034_OFFSET, 1u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_REG8034_OFFSET, 0x00400000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_REG8034_OFFSET, 0x80000000u) == CP_HTP_ERR_ACCESS);
+
+    /* b74730: the existing bit14 base plus bit15 and bit16. */
+    CHECK(cp_htp_read(&s, CP_HTP_REG8038_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_REG8038_OFFSET, 0x00004000u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_REG8038_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x00004000u);
+    CHECK(cp_htp_write(&s, CP_HTP_REG8038_OFFSET, 0x0000c000u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_REG8038_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x0000c000u);
+    CHECK(cp_htp_write(&s, CP_HTP_REG8038_OFFSET, 0x0001c000u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_REG8038_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x0001c000u);
+    CHECK(cp_htp_write(&s, CP_HTP_REG8038_OFFSET, 1u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_REG8038_OFFSET, 0x00020000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_REG8038_OFFSET, 0x80000000u) == CP_HTP_ERR_ACCESS);
+
+    value = 0xfeedfaceu;
+    CHECK(cp_htp_read(&s, CP_HTP_REG8030_OFFSET - 4u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_REG8038_OFFSET + 4u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_REG8030_OFFSET + 1u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(value == 0xfeedfaceu);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(s.reg8030 == 0u && s.reg8034 == 0u && s.frcrtg2 == 0u);
+}
+
+static void test_r67_groups(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_VPH_PNL_SEL_WINDOW_BASE == 0xf54101b8u);
+    CHECK(CP_HTP_VPH_PNL_PERIOD_WINDOW_BASE == 0xf54109a0u);
+    CHECK(CP_HTP_DMYVBB1_SEL_WINDOW_BASE == 0xf5410170u);
+    CHECK(CP_HTP_DMYVBB1_PERIOD_WINDOW_BASE == 0xf5410910u);
+    CHECK(CP_HTP_FCS_SEL_WINDOW_BASE == 0xf5410240u);
+    CHECK(CP_HTP_FCS_PERIOD_WINDOW_BASE == 0xf5410a80u);
+    CHECK(CP_HTP_FCS_5000_WINDOW_BASE == 0xf5405000u);
+    /* r67b: the fresh r67 pair wrote FINV_0/ASYNC_0 as 0 and ASYNC_1 as 0x3020 for
+     * these groups, so shared bits 8/21/28 stay closed (#589 wrapper args are 0). */
+    CHECK(CP_HTP_MTG_SYN_FINV_0_MASK == 0x10000000u);
+    CHECK(CP_HTP_MTG_SYN_ASYNC_0_MASK == 0x01000000u);
+    CHECK(CP_HTP_MTG_SYN_ASYNC_1_MASK == 0x00103020u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+
+    /* VPH_PNL, fresh raw #610-634: OFST is read first, SEL second; SEL=1,
+     * OFST=0x3f48 twice, 0x818=0, FINV_0 0->0, PERIOD 0xdbf23, ASYNC_0 0->0,
+     * WINDOW=1, PERIOD bit31, then the caller reads OFST and SEL again. */
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_PNL_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_PNL_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_PNL_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_PNL_SEL_OFFSET, 1u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_PNL_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_PNL_OFST_OFFSET, 0x3f48u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_PNL_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x3f48u);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_PNL_OFST_OFFSET, 0x3f48u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_PNL_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x3f48u);
+    CHECK(cp_htp_read(&s, CP_HTP_REG818_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_REG818_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_PNL_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_PNL_PERIOD_OFFSET, 0x000dbf23u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_0_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_PNL_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_PNL_WINDOW_OFFSET, 1u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_PNL_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_PNL_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x000dbf23u);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_PNL_PERIOD_OFFSET, 0x800dbf23u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_PNL_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x800dbf23u);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_PNL_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x3f48u);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_PNL_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+
+    /* The fresh pair reached DMYVBB1 with ASYNC_1=0x3020, the r63b bits 5/12/13. */
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, 0x3020u) == CP_HTP_OK);
+
+    /* DMYVBB1, fresh raw #635-660: SEL=1, OFST=0x3f48 twice, FINV_1 0->0,
+     * PERIOD 0xdbf23, ASYNC_1 0x3020->0x3020 (no new bit), WINDOW=1, HSMODE=3,
+     * HSPERIOD=0x36fc8, HSMODE=3 again, PERIOD bit31. */
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB1_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB1_SEL_OFFSET, 1u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB1_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB1_OFST_OFFSET, 0x3f48u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB1_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x3f48u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB1_OFST_OFFSET, 0x3f48u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB1_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x3f48u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB1_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB1_PERIOD_OFFSET, 0x000dbf23u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x3020u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, 0x3020u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB1_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB1_WINDOW_OFFSET, 1u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB1_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB1_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB1_HSMODE_OFFSET, 3u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB1_HSPERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB1_HSPERIOD_OFFSET, 0x36fc8u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB1_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 3u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB1_HSMODE_OFFSET, 3u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB1_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 3u);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB1_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x000dbf23u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB1_PERIOD_OFFSET, 0x800dbf23u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB1_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x800dbf23u);
+
+    /* FCS, fresh raw #661-681: SEL=1, OFST=0x5460 twice, FINV_1 0->0, PERIOD 0xdbf23,
+     * ASYNC_1 0x3020->0x3020 (no new bit), WINDOW=1, PERIOD bit31, 0x5000=3. */
+    CHECK(cp_htp_read(&s, CP_HTP_FCS_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_FCS_SEL_OFFSET, 1u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_FCS_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_FCS_OFST_OFFSET, 0x5460u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_FCS_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x5460u);
+    CHECK(cp_htp_write(&s, CP_HTP_FCS_OFST_OFFSET, 0x5460u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_FCS_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x5460u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_FCS_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_FCS_PERIOD_OFFSET, 0x000dbf23u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x3020u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, 0x3020u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_FCS_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_FCS_WINDOW_OFFSET, 1u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_FCS_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_read(&s, CP_HTP_FCS_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x000dbf23u);
+    CHECK(cp_htp_write(&s, CP_HTP_FCS_PERIOD_OFFSET, 0x800dbf23u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_FCS_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x800dbf23u);
+    CHECK(cp_htp_write(&s, CP_HTP_FCS_5000_OFFSET, 3u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_FCS_5000_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 3u);
+
+    /* Illegal values: field masks, and the unproven shared bits 8/21/28. */
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_PNL_SEL_OFFSET, 0x10u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_PNL_SEL_OFFSET, 0x40000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_PNL_OFST_OFFSET, 0x00400000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_PNL_OFST_OFFSET, 0x40000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_PNL_PERIOD_OFFSET, 0x04000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_PNL_WINDOW_OFFSET, 0x04000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_REG818_OFFSET, 2u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_REG818_OFFSET, 0x10u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET, 0x00000200u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_0_OFFSET, 0x00000200u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET, 0x00000100u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_0_OFFSET, 0x00000100u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, 0x00200000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, 0x10000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, 0x10303020u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB1_SEL_OFFSET, 0x10u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB1_SEL_OFFSET, 0x40000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB1_OFST_OFFSET, 0x04000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB1_OFST_OFFSET, 0x40000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB1_PERIOD_OFFSET, 0x04000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB1_WINDOW_OFFSET, 0x04000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB1_HSMODE_OFFSET, 0x40u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB1_HSMODE_OFFSET, 0x400000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB1_HSPERIOD_OFFSET, 0x04000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB1_HSPERIOD_OFFSET, 0x80000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, 0x00200000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, 0x00400000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_FCS_SEL_OFFSET, 0x10u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_FCS_SEL_OFFSET, 0x40000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_FCS_OFST_OFFSET, 0x04000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_FCS_OFST_OFFSET, 0x40000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_FCS_PERIOD_OFFSET, 0x04000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_FCS_WINDOW_OFFSET, 0x04000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_FCS_5000_OFFSET, 0u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_FCS_5000_OFFSET, 0x80000000u) == CP_HTP_ERR_ACCESS);
+
+    /* No rejected write changed the replayed configuration. */
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_PNL_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_PNL_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x3f48u);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_PNL_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x800dbf23u);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_PNL_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_read(&s, CP_HTP_REG818_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB1_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB1_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x3f48u);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB1_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x800dbf23u);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB1_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB1_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 3u);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB1_HSPERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x36fc8u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x3020u);
+    CHECK(cp_htp_read(&s, CP_HTP_FCS_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_read(&s, CP_HTP_FCS_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x5460u);
+    CHECK(cp_htp_read(&s, CP_HTP_FCS_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x800dbf23u);
+    CHECK(cp_htp_read(&s, CP_HTP_FCS_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_read(&s, CP_HTP_FCS_5000_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 3u);
+
+    /* The narrowed shared masks still accept their earlier proven bits and zero. */
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, 0x00103020u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x00103020u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_0_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    value = 0xfeedfaceu;
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_PNL_SEL_OFFSET - 4u, &value) == CP_HTP_ERR_ACCESS);
+    /* r68: DMYVBB1_SEL + 8 is DMYVBB2_SEL and DMYVBB1_PERIOD + 0x10 is DMYVBB2_PERIOD. */
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_PNL_PERIOD_OFFSET - 4u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_FCS_SEL_OFFSET - 4u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_FCS_5000_OFFSET + 4u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_PNL_SEL_OFFSET + 1u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(value == 0xfeedfaceu);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    for (unsigned i = 0; i < 26u; i++) {
+        CHECK(s.r67[i] == 0u);
+    }
+}
+
+static void test_r68_groups(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    /* QDEV_MAX_MMIO is 32: no 33rd HTP region exists, so the adjacent r67 windows 25..28
+     * are extended to cover the new words (same index, same base, old words unchanged). */
+    CHECK(CP_HTP_VPH_PNL_SEL_WINDOW_SIZE == 0x10u);
+    CHECK(CP_HTP_VPH_PNL_PERIOD_WINDOW_SIZE == 0x10u);
+    CHECK(CP_HTP_DMYVBB1_SEL_WINDOW_SIZE == 0x10u);
+    CHECK(CP_HTP_DMYVBB1_PERIOD_WINDOW_SIZE == 0x20u);
+    CHECK(CP_HTP_VPH_LINE_SEL_OFFSET - CP_HTP_VPH_PNL_SEL_OFFSET == 8u);
+    CHECK(CP_HTP_VPH_LINE_PERIOD_OFFSET - CP_HTP_VPH_PNL_PERIOD_OFFSET == 8u);
+    CHECK(CP_HTP_DMYVBB2_SEL_OFFSET - CP_HTP_DMYVBB1_SEL_OFFSET == 8u);
+    CHECK(CP_HTP_DMYVBB2_PERIOD_OFFSET - CP_HTP_DMYVBB1_PERIOD_OFFSET == 0x10u);
+    /* #595: the five shared source words are 0, so the narrow masks stay unchanged. */
+    CHECK(CP_HTP_REG818_MASK == 0x00000001u);
+    CHECK(CP_HTP_MTG_SYN_FINV_0_MASK == 0x10000000u);
+    CHECK(CP_HTP_MTG_SYN_ASYNC_0_MASK == 0x01000000u);
+    CHECK(CP_HTP_MTG_SYN_FINV_1_MASK == 0x00100000u);
+    CHECK(CP_HTP_MTG_SYN_ASYNC_1_MASK == 0x00103020u);
+
+    /* Generic field masks (boundary values); no claim about original CP values. */
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_LINE_SEL_OFFSET, 0xfu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_LINE_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0xfu);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_LINE_SEL_OFFSET, 0x10u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_LINE_OFST_OFFSET, 0x003fffffu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_LINE_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003fffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_LINE_OFST_OFFSET, 0x803fffffu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_LINE_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x803fffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_LINE_OFST_OFFSET, 0x00400000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_LINE_OFST_OFFSET, 0x40000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_LINE_PERIOD_OFFSET, 0x03ffffffu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_LINE_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x03ffffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_LINE_PERIOD_OFFSET, 0x83ffffffu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_LINE_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x83ffffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_LINE_PERIOD_OFFSET, 0x04000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_LINE_PERIOD_OFFSET, 0x40000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_LINE_WINDOW_OFFSET, 0x03ffffffu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_LINE_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x03ffffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_LINE_WINDOW_OFFSET, 0x04000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_LINE_WINDOW_OFFSET, 0x80000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_SEL_OFFSET, 0xfu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0xfu);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_SEL_OFFSET, 0x10u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_OFST_OFFSET, 0x03ffffffu) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_OFST_OFFSET, 0x83ffffffu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x83ffffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_OFST_OFFSET, 0x04000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_OFST_OFFSET, 0x40000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_PERIOD_OFFSET, 0x03ffffffu) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_PERIOD_OFFSET, 0x83ffffffu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x83ffffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_PERIOD_OFFSET, 0x04000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_PERIOD_OFFSET, 0x40000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_WINDOW_OFFSET, 0x03ffffffu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x03ffffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_WINDOW_OFFSET, 0x04000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_WINDOW_OFFSET, 0x80000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_HSMODE_OFFSET, 0x003f003fu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x003f003fu);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_HSMODE_OFFSET, 0x40u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_HSMODE_OFFSET, 0x400000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_HSMODE_OFFSET, 0x80000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_HSPERIOD_OFFSET, 0x03ffffffu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_HSPERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x03ffffffu);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_HSPERIOD_OFFSET, 0x04000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_HSPERIOD_OFFSET, 0x80000000u) == CP_HTP_ERR_ACCESS);
+    /* Shared words: zero-only on this path (plus the r63b ASYNC_1 bits); non-zero rejected. */
+    CHECK(cp_htp_write(&s, CP_HTP_REG818_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_REG818_OFFSET, 0x10u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET, 0x200u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_0_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_0_OFFSET, 0x200u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, 0x400000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, 0x3020u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, 0x400000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, 0x403020u) == CP_HTP_ERR_ACCESS);
+    /* Neighbours and unaligned words of the new windows stay rejected. */
+    value = 0xfeedfaceu;
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_LINE_SEL_OFFSET + 8u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_LINE_PERIOD_OFFSET + 8u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_LINE_SEL_OFFSET + 1u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_HSMODE_OFFSET + 1u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(value == 0xfeedfaceu);
+
+    /* Candidate A: VPH_LINE mode 0 from the static tables (0x10f4bdc + 0x0c*mode entry 0
+     * ={1,0,0}; 0x10f4c54 + 0x14*mode entry 0 ={0,0,0xdbf23,0,1}); OFST=(0+300)*54.
+     * This is a candidate, not a fresh-pair actual. */
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, 0x3020u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_LINE_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_LINE_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_LINE_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_LINE_SEL_OFFSET, 1u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_LINE_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_LINE_OFST_OFFSET, 0x3f48u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_LINE_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x3f48u);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_LINE_OFST_OFFSET, 0x3f48u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_LINE_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x3f48u);
+    CHECK(cp_htp_read(&s, CP_HTP_REG818_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_REG818_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_0_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_LINE_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_LINE_PERIOD_OFFSET, 0x000dbf23u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_0_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_0_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_LINE_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_LINE_WINDOW_OFFSET, 1u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_LINE_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_LINE_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x000dbf23u);
+    CHECK(cp_htp_write(&s, CP_HTP_VPH_LINE_PERIOD_OFFSET, 0x800dbf23u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_LINE_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x800dbf23u);
+
+    /* Candidate B: DMYVBB2, key table 0x10f4fa4 entry 0. The r4=3 dispatch runs the
+     * b997ec getter on VPH_LINE first; then b98dc0 {1,0,0}, b9ce1a {0,0xdbf23,0,1},
+     * b9cebe {0,0xdbf23,0} and b9cdba. */
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_LINE_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x3f48u);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_LINE_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_SEL_OFFSET, 1u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_OFST_OFFSET, 0x3f48u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x3f48u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_OFST_OFFSET, 0x3f48u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x3f48u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_PERIOD_OFFSET, 0x000dbf23u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x3020u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, 0x3020u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_WINDOW_OFFSET, 1u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_HSMODE_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_HSPERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_HSPERIOD_OFFSET, 0x000dbf23u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_HSMODE_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x000dbf23u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_PERIOD_OFFSET, 0x800dbf23u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x800dbf23u);
+
+    /* Candidate C: DMYVBB2, key table entry 1 (0x10f48bc={1,0,0}, 0x10f4934={0,0xdbf23,0,1},
+     * 0x10f49d4={1,0x6df91,0}). The runtime key is not known statically. */
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_PERIOD_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_WINDOW_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_HSPERIOD_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_HSMODE_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_OFST_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_SEL_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_LINE_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x3f48u);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_LINE_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_SEL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_SEL_OFFSET, 1u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_OFST_OFFSET, 0x3f48u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x3f48u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_OFST_OFFSET, 0x3f48u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_OFST_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x3f48u);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_FINV_1_OFFSET, 0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_PERIOD_OFFSET, 0x000dbf23u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x3020u);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_SYN_ASYNC_1_OFFSET, 0x3020u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_WINDOW_OFFSET, 1u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_WINDOW_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_HSMODE_OFFSET, 1u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_HSPERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_HSPERIOD_OFFSET, 0x6df91u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_HSMODE_OFFSET, 1u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_HSMODE_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 1u);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x000dbf23u);
+    CHECK(cp_htp_write(&s, CP_HTP_DMYVBB2_PERIOD_OFFSET, 0x800dbf23u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x800dbf23u);
+    CHECK(cp_htp_read(&s, CP_HTP_DMYVBB2_HSPERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x6df91u);
+    CHECK(cp_htp_read(&s, CP_HTP_VPH_LINE_PERIOD_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x800dbf23u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    for (unsigned i = 0; i < 26u; i++) {
+        CHECK(s.r67[i] == 0u);
+    }
+}
+
+static void test_r69_vfc(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_VFC_WINDOW_BASE == 0xf5411400u);
+    CHECK(CP_HTP_VFC_WINDOW_SIZE == 0xcu);
+    CHECK(CP_HTP_VFC_CONTROL_MASK == 0x03ff0701u);
+    CHECK(CP_HTP_VFC_EN_MASK == 0x0000028du);
+    CHECK(CP_HTP_VFC_RESET_MASK == 0x000003ffu);
+    CHECK(CP_HTP_STROBE0000_OFFSET == 0xfa40u);
+    CHECK(CP_HTP_STROBE0000_MASK == 0x1u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    /* Generic field masks; no claim about original CP values. */
+    CHECK(cp_htp_write(&s, CP_HTP_VFC_CONTROL_OFFSET, 0x03ff0701u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_VFC_CONTROL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x03ff0701u);
+    CHECK(cp_htp_write(&s, CP_HTP_VFC_CONTROL_OFFSET, 0x2u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_VFC_CONTROL_OFFSET, 0x800u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_VFC_CONTROL_OFFSET, 0x8000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_VFC_CONTROL_OFFSET, 0x04000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_VFC_CONTROL_OFFSET, 0x80000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_VFC_EN_OFFSET, 0x28du) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_VFC_EN_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x28du);
+    CHECK(cp_htp_write(&s, CP_HTP_VFC_EN_OFFSET, 0x2u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_VFC_EN_OFFSET, 0x100u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_VFC_EN_OFFSET, 0x400u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_VFC_EN_OFFSET, 0x1000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_VFC_RESET_OFFSET, 0x3ffu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_VFC_RESET_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x3ffu);
+    CHECK(cp_htp_write(&s, CP_HTP_VFC_RESET_OFFSET, 0x400u) == CP_HTP_ERR_ACCESS);
+    value = 0xfeedfaceu;
+    CHECK(cp_htp_read(&s, CP_HTP_VFC_CONTROL_OFFSET - 4u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_VFC_RESET_OFFSET + 4u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_VFC_CONTROL_OFFSET + 1u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(value == 0xfeedfaceu);
+    /* Candidate replay from the original code (#583, idx0 path), not a fresh actual:
+     * ba0948 [10:8]<-0, ba08c0 bit0<-0, ba09fa [25:16] cleared, ba0b1c 0x3ff,
+     * ba0a3a OR 0x001/0x200/0x080/0x004/0x008, then the b9b0cc/b9b0e0 strobes on MTG_SEL. */
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, CP_HTP_STROBE0000_OFFSET, 0x2u) == CP_HTP_ERR_ACCESS);
+#define R69(off, exp) do { \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK); \
+        CHECK(value == (exp)); \
+    } while (0)
+#define W69(off, val) CHECK(cp_htp_write(&s, (off), (val)) == CP_HTP_OK)
+    R69(CP_HTP_VFC_CONTROL_OFFSET, 0u); W69(CP_HTP_VFC_CONTROL_OFFSET, 0u); R69(CP_HTP_VFC_CONTROL_OFFSET, 0u);
+    R69(CP_HTP_VFC_CONTROL_OFFSET, 0u); W69(CP_HTP_VFC_CONTROL_OFFSET, 0u); R69(CP_HTP_VFC_CONTROL_OFFSET, 0u);
+    R69(CP_HTP_VFC_CONTROL_OFFSET, 0u); W69(CP_HTP_VFC_CONTROL_OFFSET, 0u); R69(CP_HTP_VFC_CONTROL_OFFSET, 0u);
+    W69(CP_HTP_VFC_RESET_OFFSET, 0x3ffu); R69(CP_HTP_VFC_RESET_OFFSET, 0x3ffu);
+    R69(CP_HTP_VFC_EN_OFFSET, 0x0u); W69(CP_HTP_VFC_EN_OFFSET, 0x1u); R69(CP_HTP_VFC_EN_OFFSET, 0x1u);
+    R69(CP_HTP_VFC_EN_OFFSET, 0x1u); W69(CP_HTP_VFC_EN_OFFSET, 0x201u); R69(CP_HTP_VFC_EN_OFFSET, 0x201u);
+    R69(CP_HTP_VFC_EN_OFFSET, 0x201u); W69(CP_HTP_VFC_EN_OFFSET, 0x281u); R69(CP_HTP_VFC_EN_OFFSET, 0x281u);
+    R69(CP_HTP_VFC_EN_OFFSET, 0x281u); W69(CP_HTP_VFC_EN_OFFSET, 0x285u); R69(CP_HTP_VFC_EN_OFFSET, 0x285u);
+    R69(CP_HTP_VFC_EN_OFFSET, 0x285u); W69(CP_HTP_VFC_EN_OFFSET, 0x28du); R69(CP_HTP_VFC_EN_OFFSET, 0x28du);
+    R69(CP_HTP_STROBE0000_OFFSET, 0u); W69(CP_HTP_STROBE0000_OFFSET, 1u); R69(CP_HTP_STROBE0000_OFFSET, 1u);
+    R69(CP_HTP_STROBE0000_OFFSET, 1u); W69(CP_HTP_STROBE0000_OFFSET, 0u); R69(CP_HTP_STROBE0000_OFFSET, 0u);
+#undef R69
+#undef W69
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(s.vfc[0] == 0u && s.vfc[1] == 0u && s.vfc[2] == 0u && s.strobe0000 == 0u);
+}
+
+static void test_r79_selector102_words(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    /* r79: opaque 32-bit words of the HTP selector-102 group (#662/#663); names/effects UNKNOWN. */
+    CHECK(CP_HTP_WORD_0610_ADDRESS == 0xf5400610u);
+    CHECK(CP_HTP_WORD_0610_OFFSET == 0x50u);
+    CHECK(CP_HTP_WORD_0610_WINDOW_SIZE == 0x4u);
+    CHECK(CP_HTP_WORD_0E10_ADDRESS == 0xf5400e10u);
+    CHECK(CP_HTP_WORD_0E10_OFFSET == 0x850u);
+    CHECK(CP_HTP_WORD_0E10_WINDOW_SIZE == 0x4u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0610_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0E10_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    /* Opaque storage: every bit writable and readable, no mask, no read-modify-write, no fixed read-back. */
+#define R79WORD(off) do { \
+        CHECK(cp_htp_write(&s, (off), 1u) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK); \
+        CHECK(value == 1u); \
+        CHECK(cp_htp_write(&s, (off), 0xffffffffu) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK); \
+        CHECK(value == 0xffffffffu); \
+        CHECK(cp_htp_write(&s, (off), 0xa5a55a5au) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK); \
+        CHECK(value == 0xa5a55a5au); \
+        CHECK(cp_htp_write(&s, (off), 0x80000000u) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK); \
+        CHECK(value == 0x80000000u); \
+        CHECK(cp_htp_write(&s, (off), 0u) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK); \
+        CHECK(value == 0u); \
+    } while (0)
+    R79WORD(CP_HTP_WORD_0610_OFFSET);
+    R79WORD(CP_HTP_WORD_0E10_OFFSET);
+#undef R79WORD
+    /* The two words and the VFC words are independent storages. */
+    CHECK(cp_htp_write(&s, CP_HTP_WORD_0E10_OFFSET, 0x12345678u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0610_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_VFC_CONTROL_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0E10_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x12345678u);
+    /* Neighbour words stay rejected by the core (the 4-byte windows reject them structurally as well). */
+#define R79REJECT(off) do { \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_ERR_ACCESS); \
+        CHECK(cp_htp_write(&s, (off), 0u) == CP_HTP_ERR_ACCESS); \
+    } while (0)
+    R79REJECT(0x4cu);
+    R79REJECT(0x54u);
+    R79REJECT(0x84cu);
+    R79REJECT(0x854u);
+#undef R79REJECT
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0E10_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x12345678u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(s.word_0610 == 0u && s.word_0e10 == 0u);
+}
+
+static void test_r80_selector103_104_words(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_WORD_0620_ADDRESS == 0xf5400620u);
+    CHECK(CP_HTP_WORD_0620_OFFSET == 0x60u);
+    CHECK(CP_HTP_WORD_0620_WINDOW_SIZE == 0x4u);
+    CHECK(CP_HTP_WORD_0630_ADDRESS == 0xf5400630u);
+    CHECK(CP_HTP_WORD_0630_OFFSET == 0x70u);
+    CHECK(CP_HTP_WORD_0630_WINDOW_SIZE == 0x4u);
+    CHECK(CP_HTP_WORD_0E20_ADDRESS == 0xf5400e20u);
+    CHECK(CP_HTP_WORD_0E20_OFFSET == 0x860u);
+    CHECK(CP_HTP_WORD_0E20_WINDOW_SIZE == 0x4u);
+    CHECK(CP_HTP_WORD_0E30_ADDRESS == 0xf5400e30u);
+    CHECK(CP_HTP_WORD_0E30_OFFSET == 0x870u);
+    CHECK(CP_HTP_WORD_0E30_WINDOW_SIZE == 0x4u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    /* All four are opaque full-width words. No actual selector-104 value is inferred. */
+#define R80WORD(off) do { \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK); \
+        CHECK(value == 0u); \
+        CHECK(cp_htp_write(&s, (off), 1u) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK); \
+        CHECK(value == 1u); \
+        CHECK(cp_htp_write(&s, (off), 0xffffffffu) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK); \
+        CHECK(value == 0xffffffffu); \
+        CHECK(cp_htp_write(&s, (off), 0xa5a55a5au) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK); \
+        CHECK(value == 0xa5a55a5au); \
+        CHECK(cp_htp_write(&s, (off), 0x80000000u) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK); \
+        CHECK(value == 0x80000000u); \
+        CHECK(cp_htp_write(&s, (off), 0u) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK); \
+        CHECK(value == 0u); \
+    } while (0)
+    R80WORD(CP_HTP_WORD_0620_OFFSET);
+    R80WORD(CP_HTP_WORD_0630_OFFSET);
+    R80WORD(CP_HTP_WORD_0E20_OFFSET);
+    R80WORD(CP_HTP_WORD_0E30_OFFSET);
+#undef R80WORD
+    CHECK(cp_htp_write(&s, CP_HTP_WORD_0E20_OFFSET, 0x12345678u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0620_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0E30_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0630_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0E10_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0E20_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x12345678u);
+#define R80REJECT(off) do { \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_ERR_ACCESS); \
+        CHECK(cp_htp_write(&s, (off), 0u) == CP_HTP_ERR_ACCESS); \
+    } while (0)
+    R80REJECT(0x5cu);
+    R80REJECT(0x64u);
+    R80REJECT(0x6cu);
+    R80REJECT(0x74u);
+    R80REJECT(0x85cu);
+    R80REJECT(0x864u);
+    R80REJECT(0x86cu);
+    R80REJECT(0x874u);
+#undef R80REJECT
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0E20_OFFSET, &value) == CP_HTP_OK);
+    CHECK(value == 0x12345678u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(s.word_0620 == 0u && s.word_0630 == 0u && s.word_0e20 == 0u && s.word_0e30 == 0u);
+}
+
+int main(void)
+{
+    test_original_write_read_sequence();
+    test_frcrtg2_rmw();
+    test_reg803x_r66();
+    test_mtg_sel_rmw();
+    test_mtg_sel_periods();
+    test_mtg_ref_det_rmw();
+    test_mtg_cdc_recv_sel_rmw();
+    test_mtg_syn_recv_period_rmw();
+    test_mtg_syn_finv_async_rmw();
+    test_mtg_cdc_abb_sel_rmw();
+    test_mtg_cdc_aud_sel_rmw();
+    test_mtg_cdc_aud_ofst_rmw();
+    test_mtg_syn_aud_group_rmw();
+    test_mtg_cdc_dmyvbb3_group_rmw();
+    test_mtg_syn_abb_period_rmw();
+    test_mtg_cdc_dmyvbb0_sel_rmw();
+    test_mtg_cdc_reglt1_sel_rmw();
+    test_mtg_syn_reglt1_period_rmw();
+    test_unknown_boundaries_and_reset();
+    test_mtg_groups_r63();
+    test_mtg_special_r64();
+    test_bit_table_r65();
+    test_r67_groups();
+    test_r68_groups();
+    test_r69_vfc();
+    test_r79_selector102_words();
+    test_r80_selector103_104_words();
+    if (failures) {
+        fprintf(stderr, "HTP core: %u/%u CHECKS FAILED\n", failures, checks);
+        return 1;
+    }
+    printf("HTP core: ALL %u CHECKS PASSED\n", checks);
+    return 0;
+}

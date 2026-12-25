@@ -22,12 +22,14 @@ def api():
 
 
 def plan(pair, binary, seconds, virtual_upm=False, capture_diagnostic=False, control_fd=None,
-         p1_spi_component=False, observer_build=None):
+         p1_spi_component=False, observer_build=None, no_observer=False):
     if (type(virtual_upm) is not bool or type(capture_diagnostic) is not bool or
-            type(p1_spi_component) is not bool):
+            type(p1_spi_component) is not bool or type(no_observer) is not bool):
         raise ValueError('Diagnostic selections must be boolean')
     if not capture_diagnostic and control_fd is not None:
         raise ValueError('Control socket is only accepted for capture diagnostic')
+    if no_observer and (virtual_upm or capture_diagnostic or observer_build is not None):
+        raise ValueError('No-observer control cannot be combined with another observer diagnostic')
     if type(seconds) is not int or not 1 <= seconds <= 3600:
         raise ValueError('AP observation seconds must be an integer in 1..3600')
     helpers = api()
@@ -77,6 +79,8 @@ def plan(pair, binary, seconds, virtual_upm=False, capture_diagnostic=False, con
     command = [sys.executable, '-B', str(PRODUCT/'runtime/analysis/qemu-menu-probe.py'),
                '--initramfs', '--load-ipc', '--load-dmm', '--sony-timers', '--observe',
                '--bootin', '--bootall', '--seed-backup', '--load-kikilog', '--seed-power-on']
+    if no_observer:
+        command.remove('--observe')
     return command, environment, proof
 
 
@@ -94,11 +98,13 @@ def main():
                         help='Expose upstream PL022 only; no SPI loader or peer is supplied')
     parser.add_argument('--observer-build', type=Path,
                         help='Opt in to a verified isolated observer below source/build; derive only inside this pair')
+    parser.add_argument('--no-observer-control', action='store_true',
+                        help='Explicit control: identical native AP route without --observe/LD_PRELOAD')
     args = parser.parse_args()
     os.umask(0o077)
     command, environment, _ = plan(args.pair, args.binary, args.seconds,
                                    args.virtual_upm_diagnostic, args.capture_diagnostic, args.control_fd,
-                                   args.p1_spi_component, args.observer_build)
+                                   args.p1_spi_component, args.observer_build, args.no_observer_control)
     pair = args.pair.resolve(strict=True)
     binary = args.binary.resolve(strict=True)
     if args.capture_diagnostic:

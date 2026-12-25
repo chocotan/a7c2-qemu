@@ -8,6 +8,12 @@
  * 0x800000000. Separate AP/CP local ring backing is mandatory.
  *
  * Address evidence: native-link-batch-plan/RING-DIRECTIONS.md, 2026-11-11.
+ * r77 experimental candidate (physical=false, not a Sony map proof): side=cp also gets a
+ * CPU-visible low window 0x09000000..0x10000000 (tomco memcfg 0x7000000@0x09000000) that
+ * aliases the SAME peer backing at identity offset, so low X and PCI 0x800000000+X reach the
+ * same peer byte (low 0x09a08e00 <-> PCI 0x809a08e00). It is region 1 of this device and is
+ * mapped only by the CP machine, below the CP OOM region in priority. The eDMA container
+ * (region 0, aliases 0x400000000/0x800000000) and the AP side are unchanged.
  * This device creates no RAM files, copies no bytes, and provides no IRQ,
  * readiness, envelope, wakeup or acknowledgement. Migration is unsupported
  * until a paired RAM/transport lifecycle contract is defined.
@@ -37,6 +43,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(NativePeerRAM, NATIVE_PEER_RAM)
 #define AP_PEER_MAX_SIZE (UINT64_C(8) * GiB)
 #define CP_OOM_BASE UINT64_C(0x0ca21000)
 #define CP_OOM_SIZE UINT64_C(0x101000)
+#define CP_LOW_PEER_BASE UINT64_C(0x09000000)
+#define CP_LOW_PEER_SIZE UINT64_C(0x07000000)
 
 G_STATIC_ASSERT(AP_DDR_FILE_OFFSET == UINT64_C(0x3c0000000));
 G_STATIC_ASSERT(AP_DDR_FILE_OFFSET == UINT64_C(15) * GiB);
@@ -66,8 +74,10 @@ struct NativePeerRAM {
     HostMemoryBackend *peer_backend;
     HostMemoryBackend *peer_oom_backend;
     MemoryRegion pci_memory;
-    MemoryRegion aliases[4];
+    MemoryRegion low_memory;      /* r77: CPU-visible CP low window container (side=cp only) */
+    MemoryRegion aliases[5];
     unsigned alias_count;
+    unsigned pci_alias_count;     /* aliases[0..pci_alias_count-1] live in pci_memory */
     bool peer_claimed;
     bool oom_claimed;
 };
@@ -317,6 +327,10 @@ static void native_peer_ram_realize(DeviceState *dev, Error **errp)
     if (!peer_ram_check_windows(windows, count, errp)) {
         return;
     }
+    if (!ap && peer.size < CP_LOW_PEER_BASE + CP_LOW_PEER_SIZE) {
+        error_setg(errp, "CP low peer window requires a peer view of at least 0x10000000 bytes");
+        return;
+    }
 
     /* All rejection paths precede ownership and topology changes (under BQL). */
     g_assert(s->alias_count == 0 && !s->peer_claimed && !s->oom_claimed);
@@ -335,9 +349,19 @@ static void native_peer_ram_realize(DeviceState *dev, Error **errp)
                                     &s->aliases[i]);
         s->alias_count++;
     }
+    s->pci_alias_count = count;
     memory_region_set_enabled(&s->pci_memory, true);
+    if (!ap) {
+        /* Same peer MR, source offset = CPU base: identity window into the peer backing. */
+        memory_region_init_alias(&s->aliases[s->alias_count], OBJECT(s),
+                                 "native-peer-cp-low", peer.mr,
+                                 CP_LOW_PEER_BASE, CP_LOW_PEER_SIZE);
+        memory_region_add_subregion(&s->low_memory, 0,
+                                    &s->aliases[s->alias_count]);
+        s->alias_count++;
+    }
     memory_region_transaction_commit();
-    g_assert(s->alias_count == (ap && s->peer_oom_backend ? 4 : 2));
+    g_assert(s->alias_count == count + (!ap ? 1 : 0));
 }
 
 static void native_peer_ram_unrealize(DeviceState *dev)
@@ -348,7 +372,9 @@ static void native_peer_ram_unrealize(DeviceState *dev)
     memory_region_transaction_begin();
     memory_region_set_enabled(&s->pci_memory, false);
     for (unsigned i = 0; i < count; i++) {
-        memory_region_del_subregion(&s->pci_memory, &s->aliases[i]);
+        memory_region_del_subregion(i < s->pci_alias_count ? &s->pci_memory
+                                                           : &s->low_memory,
+                                    &s->aliases[i]);
     }
     memory_region_set_size(&s->pci_memory, 0);
     memory_region_transaction_commit();
@@ -375,6 +401,8 @@ static void native_peer_ram_init(Object *obj)
     memory_region_init(&s->pci_memory, obj, "native-peer-pci-memory", 0);
     memory_region_set_enabled(&s->pci_memory, false);
     sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->pci_memory);
+    memory_region_init(&s->low_memory, obj, "native-peer-cp-low-memory", CP_LOW_PEER_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->low_memory);
 }
 
 static bool native_peer_ram_physical(Object *obj, Error **errp)

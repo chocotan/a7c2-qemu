@@ -183,10 +183,12 @@ def _digest(path):
         _require((before.st_mtime_ns, before.st_ctime_ns) == (after.st_mtime_ns, after.st_ctime_ns),
                  'Input changed during full SHA256: ' + str(path))
         return dict(path=str(path), sha256=digest.hexdigest(), **_regular(after))
-def ap_probe_command():
-    return [sys.executable,'-B',str(PRODUCT/'runtime/analysis/qemu-menu-probe.py'),
-            '--initramfs','--load-ipc','--load-dmm','--sony-timers','--observe','--bootin','--bootall',
-            '--seed-backup','--load-kikilog','--seed-power-on']
+def ap_probe_command(observe=True):
+    _require(type(observe) is bool,'Observer selection must be boolean')
+    command=[sys.executable,'-B',str(PRODUCT/'runtime/analysis/qemu-menu-probe.py'),
+             '--initramfs','--load-ipc','--load-dmm','--sony-timers']
+    if observe:command.append('--observe')
+    return command+['--bootin','--bootall','--seed-backup','--load-kikilog','--seed-power-on']
 
 
 def _proc_record(pid,proc_root=Path('/proc')):
@@ -210,7 +212,8 @@ def _boot_id():
 
 def create_ap_admission_claim(directory,binary,command):
     directory=_canonical(directory);binary=_canonical(binary)
-    _require(command==ap_probe_command(),'AP probe argv differs from the fixed original native route')
+    _require(command in (ap_probe_command(),ap_probe_command(False)),
+             'AP probe argv differs from the fixed original native route')
     admission=admit(directory,binary)
     owner=_proc_record(os.getpid())
     nonce=os.urandom(16).hex()
@@ -238,7 +241,7 @@ def validate_ap_admission_claim(directory,binary,admission,claim=None):
     owner=actual.get('owner_pid');command=actual.get('command');nonce=actual.get('run_nonce')
     _require(actual.get('schema')=='a7c2-native-ap-admission-v2' and actual.get('profile')==PROFILE and
              actual.get('pair')==str(directory) and type(owner) is int and owner==os.getpid() and
-             type(command) is list and command==ap_probe_command() and type(nonce) is str and len(nonce)==32 and
+             type(command) is list and command in (ap_probe_command(),ap_probe_command(False)) and type(nonce) is str and len(nonce)==32 and
              all(c in '0123456789abcdef' for c in nonce),'AP claim identity/schema differs')
     info=_proc_record(owner)
     _require(info['start_ticks']==actual.get('owner_start_ticks') and _boot_id()==actual.get('host_boot_id') and
