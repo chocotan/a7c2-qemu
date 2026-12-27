@@ -103,7 +103,36 @@ struct cp_parameter_ee_oneway_readback {
 int cp_parameter_state_consume_ee_oneway(struct cp_parameter_state *,
     uint32_t metadata_source, uint32_t target, const void *input, size_t size,
     struct cp_parameter_ee_oneway_readback *);
+#define CP_PARAMETER_EE_SETTINGS_OFFSET 0x1d0u
+#define CP_PARAMETER_EE_SETTINGS_BYTES 12u
+#define CP_PARAMETER_EE_SETTINGS_KNOWN_MASK 0xffffu
+struct cp_parameter_ee_settings_readback {
+    uint32_t metadata_source, target, caller;
+    unsigned char wire[CP_PARAMETER_EE_SETTINGS_BYTES], fields[16];
+    uint32_t known_mask;
+    unsigned char config_consumed;
+};
+/* Actual 409d stores only: zero-extend request bytes 8..11 into P+1d0..1dc.
+ * This does not establish the publish predicates and never creates an f000 reply. */
+int cp_parameter_state_consume_ee_settings(struct cp_parameter_state *,
+    uint32_t metadata_source, uint32_t target, const void *input, size_t size,
+    struct cp_parameter_ee_settings_readback *);
+#define CP_PARAMETER_MOVIE_FORMAT_BYTES 20u
+#define CP_PARAMETER_MOVIE_FORMAT_KNOWN_MASK UINT32_C(0xfffff)
+struct cp_parameter_movie_format_readback {
+    uint32_t metadata_source, target, caller;
+    unsigned char wire[CP_PARAMETER_MOVIE_FORMAT_BYTES], fields[20];
+    uint32_t known_mask;
+    unsigned char config_consumed;
+};
+/* Only the observed 4000 path: five u32 stores at P+28/+2c/+34/+5c/+60.
+ * P+30 is preserved for zero dword12. No bank/crank, publication or f000 claim. */
+int cp_parameter_state_consume_movie_format_observed(struct cp_parameter_state *,
+    uint32_t metadata_source, uint32_t target, const void *input, size_t size,
+    struct cp_parameter_movie_format_readback *);
 #ifdef CP_PARAMETER_STATE_TEST
 extern int cp_parameter_state_ee_oneway_test_mismatch;
+extern int cp_parameter_state_ee_settings_test_mismatch;
+extern int cp_parameter_state_movie_format_test_mismatch;
 #endif
 #endif

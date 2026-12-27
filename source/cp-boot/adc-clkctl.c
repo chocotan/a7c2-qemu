@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* ADC bank0 CLKCTL configuration words: four opaque 16-bit latches, no clock/conversion/ready semantics. */
+/* ADC bank0 CLKCTL configuration words: eight opaque 16-bit latches, no clock/conversion/ready semantics. */
 #include "adc-clkctl.h"
 
 #include <stddef.h>
@@ -45,6 +45,21 @@ static int host_rmw(struct adc_clkctl *s, unsigned word, uint16_t mask, uint16_t
         return rc;
     }
     return adc_clkctl_write_word(s, word, 0, (uint16_t)((old & (uint16_t)~mask) | (low & mask)));
+}
+
+int adc_clkctl_host_rmw_08_low2(struct adc_clkctl *s, uint16_t low2)
+{
+    return host_rmw(s, ADC_CLKCTL_WORD_08, 0x0003u, low2);
+}
+
+int adc_clkctl_host_or_04_bit0(struct adc_clkctl *s, uint16_t bit0)
+{
+    return host_rmw(s, ADC_CLKCTL_WORD_04, 0x0001u, bit0 ? 1u : 0u);
+}
+
+int adc_clkctl_host_rmw_50_low3(struct adc_clkctl *s, uint16_t low3)
+{
+    return host_rmw(s, ADC_CLKCTL_WORD_50, ADC_CLKCTL_LOW3B_MASK, low3);
 }
 
 int adc_clkctl_host_or_bit4(struct adc_clkctl *s, uint16_t bit4)

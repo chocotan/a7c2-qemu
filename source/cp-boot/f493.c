@@ -47,6 +47,12 @@ int f493_config_read_word(const struct f493_config *s, unsigned word, uint32_t o
     case F493_CONFIG_WORD_BANK2_F8:
         *out = s->bank2_f8_last_write;
         break;
+    case F493_CONFIG_WORD_BCH7_HIGH:
+        *out = s->bch7_high_last_write;
+        break;
+    case F493_CONFIG_WORD_BCH7_LOW:
+        *out = s->bch7_low_last_write;
+        break;
     default:
         return F493_CONFIG_ERR_ACCESS;
     }
@@ -85,6 +91,12 @@ int f493_config_write_word(struct f493_config *s, unsigned word, uint32_t offset
         break;
     case F493_CONFIG_WORD_BANK2_F8:
         s->bank2_f8_last_write = value;
+        break;
+    case F493_CONFIG_WORD_BCH7_HIGH:
+        s->bch7_high_last_write = value;
+        break;
+    case F493_CONFIG_WORD_BCH7_LOW:
+        s->bch7_low_last_write = value;
         break;
     default:
         return F493_CONFIG_ERR_ACCESS;

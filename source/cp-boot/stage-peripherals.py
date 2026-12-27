@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 
 HERE=Path(__file__).resolve().parent
@@ -111,7 +112,15 @@ HTP_R68_GROUPS=[
 # r69: companion sysbus device (a7c2-cp-htp-ext) for non-adjacent HTP words. It links to the
 # main device; the main device keeps its 32 regions. VFC masks come from the original code.
 HTP_EXT_DEVICE='a7c2-cp-htp-ext'
-HTP_EXT_WINDOWS=[[0xf5411400,0xc],[0xf5400610,0x4],[0xf5400e10,0x4],[0xf5400620,0x4],[0xf5400630,0x4],[0xf5400e20,0x4],[0xf5400e30,0x4]]
+HTP_EXT_WINDOWS=[[0xf5411400,0xc],[0xf5400610,0x4],[0xf5400e10,0x4],[0xf5400620,0x4],[0xf5400630,0x4],[0xf5400e20,0x4],[0xf5400e30,0x4],[0xf54004f4,0x4],[0xf5400cf4,0x4],[0xf5400e00,0x4],[0xf5400600,0x4],[0xf54004f8,4],[0xf5400cf0,4],[0xf54004f0,4]]
+# Require one explicit compiled prefix length, not an environment override.
+_count,=re.findall(r'^#define CP_HTP_SELECTOR_COUNT ([1-4])u$',(HERE/'htp.h').read_text(),re.M)
+HTP_SELECTOR_INDICES=range(1,int(_count)+1)
+for _i in HTP_SELECTOR_INDICES:
+    _lo=0xf54004f0+16*_i
+    # Last two windows only reject. The previous low word ends at L-5.
+    HTP_EXT_WINDOWS.extend([[_lo,12],[_lo+0x800,8],[_lo-4,4],[_lo+0x800-7,7]])
+
 HTP_R69_GROUPS=[
  dict(name='VFC',device=HTP_EXT_DEVICE,control_base=0xf5411400,en_base=0xf5411404,reset_base=0xf5411408,
       control_mask=0x03ff0701,en_mask=0x28d,reset_mask=0x3ff,en_physical_reset_known=False,ready_or_ack=False),
@@ -146,10 +155,46 @@ HTP_R80_GROUPS=[
       candidate_value=None,candidate_source='static base0 selector-104 order e30 -> 630 (#662); not reached/consumed unless a fresh run proves it',
       mask=None,ready_or_ack=False,physical_reset_known=False),
 ]
-# r81: independent F493 0xec word (NOT an HTP or SCU register). Only the r80 stop is authorized;
+# r104: selector-118 opaque 32-bit words. 0xf54004f4 is the r103b dynamic stop (b7164e stored 1; #853); the static base+4
+# order then writes 4, 16 and the +0x800 pair 0xf5400cf4 with 1, 4, 16 (#856). 0xf54004f4 lies 0xcc below the window base
+# (signed core offset -0xcc) and is dispatched by absolute address: no unsigned core offset is computed and no window is
+# extended. 0xf5400cf8 and indices 2..4 remain unmapped; r111 stopped on index 1's 0xf5400504 store.
+# No RMW/set_bit, fixed read-back or ready/ACK/IRQ/
+# clock/reset side effect.
+HTP_R104_GROUPS=[
+ dict(name='WORD_04F4',group='selector118',device=HTP_EXT_DEVICE,base=0xf54004f4,core_offset=-0xcc,dispatch='absolute_address',bytes=4,kind='candidate',fresh_actual=False,
+      candidate_value=1,candidate_source='#853 r103b dynamic stop: b7164e str r1,[r0,r2] with r0=0x4f0, r2=0xf5400004, r1=1; the same-address ldr did not execute there',
+      mask=None,ready_or_ack=False,physical_reset_known=False),
+ dict(name='WORD_0CF4',group='selector118',device=HTP_EXT_DEVICE,base=0xf5400cf4,core_offset=0x734,dispatch='core_offset',bytes=4,kind='static_candidate',fresh_actual=False,
+      candidate_value=None,candidate_source='static selector-118 base+4 order: 0xf54004f4 <- 1,4,16 then 0xf5400cf4 <- 1,4,16 (#856); not reached/consumed unless a fresh run proves it',
+      mask=None,ready_or_ack=False,physical_reset_known=False),
+]
+# r107: selector-1 words 0xf5400e00/0xf5400600, independent exact 4-byte windows of the companion device.
+# e00=1 is the r106 dynamic stop; 0x10/0x100/0x400/0x1000 are only static successors. No timer/compare or ready/IRQ.
+HTP_R107_GROUPS=[
+ dict(name='WORD_0E00',group='selector1',device=HTP_EXT_DEVICE,base=0xf5400e00,core_offset=0x840,bytes=4,kind='candidate',fresh_actual=False,
+      candidate_value=1,static_values=[0x10],candidate_source='#899/#900 r106: b71668 str r1,[r0,r2] with r0=0xe00 and r1=1; the same-address ldr did not execute there',
+      mask=None,ready_or_ack=False,physical_reset_known=False),
+ dict(name='WORD_0600',group='selector1',device=HTP_EXT_DEVICE,base=0xf5400600,core_offset=0x40,bytes=4,kind='static_candidate',fresh_actual=False,
+      candidate_value=None,static_values=[0x100,0x400,0x1000],candidate_source='static selector-1 order: 0x600 <- 1,0x100,0x400,0x1000 (#899); not reached/consumed unless a fresh run proves it',
+      mask=None,ready_or_ack=False,physical_reset_known=False),
+]
+# Selector 118: only the first store faulted in r107. The other two words are static successors.
+HTP_R108_GROUPS=[
+ dict(name='WORD_04F8',group='selector118',device=HTP_EXT_DEVICE,base=0xf54004f8,core_offset=-0xc8,dispatch='absolute_address',bytes=4,kind='candidate',fresh_actual=False,
+      candidate_value=0x003c0014,static_values=[],candidate_source='r107 b7169c store aborted before readback',mask=None,ready_or_ack=False,physical_reset_known=False),
+ dict(name='WORD_0CF0',group='selector118',device=HTP_EXT_DEVICE,base=0xf5400cf0,core_offset=0x730,dispatch='core_offset',bytes=4,kind='static_candidate',fresh_actual=False,
+      candidate_value=None,static_values=[1,4,16],candidate_source='static selector-118 base0, first word',mask=None,ready_or_ack=False,physical_reset_known=False),
+ dict(name='WORD_04F0',group='selector118',device=HTP_EXT_DEVICE,base=0xf54004f0,core_offset=-0xd0,dispatch='absolute_address',bytes=4,kind='static_candidate',fresh_actual=False,
+      candidate_value=None,static_values=[1,4,16],candidate_source='static selector-118 base0, second word',mask=None,ready_or_ack=False,physical_reset_known=False),
+]
 # e4/e8 and every neighbour remain unmapped. model_reset=0 is not a physical-reset claim.
 F493_CONFIG_DEVICE='a7c2-cp-f493-config'
 F493_CONFIG=dict(device=F493_CONFIG_DEVICE,window=[0xf49300ec,0x4],windows=[[0xf49300e4,0x4],[0xf49300e8,0x4],[0xf49300ec,0x4]],bank0=dict(windows=[[0xf4830100,0x4],[0xf48300f8,0x4]],model_reset=0,physical_reset_known=False,pending=False,irq=False,counter=False,ready=False,clock=False,reset=False,dmmcfg_side_effect=False,bank1_bank2_mapped=False),bank1=dict(windows=[[0xf4840100,0x4],[0xf48400f8,0x4]],model_reset=0,physical_reset_known=False,pending=False,irq=False,counter=False,ready=False,clock=False,reset=False,dmmcfg_side_effect=False,bank2_mapped=False),bank2=dict(windows=[[0xf4850100,0x4],[0xf48500f8,0x4]],model_reset=0,physical_reset_known=False,pending=False,irq=False,counter=False,ready=False,clock=False,reset=False,dmmcfg_side_effect=False,bank3_mapped=False),bank2_mapped=True,bank3_mapped=False,model_reset=0,physical_reset_known=False,
+                 bch7=dict(high_window=[0xf483014c,0x4],low_window=[0xf4830148,0x4],
+                           high_candidate=0x12647a,low_candidate=0x10,high_fresh_actual=False,low_fresh_actual=False,
+                           independent=True,bank_stride=0x140,timer_compare=False,auto_clear=False,
+                           pending=False,irq=False,ready=False),
                  semantics='last-write-32bit-storage',readback_comparison=False,dsb=False,ready_or_ack=False,
                  irq=False,clock=False,reset=False,dmmcfg_side_effect=False,side_effects=False)
 # r86: independent CLKSEL(5) latch at SCU+0x250; only DATA/SET/CLR aligned-4 accesses are modeled.
@@ -183,18 +228,24 @@ SRST_MISC_CLR=dict(device='a7c2-cp-srst-misc-clr',window=[0xf1388368,0x4],index=
                    physical_compatible=False)
 # r93: ADC bank0 CLKCTL configuration RMW at 0xf1040048 (#775): one aligned halfword opaque latch.
 # Only offset 0 with size 2 is accepted; it is a configuration word, not a status/ready register.
-ADC_CLKCTL=dict(device='a7c2-cp-adc-clkctl',window=[0xf1040048,0x2],window_4c=[0xf104004c,0x2],window_44=[0xf1040044,0x2],window_0c=[0xf104000c,0x2],region_base=0xf1040000,region_bytes=0x1000,index=0,model_reset=0,physical_reset_known=False,
+ADC_CLKCTL=dict(device='a7c2-cp-adc-clkctl',window=[0xf1040048,0x2],window_4c=[0xf104004c,0x2],window_44=[0xf1040044,0x2],window_0c=[0xf104000c,0x2],window_50=[0xf1040050,0x2],window_00=[0xf1040000,0x2],window_04=[0xf1040004,0x2],window_08=[0xf1040008,0x2],region_base=0xf1040000,region_bytes=0x1000,bank1_region_base=0xf1041000,bank1_region_bytes=0x1000,bank1_index=1,bank0_bank1_independent=True,bank2_rejected=True,index=0,model_reset=0,physical_reset_known=False,
                  access='aligned-halfword',read_returns_latch=True,write_saves_latch='full 16-bit opaque storage only',
                  low_field_mask=0x7,low4_field_mask=0xf,low1_field_mask=0x1, bit4_or_mask=0x10,
                  observed_or_bit4='old | 0x10, then bit4 read back; upper bits kept, bit4 to RAM 0x1a80b4c',
                  mixed_word_status_guard='0c bit0 is storage only; bf536e reads this same halfword bit0 as a status consumer and the address-level device cannot distinguish it; a bf536e hit requires status_model_unimplemented and stops status-progress acceptance',
+                 independent_00_control_latch=True, bank1_words=8,bank1_fresh_actual=False,bank1_status_sample_data_preloaded=False,
+
+                 observed_08='(old & ~3) | (value & 3): 0x08 low-2 RMW, upper bits kept, to RAM 0x1a80b4c',
+                 observed_04='old | 1, then bit0 read back: 0x04 OR-bit0, upper bits kept; fresh_actual=false, not consumed unless reached',
+                 observed_00='independent full-16 control latch: write 1 then read back; model candidate only, not a real ADC start or ready',
+                 observed_rmw_50='(old & ~7) | (value & 7): independent 0x50 low-3 RMW, upper bits kept, to RAM 0x1a80b4c',
                  observed_rmw_44='(old & ~1) | (value & 1): upper bits kept, bit0 read back to the same RAM 0x1a80b4c',
                  observed_rmw='(old & ~7) | (value & 7): upper bits kept, low 3 bits read back to RAM 0x1a80b4c',
                  observed_rmw_4c='(old & ~0xf) | (value & 0xf): upper bits kept, low 4 bits read back to the same RAM',
                  valid_max_access_size=4,impl_max_access_size=4,word32_qtest_observable=True,word32_whole_access_rejected=True,partial_success=0,
                  normal_value_claimed=False,ready_or_complete=False,clock_switch=False,conversion=False,sampling=False,
                  odd_byte_32bit_rejected=True,bank1_f1041048_rejected=True,neighbors_rejected=[0xf104003c,0xf1040040,0xf104004a,0xf1040050,0xf1040054],
-                 status_words_rejected=[0xf1040010,0xf1040050],irq=False,pcie=False,clock=False,reset=False,dmmcfg_side_effect=False,
+                 status_words_rejected=[0xf1040010,0xf1040058],irq=False,pcie=False,clock=False,reset=False,dmmcfg_side_effect=False,
                  mini_ldr_note='mini writes 32-bit 2 at +0x48; that is not the CP halfword read value and the model is not widened',
                  side_effects=False,physical_compatible=False)
 # r87: independent GPIO1_FUNC opaque latch at 0xf101e030; only this 4-byte word is modeled.
@@ -207,9 +258,36 @@ GPIO1_FUNC=dict(device='a7c2-cp-gpio1-func',window=[0xf101e030,0x4],dir_window=[
                 neighbors_rejected=[0xf101e034,0xf101e038],other_registers_rejected=True,other_ports_rejected=True,
                 pin_direction=False,function_switch=False,irq=False,ready=False,clock=False,reset=False,dmmcfg_side_effect=False,
                 gpio18_state_copied=False,side_effects=False,physical_compatible=False)
+# r105: independent read-only F493 bank +0xe0 counter candidate (three exact 4-byte windows).
+# The shared virtual-time value is an EXPERIMENTAL epoch, never a physical measurement or ready/status.
+F493_COUNTER=dict(device='a7c2-cp-f493-counter',windows=[[0xf48300e0,0x4],[0xf48400e0,0x4],[0xf48500e0,0x4]],
+                 read_only=True,aligned_full32_read_only=True,guest_write_rejected=True,
+                 subword_unaligned_rejected=True,neighbors_rejected=[0xf48300dc,0xf48300e4],
+                 value='(uint32_t)(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)/500)',
+                 ticks_per_microsecond=2,epoch='arbitrary experimental VM-start epoch',fresh_actual=False,
+                 physical_calibration=False,physical_reset_known=False,free_running_hardware_proven=False,
+                 zero_is_ready=False,zero_is_ordinary_counter_value=True,monotonic_no_wrap_only=True,
+                 irq=False,timer=False,pending=False,ready=False,clock=False,reset=False,
+                 dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
+# Only the first R8 at A+1 faulted. The remaining widths/order are static firmware evidence.
+F55A_MAX_ACCESS=8
+F55A_REJECT_BYTES=F55A_MAX_ACCESS-1  # Earliest start of a whole access that can overlap CONFIG.
+F55A_WORD=dict(device='a7c2-cp-f55a-word',window=[0xf55a1214,4],endianness='little',
+               read_bytes=1,read_offsets=[0,1,2,3],write_bytes=4,write_offset=0,
+               valid_max_access_size=F55A_MAX_ACCESS,impl_max_access_size=4,model_reset=0,
+               physical_reset_known=False,physical_compatible=False,ready_or_ack=False,
+               irq=False,side_effects=False,firmware_rmw=True,cross_boundary_atomicity_verified=False,
+               reject_prefix=[0xf55a1214-F55A_REJECT_BYTES,F55A_REJECT_BYTES],prefix_backing=False,
+               prefix_accepts=False,prefix_max_access_size=F55A_MAX_ACCESS)
+F55B_WORD=dict(F55A_WORD,window=[0xf55b1214,4],reject_prefix=[0xf55b1214-F55A_REJECT_BYTES,F55A_REJECT_BYTES],
+               native_cp_only=True,bank=1,independent=True)
+P2S_CONFIG=dict(device='a7c2-cp-p2s-config',profile='cold-empty-irq-config-v1',native_cp_only=True,
+                window=[0xf4800904,8],reject_prefix=[0xf48008fd,7],aligned_bytes=4,enable_mask=1,
+                enable_initial=0,clear_request=1,pending=False,irq=False,transfer=False,
+                physical_reset_known=False,physical_compatible=False,ready_or_ack=False)
 # QDEV_MAX_MMIO is 32: no 33rd HTP region exists. The adjacent r67 windows are extended instead.
 HTP_R68_COVERED_BY=[[25,0xf54101b8,0x10],[26,0xf54109a0,0x10],[27,0xf5410170,0x10],[28,0xf5410910,0x20]]
-FILES=('scu.h','scu.c','scu-qemu.c','scu-state-a-qemu.c','srst-misc-clr.h','srst-misc-clr.c','srst-misc-clr-qemu.c','adc-clkctl.h','adc-clkctl.c','adc-clkctl-qemu.c','htp.h','htp.c','htp-qemu.c','f493.h','f493.c','f493-qemu.c','gpio1-func.h','gpio1-func.c','gpio1-func-qemu.c',
+FILES=('scu.h','scu.c','scu-qemu.c','scu-state-a-qemu.c','srst-misc-clr.h','srst-misc-clr.c','srst-misc-clr-qemu.c','adc-clkctl.h','adc-clkctl.c','adc-clkctl-qemu.c','htp.h','htp.c','htp-qemu.c','f493-counter.h','f493-counter-qemu.c','f55a-word.h','f55a-word-qemu.c','p2s-config-qemu.c','f493.h','f493.c','f493-qemu.c','gpio1-func.h','gpio1-func.c','gpio1-func-qemu.c',
        'pl080-route-qemu.c','tpu.h','tpu.c','tpu-qemu.c',
        'native-edma-qemu.c','native-peer-ram-qemu.c','native-link-board.h',
        'native-link-cp.inc','native-link-ap.inc','native-notify-qemu.c','component-gic-groups-qemu.c',
@@ -219,6 +297,12 @@ RUNTIME_SOURCES={**{'report/virtual-pcidma/hardware/'+n:n for n in ('registers.h
                  **{'report/virtual-atu/hardware/'+n:n for n in ('sony_atu.c','atu_core.h','atu_core.c')}}
 ANCHOR='    if (g_getenv("QEMU_CP_EDMA_GATE")) {'
 INSERT='''    const char *peripherals = g_getenv("QEMU_CP_BOOT_PERIPHERALS");
+    const char *p2s_profile = g_getenv("QEMU_CP_HYPOTHESIS_P2S");
+    if (p2s_profile && (!peripherals || strcmp(p2s_profile, "cold-empty-irq-config-v1") ||
+                        !native_link_enabled("cp"))) {
+        error_report("P2S empty-event configuration requires the native CP profile");
+        exit(1);
+    }
     if (peripherals) {
         if (strcmp(peripherals, "virtual-cp-boot-peripherals-v1")) {
             error_report("Unknown CP boot peripheral profile");
@@ -323,6 +407,101 @@ INSERT='''    const char *peripherals = g_getenv("QEMU_CP_BOOT_PERIPHERALS");
         sysbus_mmio_map(htp_ext_bus, 4, 0xf5400630);
         sysbus_mmio_map(htp_ext_bus, 5, 0xf5400e20);
         sysbus_mmio_map(htp_ext_bus, 6, 0xf5400e30);
+        /* r104: selector-118 opaque words: 0xf54004f4 (absolute dispatch, below the window base) and 0xf5400cf4. */
+        sysbus_mmio_map(htp_ext_bus, 7, 0xf54004f4);
+        sysbus_mmio_map(htp_ext_bus, 8, 0xf5400cf4);
+        /* r107: selector-1 opaque words at 0xf5400e00 and 0xf5400600, one exact 4-byte window each. */
+        sysbus_mmio_map(htp_ext_bus, 9, 0xf5400e00);
+        sysbus_mmio_map(htp_ext_bus, 10, 0xf5400600);
+        sysbus_mmio_map(htp_ext_bus, 11, 0xf54004f8);
+        sysbus_mmio_map(htp_ext_bus, 12, 0xf5400cf0);
+        sysbus_mmio_map(htp_ext_bus, 13, 0xf54004f0);
+        static const struct { hwaddr base; unsigned size; } htp_tail[] = {
+''' + ''.join('            { %#x, %d },\n' % (base,size) for base,size in HTP_EXT_WINDOWS[14:]) + '''        };
+        for (unsigned j = 0; j < ARRAY_SIZE(htp_tail); j++) {
+            unsigned slot = 14 + j;
+            hwaddr base = htp_tail[j].base;
+            if (memory_region_size(sysbus_mmio_get_region(htp_ext_bus, slot)) != htp_tail[j].size) {
+                error_report("Unexpected HTP companion slot %u size", slot);
+                exit(1);
+            }
+            for (unsigned b = 0; b < htp_tail[j].size; b++) {
+                if (memory_region_present(get_system_memory(), base + b)) {
+                    error_report("HTP companion slot %u occupied at +%u", slot, b);
+                    exit(1);
+                }
+            }
+            sysbus_mmio_map(htp_ext_bus, slot, base);
+        }
+        /* r105: independent read-only F493 counter windows; the F493 config windows are unchanged. */
+        DeviceState *f493_counter = qdev_new("a7c2-cp-f493-counter");
+        SysBusDevice *f493_counter_bus = SYS_BUS_DEVICE(f493_counter);
+        sysbus_realize_and_unref(f493_counter_bus, &error_fatal);
+        sysbus_mmio_map(f493_counter_bus, 0, 0xf48300e0);
+        sysbus_mmio_map(f493_counter_bus, 1, 0xf48400e0);
+        sysbus_mmio_map(f493_counter_bus, 2, 0xf48500e0);
+        DeviceState *f55a_word = qdev_new("a7c2-cp-f55a-word");
+        SysBusDevice *f55a_bus = SYS_BUS_DEVICE(f55a_word);
+        sysbus_realize_and_unref(f55a_bus, &error_fatal);
+        const hwaddr f55a_base = 0xf55a1214;
+        unsigned reject_bytes = memory_region_size(sysbus_mmio_get_region(f55a_bus, 1));
+        if (reject_bytes != 7) {
+            error_report("Unexpected F55A rejection prefix size");
+            exit(1);
+        }
+        sysbus_mmio_map(f55a_bus, 0, f55a_base);
+        for (unsigned lane = 0; lane < 4; lane++) {
+            if (!memory_region_present(get_system_memory(), f55a_base + lane)) {
+                error_report("Missing F55A target lane %u", lane);
+                exit(1);
+            }
+        }
+        for (unsigned i = 1; i <= reject_bytes; i++) {
+            if (memory_region_present(get_system_memory(), f55a_base - i)) {
+                error_report("F55A prefix occupied at base minus %u", i);
+                exit(1);
+            }
+        }
+        sysbus_mmio_map(f55a_bus, 1, f55a_base - reject_bytes);
+        fprintf(stderr, "CP_F55A_PREFIX vacant_bytes=%u target_bytes=4 reject_only=1\\n", reject_bytes);
+        if (native_link_enabled("cp")) {
+            const hwaddr base = 0xf55b1214;
+            DeviceState *word = qdev_new("a7c2-cp-f55a-word");
+            SysBusDevice *bus = SYS_BUS_DEVICE(word);
+            qdev_prop_set_bit(word, "jpeg-r1", true);
+            sysbus_realize_and_unref(bus, &error_fatal);
+            if (memory_region_size(sysbus_mmio_get_region(bus, 0)) != 4 ||
+                memory_region_size(sysbus_mmio_get_region(bus, 1)) != 7) {
+                error_report("Unexpected F55B word or rejection prefix size");
+                exit(1);
+            }
+            for (unsigned i = 0; i < 11; i++) {
+                if (memory_region_present(get_system_memory(), base - 7 + i)) {
+                    error_report("F55B region occupied at prefix plus %u", i);
+                    exit(1);
+                }
+            }
+            sysbus_mmio_map(bus, 0, base);
+            sysbus_mmio_map(bus, 1, base - 7);
+            fprintf(stderr, "CP_F55B_PREFIX vacant_bytes=7 target_bytes=4 reject_only=1\\n");
+        }
+        if (p2s_profile) {
+            const hwaddr base = 0xf48008fd;
+            SysBusDevice *p2s = SYS_BUS_DEVICE(qdev_new("a7c2-cp-p2s-config"));
+            sysbus_realize_and_unref(p2s, &error_fatal);
+            if (memory_region_size(sysbus_mmio_get_region(p2s, 0)) != 15) {
+                error_report("Unexpected P2S configuration extent");
+                exit(1);
+            }
+            for (unsigned i = 0; i < 15; i++) {
+                if (memory_region_present(get_system_memory(), base + i)) {
+                    error_report("P2S configuration region occupied at +%u", i);
+                    exit(1);
+                }
+            }
+            sysbus_mmio_map(p2s, 0, base);
+            fprintf(stderr, "CP_P2S profile=%s prefix=7 pending=0 irq=0 physical_reset_known=0\\n", p2s_profile);
+        }
         /* r81: independent F493 0xec word; e4/e8 and neighbours are deliberately not mapped. */
         DeviceState *f493 = qdev_new("a7c2-cp-f493-config");
         SysBusDevice *f493_bus = SYS_BUS_DEVICE(f493);
@@ -338,6 +517,9 @@ INSERT='''    const char *peripherals = g_getenv("QEMU_CP_BOOT_PERIPHERALS");
         sysbus_mmio_map(f493_bus, 6, 0xf48400f8);
         sysbus_mmio_map(f493_bus, 7, 0xf4850100);
         sysbus_mmio_map(f493_bus, 8, 0xf48500f8);
+        /* r106: independent B-channel7 high/low last-write words; no timer/compare/IRQ state. */
+        sysbus_mmio_map(f493_bus, 9, 0xf483014c);
+        sysbus_mmio_map(f493_bus, 10, 0xf4830148);
         DeviceState *scu = qdev_new("a7c2-cp-scu");
         for (unsigned bank = 0; bank < 5; bank++) {
             char property[8];
@@ -401,7 +583,8 @@ INSERT='''    const char *peripherals = g_getenv("QEMU_CP_BOOT_PERIPHERALS");
         DeviceState *adc_clkctl = qdev_new("a7c2-cp-adc-clkctl");
         SysBusDevice *adc_clkctl_bus = SYS_BUS_DEVICE(adc_clkctl);
         sysbus_realize_and_unref(adc_clkctl_bus, &error_fatal);
-        sysbus_mmio_map(adc_clkctl_bus, 0, 0xf1040000);  /* page region; only +0x0c/+0x44/+0x48/+0x4c size 2 accepted */
+        sysbus_mmio_map(adc_clkctl_bus, 0, 0xf1040000);  /* bank0 page; eight aligned-halfword configuration words */
+        sysbus_mmio_map(adc_clkctl_bus, 1, 0xf1041000);  /* bank1 independent page; state never shared with bank0 */
         /* r87/r88/r89: independent GPIO1 FUNC (0xf101e030), DIR (0xf101e000) and INEN (0xf101e020) 4-byte opaque latches; not part of SCU/HTP/F493 or GPIO18. */
         DeviceState *gpio1_func = qdev_new("a7c2-cp-gpio1-func");
         SysBusDevice *gpio1_func_bus = SYS_BUS_DEVICE(gpio1_func);
@@ -845,7 +1028,13 @@ def validate_receipt(proof,inherited):
         proof.get('htp_r69_groups')!=HTP_R69_GROUPS or
         proof.get('htp_r79_groups')!=HTP_R79_GROUPS or
         proof.get('htp_r80_groups')!=HTP_R80_GROUPS or
+        proof.get('htp_r107_groups')!=HTP_R107_GROUPS or
+        proof.get('htp_r108_groups')!=HTP_R108_GROUPS or
+        proof.get('htp_r104_groups')!=HTP_R104_GROUPS or
         proof.get('f493_config')!=F493_CONFIG or
+        proof.get('f493_counter')!=F493_COUNTER or
+        proof.get('f55a_word')!=F55A_WORD or proof.get('p2s_config')!=P2S_CONFIG or
+        proof.get('f55b_word')!=F55B_WORD or
         proof.get('scu_clksel5')!=SCU_CLKSEL5 or proof.get('scu_state_a')!=SCU_STATE_A or proof.get('srst_misc_clr')!=SRST_MISC_CLR or proof.get('adc_clkctl')!=ADC_CLKCTL or proof.get('gpio1_func')!=GPIO1_FUNC or
         proof.get('htp_r68_physical_reset_known') is not False or
         proof.get('htp_r68_ready_or_ack') is not False or
@@ -994,7 +1183,7 @@ def stage(tree):
     if config.count(config_anchor)!=1:raise ValueError('Unknown ARM_VIRT Kconfig anchor')
     planned={'hw/core/null-machine.c':board.encode(),'hw/arm/virt.c':virt.encode(),
         'hw/arm/Kconfig':config.replace(config_anchor,config_anchor+'    select DESIGNWARE_I2C\n    select PL330\n    select PL080\n    select PL011\n').encode(),
-        'hw/misc/meson.build':originals['hw/misc/meson.build']+b"system_ss.add(when: 'CONFIG_ARM_VIRT', if_true: files('a7c2-cp/scu.c', 'a7c2-cp/scu-qemu.c', 'a7c2-cp/scu-state-a-qemu.c', 'a7c2-cp/srst-misc-clr.c', 'a7c2-cp/srst-misc-clr-qemu.c', 'a7c2-cp/adc-clkctl.c', 'a7c2-cp/adc-clkctl-qemu.c', 'a7c2-cp/htp.c', 'a7c2-cp/htp-qemu.c', 'a7c2-cp/f493.c', 'a7c2-cp/f493-qemu.c', 'a7c2-cp/gpio1-func.c', 'a7c2-cp/gpio1-func-qemu.c', 'a7c2-cp/pl080-route-qemu.c', 'a7c2-cp/tpu.c', 'a7c2-cp/tpu-qemu.c', 'a7c2-cp/native-edma-qemu.c', 'a7c2-cp/native-peer-ram-qemu.c', 'a7c2-cp/registers.c', 'a7c2-cp/lli.c', 'a7c2-cp/sony_atu.c', 'a7c2-cp/atu_core.c', 'a7c2-cp/component-gic-groups-qemu.c', 'a7c2-cp/native-key-gpio-qemu.c'))\n"}
+        'hw/misc/meson.build':originals['hw/misc/meson.build']+b"system_ss.add(when: 'CONFIG_ARM_VIRT', if_true: files('a7c2-cp/scu.c', 'a7c2-cp/scu-qemu.c', 'a7c2-cp/scu-state-a-qemu.c', 'a7c2-cp/srst-misc-clr.c', 'a7c2-cp/srst-misc-clr-qemu.c', 'a7c2-cp/adc-clkctl.c', 'a7c2-cp/adc-clkctl-qemu.c', 'a7c2-cp/htp.c', 'a7c2-cp/htp-qemu.c', 'a7c2-cp/f493.c', 'a7c2-cp/f493-qemu.c', 'a7c2-cp/f493-counter-qemu.c', 'a7c2-cp/f55a-word-qemu.c', 'a7c2-cp/p2s-config-qemu.c', 'a7c2-cp/gpio1-func.c', 'a7c2-cp/gpio1-func-qemu.c', 'a7c2-cp/pl080-route-qemu.c', 'a7c2-cp/tpu.c', 'a7c2-cp/tpu-qemu.c', 'a7c2-cp/native-edma-qemu.c', 'a7c2-cp/native-peer-ram-qemu.c', 'a7c2-cp/registers.c', 'a7c2-cp/lli.c', 'a7c2-cp/sony_atu.c', 'a7c2-cp/atu_core.c', 'a7c2-cp/component-gic-groups-qemu.c', 'a7c2-cp/native-key-gpio-qemu.c'))\n"}
     sources={}
     for name in FILES:
         target='hw/gpio/notify-qemu.c' if name=='native-notify-qemu.c' else 'hw/misc/a7c2-cp/'+name
@@ -1226,7 +1415,13 @@ def stage(tree):
         htp_r69_groups=[dict(g) for g in HTP_R69_GROUPS],
         htp_r79_groups=[dict(g) for g in HTP_R79_GROUPS],
         htp_r80_groups=[dict(g) for g in HTP_R80_GROUPS],
+        htp_r107_groups=[dict(g) for g in HTP_R107_GROUPS],
+        htp_r108_groups=[dict(g) for g in HTP_R108_GROUPS],
+        htp_r104_groups=[dict(g) for g in HTP_R104_GROUPS],
         f493_config=dict(F493_CONFIG),
+        f493_counter=dict(F493_COUNTER),
+        f55a_word=dict(F55A_WORD),p2s_config=dict(P2S_CONFIG),
+        f55b_word=dict(F55B_WORD),
         scu_clksel5=dict(SCU_CLKSEL5),
         scu_state_a=dict(SCU_STATE_A),
         srst_misc_clr=dict(SRST_MISC_CLR),

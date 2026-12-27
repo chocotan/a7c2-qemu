@@ -429,6 +429,47 @@
 #define CP_HTP_WORD_0E30_OFFSET 0x870u
 #define CP_HTP_WORD_0E30_ADDRESS (CP_HTP_WINDOW_BASE + CP_HTP_WORD_0E30_OFFSET) /* 0xf5400e30 */
 #define CP_HTP_WORD_0E30_WINDOW_SIZE 0x4u
+/* r107: selector-1 opaque 32-bit words. 0xf5400e00 (HTP+e00, core offset 0x840) is the actual r106 stop
+ * (b71668 str r1,[r0,r2] with r0=0xe00 and r1=1); 0xf5400600 (HTP+600, core offset 0x40) is its +0x800 pair.
+ * They are independent exact 4-byte last-write windows, not an extension of any existing window.
+ * Names, fields and effects are UNKNOWN: no mask, RMW/set_bit, fixed read-back, auto-clear, IRQ/ready/clock/reset
+ * or DmmCfg side effect. 0x604/0xe04/0xdf0/0x5f0 are not mapped. Model reset 0 is not physical. */
+#define CP_HTP_WORD_0600_OFFSET 0x40u
+#define CP_HTP_WORD_0600_ADDRESS (CP_HTP_WINDOW_BASE + CP_HTP_WORD_0600_OFFSET) /* 0xf5400600 */
+#define CP_HTP_WORD_0600_WINDOW_SIZE 0x4u
+#define CP_HTP_WORD_0E00_OFFSET 0x840u
+#define CP_HTP_WORD_0E00_ADDRESS (CP_HTP_WINDOW_BASE + CP_HTP_WORD_0E00_OFFSET) /* 0xf5400e00 */
+#define CP_HTP_WORD_0E00_WINDOW_SIZE 0x4u
+/* r104: selector-118 opaque 32-bit configuration words, likewise separate 4-byte windows of the companion device.
+ * 0xf54004f4 (HTP+0x4f0 bank+4) is the r103b dynamic stop (b7164e str r1,[r0,r2], r0=0x4f0, r1=1); its +0x800
+ * pair 0xf5400cf4 follows it in the static base+4 order (1, 4, 16 each). 0xf54004f4 lies 0xcc BELOW
+ * CP_HTP_WINDOW_BASE: its unsigned core offset would underflow, so the core dispatches it by ABSOLUTE address and
+ * no existing window is extended. 0xf5400cf8 is not mapped. Names, fields and hardware
+ * effects are UNKNOWN: full-width storage only, no RMW/set_bit, fixed read-back, IRQ/ready/clock/reset side effect.
+ * Model reset 0 is not the physical reset (physical_reset_known=false). */
+#define CP_HTP_WORD_04F4_ADDRESS 0xf54004f4u
+#define CP_HTP_WORD_04F4_WINDOW_SIZE 0x4u
+#define CP_HTP_WORD_0CF4_OFFSET 0x734u
+#define CP_HTP_WORD_0CF4_ADDRESS (CP_HTP_WINDOW_BASE + CP_HTP_WORD_0CF4_OFFSET) /* 0xf5400cf4 */
+#define CP_HTP_WORD_0CF4_WINDOW_SIZE 0x4u
+
+/* r108: selector 118, index 0 only. Both low words are below CP_HTP_WINDOW_BASE.
+ * Independent full-word latches; reset zero is virtual, physical effects unknown. */
+#define CP_HTP_WORD_04F8_ADDRESS 0xf54004f8u
+#define CP_HTP_WORD_0CF0_OFFSET 0x730u
+#define CP_HTP_WORD_0CF0_ADDRESS (CP_HTP_WINDOW_BASE + CP_HTP_WORD_0CF0_OFFSET)
+#define CP_HTP_WORD_04F0_ADDRESS 0xf54004f0u
+#define CP_HTP_WORD_04F8_WINDOW_SIZE 0x4u
+#define CP_HTP_WORD_0CF0_WINDOW_SIZE 0x4u
+#define CP_HTP_WORD_04F0_WINDOW_SIZE 0x4u
+
+/* Enabled prefix after selector 118. Increase only for confirmed indices. */
+#define CP_HTP_SELECTOR_COUNT 1u
+_Static_assert(CP_HTP_SELECTOR_COUNT >= 1 && CP_HTP_SELECTOR_COUNT <= 4,
+               "only selectors 119..122 have this layout");
+#define CP_HTP_SELECTOR_LOW(i)  (CP_HTP_WORD_04F0_ADDRESS + 16u * (i))
+#define CP_HTP_SELECTOR_HIGH(i) (CP_HTP_WORD_0CF0_OFFSET + 16u * (i))
+
 #define CP_HTP_REG818_OFFSET 0x10258u
 #define CP_HTP_REG818_MASK 0x00000001u /* VPH_PNL writes zero; VPH_LINE bit4 stays closed */
 
@@ -519,6 +560,16 @@ struct cp_htp {
     uint32_t word_0630;
     uint32_t word_0e20;
     uint32_t word_0e30;
+    /* r104: selector-118 opaque storage; 0xf54004f4 is dispatched by absolute address, 0xf5400cf4 by core offset. */
+    uint32_t word_04f4;
+    uint32_t word_0cf4;
+    uint32_t word_04f8;
+    uint32_t word_0cf0;
+    uint32_t word_04f0;
+    /* r107: selector-1 opaque storage at 0xf5400600/0xf5400e00; names and effects are UNKNOWN. */
+    uint32_t word_0600;
+    uint32_t word_0e00;
+    uint32_t selector[CP_HTP_SELECTOR_COUNT][5]; /* L, L+4, L+8, H, H+4 */
 };
 
 /* Reset leaves all observed words uninitialized: their physical reset is unknown. */

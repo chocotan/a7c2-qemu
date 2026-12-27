@@ -22,7 +22,7 @@ struct CpF493ConfigState {
 
 static void observe(CpF493ConfigState *s, unsigned word, const char *op, uint64_t value, int result)
 {
-    static const char *const names[] = { "ec", "e4", "e8", "bank0_100", "bank0_f8", "bank1_100", "bank1_f8", "bank2_100", "bank2_f8" };
+    static const char *const names[] = { "ec", "e4", "e8", "bank0_100", "bank0_f8", "bank1_100", "bank1_f8", "bank2_100", "bank2_f8", "bch7_high_14c", "bch7_low_148" };
     if (s->logged++ < F493_CONFIG_LOG_CAP) {
         fprintf(stderr, "CP_F493_CONFIG profile=virtual-cp-f493-config-v1"
                 " word=%s op=%s offset=0x0 value=0x%" PRIx64 " result=%d"

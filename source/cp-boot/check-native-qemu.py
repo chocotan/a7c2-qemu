@@ -1935,6 +1935,243 @@ def htp_reg5d4_transactions(cp):
                             physical_reset_known=False,ready_or_ack=False)
     r80_neighbors_result=dict(values=r80_neighbors,structural_reject_readback=struct80,
                               physical_reset_known=False,ready_or_ack=False)
+    # r104: selector-118 opaque words through the companion device: 0xf54004f4 (the r103b dynamic stop, b7164e stored 1;
+    # dispatched by absolute address because it lies 0xcc below the window base) and its +0x800 pair 0xf5400cf4 (core
+    # offset 0x734). The 0x4f4 candidate replay is the single dynamic store of 1 followed by the static 4 and 16; the
+    # 0xcf4 1/4/16 order is static here. Unmapped neighbours and sub-word/unaligned accesses stay
+    # rejected; both words are independent opaque full-width storage (fresh_actual=false). Expected 41 transactions.
+    w4f4=0xf54004f4;wcf4=0xf5400cf4
+    logfile=cp.out/(cp.side+'.stderr');before=logfile.stat().st_size
+    r104_neighbors=[cp.read(addr) for addr in (w4f4-8,w4f4+8,w4f4+1,w4f4+2,wcf4-8,wcf4+4,wcf4+1,wcf4+2)]
+    need('CP_HTP' not in logfile.read_bytes()[before:].decode(errors='replace'),
+         'An r104 word window leaked onto a neighbour or unaligned word')
+    s0=logfile.stat().st_size
+    need(cp.read(w4f4)==0,'r104 0x4f4 initial value differs')
+    for v in (1,4,16):
+        cp.write(w4f4,v);need(cp.read(w4f4)==v,'r104 0x4f4 candidate read-back differs for %d'%v)
+    cand104=htp_lines(s0)
+    need(cand104==['op=read offset=0xf54004f4 value=0x0 result=0','op=write offset=0xf54004f4 value=0x1 result=0','op=read offset=0xf54004f4 value=0x1 result=0',
+                  'op=write offset=0xf54004f4 value=0x4 result=0','op=read offset=0xf54004f4 value=0x4 result=0',
+                  'op=write offset=0xf54004f4 value=0x10 result=0','op=read offset=0xf54004f4 value=0x10 result=0'],
+         'r104 0x4f4 candidate transactions differ: '+repr(cand104))
+    s1=logfile.stat().st_size
+    need(cp.read(wcf4)==0,'r104 0xcf4 initial value differs')
+    for v in (1,4,16):
+        cp.write(wcf4,v);need(cp.read(wcf4)==v,'r104 0xcf4 static-order read-back differs for %d'%v)
+    static104=htp_lines(s1)
+    need(static104==['op=read offset=0x734 value=0x0 result=0','op=write offset=0x734 value=0x1 result=0','op=read offset=0x734 value=0x1 result=0',
+                    'op=write offset=0x734 value=0x4 result=0','op=read offset=0x734 value=0x4 result=0',
+                    'op=write offset=0x734 value=0x10 result=0','op=read offset=0x734 value=0x10 result=0'],
+         'r104 0xcf4 static-order transactions differ: '+repr(static104))
+    g0=logfile.stat().st_size
+    for addr in (w4f4,wcf4):
+        for v in (0xffffffff,0xa5a55a5a,0x80000000,0):
+            cp.write(addr,v);need(cp.read(addr)==v,'r104 opaque storage read-back differs at '+hex(addr))
+    generic104=htp_lines(g0)
+    need(len(generic104)==16,'r104 generic transaction count differs')
+    i0=logfile.stat().st_size
+    cp.write(w4f4,0x1234);need(cp.read(wcf4)==0,'r104 0xcf4 changed after a 0x4f4 write')
+    cp.write(wcf4,0x5678);need(cp.read(w4f4)==0x1234,'r104 0x4f4 changed after a 0xcf4 write')
+    need(cp.read(wcf4)==0x5678,'r104 0xcf4 isolation read-back differs')
+    isolation104=htp_lines(i0)
+    need(isolation104==['op=write offset=0xf54004f4 value=0x1234 result=0','op=read offset=0x734 value=0x0 result=0',
+                       'op=write offset=0x734 value=0x5678 result=0','op=read offset=0xf54004f4 value=0x1234 result=0',
+                       'op=read offset=0x734 value=0x5678 result=0'],'r104 isolation transactions differ: '+repr(isolation104))
+    r0=logfile.stat().st_size
+    for addr in (w4f4,wcf4):
+        cp.qtest('writeb %#x 0xff'%addr);cp.qtest('writew %#x 0xff00'%addr);cp.qtest('writel %#x 0xdeadbeef'%(addr+2))
+    need(cp.read(w4f4)==0x1234 and cp.read(wcf4)==0x5678,'r104 sub-word/unaligned write changed a word')
+    struct104=htp_lines(r0)
+    need(struct104==['op=read offset=0xf54004f4 value=0x1234 result=0','op=read offset=0x734 value=0x5678 result=0'],
+         'r104 sub-word/unaligned accesses reached the core: '+repr(struct104))
+    f0=logfile.stat().st_size
+    cp.write(w4f4,0);cp.write(wcf4,0)
+    need(cp.read(w4f4)==0 and cp.read(wcf4)==0,'r104 final zero read-back differs')
+    final104=htp_lines(f0)
+    need(len(final104)==4,'r104 final zero transaction count differs')
+    r104_groups=[
+        dict(name='WORD_04F4',group='selector118',kind='candidate',fresh_actual=False,device='a7c2-cp-htp-ext',base=hex(w4f4),dispatch='absolute_address',signed_core_offset='-0xcc',bytes=4,
+             source='#853 r103b: selector 118 -> b71648, r0=0x4f0, r1=1 at b7164e aborted; 4 and 16 are the static order (#856)',candidate_value=1,static_values=[4,16],
+             transactions=cand104,authoritative_name_known=False,physical_reset_known=False,ready_or_ack=False),
+        dict(name='WORD_0CF4',group='selector118',kind='static_candidate',fresh_actual=False,device='a7c2-cp-htp-ext',base=hex(wcf4),dispatch='core_offset',core_offset='0x734',bytes=4,
+             source='static selector-118 base+4 order: 0x4f4 <- 1,4,16 then 0xcf4 <- 1,4,16 (#856); no fresh consumption claim',candidate_value=None,
+             transactions=static104,authoritative_name_known=False,physical_reset_known=False,ready_or_ack=False)]
+    r104_generic_result=dict(kind='opaque_full_width_storage',claims_original_values=False,transactions=generic104,
+                             physical_reset_known=False,ready_or_ack=False)
+    r104_isolation_result=dict(transactions=isolation104,independent=True,physical_reset_known=False,ready_or_ack=False)
+    r104_neighbors_result=dict(values=r104_neighbors,structural_reject_readback=struct104,final_zero=final104,
+                              physical_reset_known=False,ready_or_ack=False)
+    indices=runpy.run_path(str(HERE/'stage-peripherals.py'))['HTP_SELECTOR_INDICES']
+    ext_slots=14+4*len(indices)
+    r104_model=dict(words=['0xf54004f4','0xf5400cf4'],ext_slots=ext_slots,below_window_word_dispatch='absolute_address',
+                    logged_dispatch_offset='0xf54004f4',windows_extended=False,index0_others_mapped=False,
+                    index0_others=['0xf5400cf8'],mapped_successors=list(indices),
+                    physical_reset_known=False,ready_or_ack=False,irq=False,clock=False,reset=False,side_effects=False,physical_compatible=False)
+    # r107: selector-1 opaque words at 0xf5400e00 and 0xf5400600. Candidate values are separate from generic storage;
+    # static successors 0x10/0x100/0x400/0x1000 are not fresh_actual. Actual new log lines are 14+16+5+2=37.
+    we00=0xf5400e00;w600=0xf5400600
+    logfile=cp.out/(cp.side+'.stderr');before=logfile.stat().st_size
+    s0=logfile.stat().st_size
+    need(cp.read(we00)==0,'r107 e00 reset is not zero')
+    cp.write(we00,1);need(cp.read(we00)==1,'r107 e00 candidate 1 read-back differs')
+    cp.write(we00,0x10);need(cp.read(we00)==0x10,'r107 e00 candidate 0x10 read-back differs')
+    cand_e00=htp_lines(s0)
+    need(cand_e00==['op=read offset=0x840 value=0x0 result=0','op=write offset=0x840 value=0x1 result=0','op=read offset=0x840 value=0x1 result=0',
+                   'op=write offset=0x840 value=0x10 result=0','op=read offset=0x840 value=0x10 result=0'],
+         'r107 e00 candidate transactions differ: '+repr(cand_e00))
+    s1=logfile.stat().st_size
+    need(cp.read(w600)==0,'r107 600 reset is not zero')
+    for v in (1,0x100,0x400,0x1000):
+        cp.write(w600,v);need(cp.read(w600)==v,'r107 600 static-order read-back differs for '+hex(v))
+    cand_600=htp_lines(s1)
+    need(cand_600==['op=read offset=0x40 value=0x0 result=0','op=write offset=0x40 value=0x1 result=0','op=read offset=0x40 value=0x1 result=0',
+                   'op=write offset=0x40 value=0x100 result=0','op=read offset=0x40 value=0x100 result=0',
+                   'op=write offset=0x40 value=0x400 result=0','op=read offset=0x40 value=0x400 result=0',
+                   'op=write offset=0x40 value=0x1000 result=0','op=read offset=0x40 value=0x1000 result=0'],
+         'r107 600 candidate transactions differ: '+repr(cand_600))
+    g0=logfile.stat().st_size
+    for addr in (we00,w600):
+        for v in (0xffffffff,0xa5a55a5a,0x80000000,0):
+            cp.write(addr,v);need(cp.read(addr)==v,'r107 opaque storage read-back differs at '+hex(addr))
+    generic107=htp_lines(g0)
+    need(len(generic107)==16,'r107 generic transaction count differs')
+    i0=logfile.stat().st_size
+    cp.write(we00,0x1234);need(cp.read(w600)==0,'r107 600 changed after e00 write')
+    cp.write(w600,0x5678);need(cp.read(we00)==0x1234,'r107 e00 changed after 600 write')
+    need(cp.read(w600)==0x5678,'r107 600 isolation read-back differs')
+    isolation107=htp_lines(i0)
+    need(isolation107==['op=write offset=0x840 value=0x1234 result=0','op=read offset=0x40 value=0x0 result=0',
+                       'op=write offset=0x40 value=0x5678 result=0','op=read offset=0x840 value=0x1234 result=0','op=read offset=0x40 value=0x5678 result=0'],
+         'r107 isolation transactions differ: '+repr(isolation107))
+    # Re-take the log offset here: the candidate/generic/isolation transactions above are legitimate device traffic.
+    before=logfile.stat().st_size
+    outside=[]
+    for addr in (we00-4,we00+4,we00+1,we00+2,w600-4,w600+4,w600+1,w600+2,0xf5400df0,0xf5400e08,0xf54004fc,0xf54005f0):
+        outside.append(dict(address=hex(addr),value=cp.read(addr)))
+    need('CP_HTP' not in logfile.read_bytes()[before:].decode(errors='replace'),'r107 neighbour/unaligned accesses reached the device')
+    r0=logfile.stat().st_size
+    for addr in (we00,w600):
+        cp.qtest('writeb %#x 0xff'%addr);cp.qtest('writew %#x 0xff00'%addr);cp.qtest('writel %#x 0xdeadbeef'%(addr+2))
+    need(cp.read(we00)==0x1234 and cp.read(w600)==0x5678,'r107 sub-word/unaligned write changed a word')
+    struct107=htp_lines(r0)
+    need(struct107==['op=read offset=0x840 value=0x1234 result=0','op=read offset=0x40 value=0x5678 result=0'],
+         'r107 sub-word/unaligned accesses reached the core: '+repr(struct107))
+    r107_groups=[
+        dict(name='WORD_0E00',group='selector1',kind='candidate',fresh_actual=False,device='a7c2-cp-htp-ext',base=hex(we00),dispatch='core_offset',core_offset='0x840',bytes=4,
+             source='#899/#900 r106: selector 1 -> b71662, r0=0xe00, r1=1 at b71668 aborted; 0x10 is the static successor (#899)',candidate_value=1,static_values=[0x10],
+             transactions=cand_e00,authoritative_name_known=False,physical_reset_known=False,ready_or_ack=False),
+        dict(name='WORD_0600',group='selector1',kind='static_candidate',fresh_actual=False,device='a7c2-cp-htp-ext',base=hex(w600),dispatch='core_offset',core_offset='0x40',bytes=4,
+             source='static selector-1 order: 0x600 <- 1,0x100,0x400,0x1000 (#899); no fresh consumption claim',candidate_value=None,
+             transactions=cand_600,authoritative_name_known=False,physical_reset_known=False,ready_or_ack=False)]
+    r107_generic_result=dict(kind='opaque_full_width_storage',claims_original_values=False,transactions=generic107,
+                             physical_reset_known=False,ready_or_ack=False)
+    r107_isolation_result=dict(transactions=isolation107,independent=True,physical_reset_known=False,ready_or_ack=False)
+    r107_neighbors_result=dict(values=outside,structural_reject_readback=struct107,physical_reset_known=False,ready_or_ack=False)
+    r107_model=dict(words=['0xf5400e00','0xf5400600'],ext_slots=ext_slots,core_offsets=['0x840','0x40'],windows_extended=False,
+                    not_mapped=['0xf5400df0','0xf5400e04','0xf5400e08','0xf54005f0','0xf5400604'],reject_only=['0xf54004fc'],
+                    candidate_new_lines=14,generic_new_lines=16,isolation_new_lines=5,final_new_lines=2,
+                    physical_reset_known=False,ready_or_ack=False,irq=False,clock=False,reset=False,dmmcfg_side_effect=False,physical_compatible=False)
+    # Only 4f8 was the r107 fault; cf0/4f0 are unconsumed static successors, not status words.
+    r108_groups=[]
+    words108=((0xf54004f8,0xf54004f8,(0x003c0014,)),(0xf5400cf0,0x730,(1,4,16)),(0xf54004f0,0xf54004f0,(1,4,16)))
+    for addr,key,values in words108:
+        start=logfile.stat().st_size
+        need(cp.read(addr)==0,'r108 reset differs at '+hex(addr))
+        expected=['op=read offset=%#x value=0x0 result=0'%key]
+        for v in values:
+            cp.write(addr,v);need(cp.read(addr)==v,'r108 sequence differs at '+hex(addr))
+            expected.extend('op=%s offset=%#x value=%#x result=0'%(op,key,v) for op in ('write','read'))
+        lines=htp_lines(start)
+        need(lines==expected,'r108 dispatch differs: '+repr(lines))
+        fault=addr==0xf54004f8
+        r108_groups.append(dict(name='WORD_%04X'%(addr&0xffff),group='selector118',device='a7c2-cp-htp-ext',
+            base=hex(addr),bytes=4,dispatch='absolute_address' if key==addr else 'core_offset',key=hex(key),
+            kind='candidate' if fault else 'static_candidate',candidate_value=values[0] if fault else None,
+            static_values=[] if fault else list(values),fresh_actual=False,transactions=lines,
+            authoritative_name_known=False,physical_reset_known=False,ready_or_ack=False))
+    start=logfile.stat().st_size
+    for addr,_,_ in words108:
+        for v in (0xffffffff,0xa5a55a5a,0x80000000,0):
+            cp.write(addr,v);need(cp.read(addr)==v,'r108 full-width storage differs at '+hex(addr))
+    generic108=htp_lines(start)
+    need(len(generic108)==24,'r108 generic transaction count differs')
+    start=logfile.stat().st_size
+    sentinels=((0xf54004f8,0x80123456),(0xf5400cf0,0x44442222),(0xf54004f0,0x11113333))
+    for addr,v in sentinels:
+        cp.write(addr,v)
+    preserved=sentinels+((w4f4,0),(wcf4,0))
+    for addr,v in preserved:
+        need(cp.read(addr)==v,'r108 isolation differs at '+hex(addr))
+    isolation108=htp_lines(start)
+    need(len(isolation108)==8,'r108 isolation transaction count differs')
+    start=logfile.stat().st_size
+    holes=(0xf54004ec,0xf5400cec,0xf5400cf8)  # 504/d04 are now data; 4fc is reject-only.
+    for addr in (holes[0],0xf54004fc,*holes[1:]):
+        cp.read(addr);cp.write(addr,0xdeadbeef)
+    for addr,_,_ in words108:
+        for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
+            cp.qtest('read%s %#x'%(width,addr+delta))
+            cp.qtest('write%s %#x 0xff'%(width,addr+delta))
+    need('CP_HTP' not in logfile.read_bytes()[start:].decode(errors='replace'),'r108 invalid access reached HTP')
+    start=logfile.stat().st_size
+    for addr,v in preserved:
+        need(cp.read(addr)==v,'r108 rejected write changed '+hex(addr))
+    final108=htp_lines(start)
+    need(final108==isolation108[-5:],'r108 final readback differs')
+    # The old invalid probes never produced core lines; preserve every logged byte.
+    prefix=[line for line in logfile.read_bytes().splitlines(True) if line.startswith(b'CP_HTP ')]
+    digest=hashlib.sha256(b''.join(prefix)).hexdigest()
+    need(len(prefix)==1970 and digest=='7d5d5fbacee3980042d28de2d64eadda56b0323ea18375e166ae24f81d297ac3',
+         'HTP r108 transaction prefix differs: '+digest)
+    words=[];invalid=[];prefixes=[]
+    for i in range(1,6):
+        lo=0xf54004f0+16*i;hi=lo+0x800
+        row=(lo+4,hi+4,lo+8,hi,lo)
+        if i not in indices:
+            invalid.extend(('l',a) for a in row)
+            continue
+        words.extend(row)
+        prefixes.extend(((lo-4,4),(hi-7,7)))
+        invalid.extend(('l',a) for a in (lo-4,hi-4,lo+12,hi+8,hi+12))
+        for addr in row:
+            invalid.extend((width,addr+delta) for width,delta in
+                           (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)))
+        for base,size in ((lo,12),(hi,8)):
+            invalid.extend(('q',a) for a in range(base-7,base+size))
+    def checked_ops(ops):
+        start=logfile.stat().st_size
+        expected=[]
+        for op,addr,v in ops:
+            key=addr if addr<0xf54005c0 else addr-0xf54005c0
+            if op=='write':cp.write(addr,v)
+            else:need(cp.read(addr)==v,'HTP selector readback differs at '+hex(addr))
+            expected.append('op=%s offset=%#x value=%#x result=0'%(op,key,v))
+        actual=htp_lines(start)
+        need(actual==expected,'HTP selector dispatch differs: '+repr(actual))
+        return actual
+    reset_lines=checked_ops(('read',a,0) for a in words)
+    replay=checked_ops((op,a,v) for j,a in enumerate(words)
+                       for v in ((0x003c0014,) if j%5==2 else (1,4,16)) for op in ('write','read'))
+    distinct=[(a,0x80000000+j) for j,a in enumerate(words)]
+    writes=checked_ops(('write',a,v) for a,v in distinct)
+    isolation=[('read',a,v) for a,v in distinct+list(preserved)]
+    before_reject=checked_ops(isolation)
+    start=logfile.stat().st_size
+    commands=[]
+    for width,addr in invalid:
+        payload='0x123456788badf00d' if width=='q' else '0xff'
+        commands.extend(('read%s %#x'%(width,addr),'write%s %#x %s'%(width,addr,payload)))
+    for command in commands:cp.qtest(command)
+    need(b'CP_HTP ' not in logfile.read_bytes()[start:],'HTP invalid selector access reached core')
+    after_reject=checked_ops(isolation)
+    count=1970+46*len(indices)+10
+    need(before_reject==after_reject and logfile.read_bytes().count(b'CP_HTP ')==count,
+         'HTP isolation or log budget differs')
+    successor_check=dict(indices=list(indices),reject_only=prefixes,old_lines=len(prefix),
+                         old_sha256=digest,total_lines=count,model_reset=reset_lines,
+                         static_sequence=replay,sentinel_writes=writes,before_reject=before_reject,
+                         invalid_commands=commands,invalid_core_lines=0,after_reject=after_reject,
+                         fresh_actual=False,physical_reset_known=False,ready_or_ack=False)
     return dict(original_sequence_readback=True,full_32bit_latch=True,
                 initial_read_rejected=before_write,
                 lower_neighbor_reg5d0_tested_separately=True,
@@ -2295,6 +2532,14 @@ def htp_reg5d4_transactions(cp):
                 r69_generic=r69_generic_result,r69_neighbors=r69_neighbors_result,
                 r79_groups=r79_groups,r79_generic=r79_generic_result,r79_neighbors=r79_neighbors_result,
                 r80_groups=r80_groups,r80_generic=r80_generic_result,r80_neighbors=r80_neighbors_result,
+                r104_groups=r104_groups,r104_generic=r104_generic_result,r104_isolation=r104_isolation_result,r104_neighbors=r104_neighbors_result,r104_model=r104_model,
+                r107_groups=r107_groups,r107_generic=r107_generic_result,r107_isolation=r107_isolation_result,r107_neighbors=r107_neighbors_result,r107_model=r107_model,
+                r108_groups=r108_groups,r108_generic=dict(claims_original_values=False,transactions=generic108),
+                r108_isolation=dict(independent=True,transactions=isolation108),
+                r108_neighbors=dict(not_mapped=list(map(hex,holes)),subword_unaligned_rejected=True,structural_reject_readback=final108),
+                selector_successors=successor_check,
+                r108_model=dict(ext_slots=ext_slots,windows_extended=False,model_reset=0,physical_reset_known=False,ready_or_ack=False,
+                                irq=False,clock=False,reset=False,dmmcfg_side_effect=False,side_effects=False,physical_compatible=False),
                 r67_bad_writes=r67_bad_writes,
                 r67_neighbors=r67_neighbors_result,
                 mtg_special_neighbors=dict(lnzcv_sel_lower=lsel_lower,lnzcv_sel_upper=lsel_upper,
@@ -2303,6 +2548,207 @@ def htp_reg5d4_transactions(cp):
                             lnzcv_sel_unaligned=lsel_unaligned,
                             physical_reset_known=False,ready_or_ack=False),
                 physical_reset_known=False,ready_or_ack=False,irq_generated=False)
+
+
+def p2s_config(cp, result):
+    log=cp.out/(cp.side+'.stderr')
+    route='CP_P2S profile=cold-empty-irq-config-v1 prefix=7 pending=0 irq=0 physical_reset_known=0'
+    need(log.read_text(errors='replace').splitlines().count(route)==1,'Missing P2S opt-in')
+    tx=result['p2s_transactions']=[]
+    def check(op,reg,event,data=None,readback=None):
+        command=f'{op} {0xf4800000+reg:#x}'+('' if data is None else f' {data:#x}')
+        start=log.stat().st_size
+        reply=cp.qtest(command)
+        events=[s for s in log.read_bytes()[start:].decode(errors='replace').splitlines() if s.startswith('CP_P2S ')]
+        tx.append(dict(command=command,reply=reply,events=events))
+        need(events==([] if event is None else ['CP_P2S '+event]),'P2S callback differs: '+repr(tx[-1]))
+        if readback is not None:
+            need(len(reply)==1 and int(reply[0],16)==readback,'Unexpected P2S readback')
+    def read(reg,value):
+        check('readl',reg,f'read reg={reg:x} value={value}',readback=value)
+    read(0x908,0);read(0x904,0)
+    check('writel',0x904,'clear-request reg=904 value=1',1)
+    read(0x908,0);check('writel',0x908,'write reg=908 value=1',1)
+    read(0x908,1);read(0x904,0)
+    for reg in (0x904,0x908):
+        check('writel',reg,f'reject-data offset={reg-0x8fd} value=2',2)
+    check('writel',0x904,'reject-data offset=7 value=0',0)
+    for reg in (0x8fd,0x900,0x904,0x908):
+        for kind,width in (('b',1),('w',2),('q',8),('l',4)):
+            addr=reg+1 if kind=='l' else reg
+            for op in ('read','write'):
+                check(op+kind,addr,f'reject-{op} offset={addr-0x8fd} size={width}',0 if op=='write' else None)
+    for reg in (0x800,0x808,0x90c):
+        check('readl',reg,None);check('writel',reg,None,1)
+    read(0x908,1);read(0x904,0)
+    check('writel',0x908,'write reg=908 value=0',0);read(0x908,0)
+    return dict(model_reset=0,physical_reset_known=False,irq=False,ready_or_ack=False,mask_readback=True)
+
+
+def jpeg_word(cp, result, bank, base):
+    # Keep the failing transaction even if record_check catches a content failure.
+    tag='CP_'+bank.upper()
+    log=cp.out/(cp.side+'.stderr')
+    evidence=result[bank+'_evidence']=dict(window=[hex(base),4],model_reset=0,physical_reset_known=False,
+        physical_compatible=False,ready_or_ack=False,irq=False,fresh_actual=False,transactions=[],negative=[])
+    route=tag+'_PREFIX vacant_bytes=7 target_bytes=4 reject_only=1'
+    need(log.read_text(errors='replace').splitlines().count(route)==1,'Missing '+tag+' pre-map occupancy check')
+    evidence['route']=route
+    def request(op,delta,value=None):
+        command=f'{op} {base+delta:#x}'
+        if value is not None:
+            command+=f' {value:#x}'
+        start=log.stat().st_size
+        reply=cp.qtest(command)
+        events=[]
+        for line in log.read_bytes()[start:].decode(errors='replace').splitlines():
+            if line.startswith(('CP_F55A ','CP_F55B ')):
+                need(line.startswith(tag+' '),'Unexpected other JPEG bank callback')
+                fields=dict(field.split('=',1) for field in line.split()[1:])
+                events.append([fields['op'],int(fields['offset'],16),int(fields['size']),int(fields['value'],16)])
+        callbacks=[row for row in events if row[0] in ('read','write')]
+        tx=dict(command=command,reply=reply,events=events,callback_count=len(callbacks))
+        evidence['transactions'].append(tx)
+        return tx
+    def lanes():
+        values=[None]*4
+        for i in (1,0,2,3):
+            tx=request('readb',i)
+            need(len(tx['reply'])==1 and re.fullmatch(r'0x[0-9a-fA-F]+',tx['reply'][0]),'Malformed byte read')
+            values[i]=int(tx['reply'][0],16)
+            need(tx['events']==[['read',i,1,values[i]]] and values[i]<=255,'Expected one byte callback: '+repr(tx))
+        return values
+    def write(value):
+        tx=request('writel',0,value)
+        need(tx['events']==[['write',0,4,value]],'Expected one word callback: '+repr(tx))
+    need(lanes()==[0]*4,'Experimental reset differs')
+    evidence['sequences']=[]
+    for sample in (0xa55a00c3,0x1357ff02):
+        write(sample)
+        before=lanes()
+        x=int.from_bytes(bytes(before),'little')
+        need(x==sample,'Probe did not preserve all four lanes')
+        write(x|0x100)  # Firmware operation, not a model side effect.
+        after=lanes()
+        evidence['sequences'].append(dict(x=hex(x),before=before,written=hex(x|0x100),after=after))
+        need(int.from_bytes(bytes(after),'little')==x|0x100,'Firmware-style RMW readback differs')
+    sentinel=0xa55a00c3
+    write(sentinel)
+    # Include both sides and every possible overlapping start for whole 1/2/4/8-byte operations.
+    cases=[(op,d) for d in (-12,-8,*range(-7,4),4,8)
+           for op in ('readb','writeb','readw','writew','readl','writel','readq','writeq')]
+    evidence['positive']=[]
+    evidence['outer_read_fragments']=[]
+    for op,delta in cases:
+        before=lanes()
+        need(before==[0xc3,0,0x5a,0xa5],'Sentinel changed before '+op)
+        data={'writeb':0x96,'writew':0x5eed,'writel':0x8badf00d,'writeq':0x123456788badf00d}.get(op)
+        index=len(evidence['transactions'])
+        tx=request(op,delta,data)
+        after=lanes()
+        unchanged=before==after
+        row=dict(index=index,command=tx['command'],delta=delta,before=before,after=after,
+                 callback_count=tx['callback_count'],unchanged=unchanged)
+        if op=='readb' and 0<=delta<4:
+            evidence['positive'].append(row)
+            need(unchanged and tx['events']==[['read',delta,1,before[delta]]] and
+                 len(tx['reply'])==1 and int(tx['reply'][0],16)==before[delta],'R8 matrix differs')
+            continue
+        if op=='writel' and delta==0:
+            evidence['positive'].append(row)
+            need(tx['events']==[['write',0,4,data]] and after==list(data.to_bytes(4,'little')),'W32 matrix differs')
+            write(sentinel)
+            continue
+        evidence['negative'].append(row)
+        need(unchanged and not any(event[0]=='write' for event in tx['events']),
+             f'Unexpected partial write: {tx!r} lanes {before} -> {after}')
+        if delta < -7 and op.startswith('read') and tx['callback_count']:
+            evidence['outer_read_fragments'].append(index)
+        else:
+            need(not tx['callback_count'],'Invalid access reached target: '+repr(tx))
+        if -7<=delta<4:
+            width={'b':1,'w':2,'l':4,'q':8}[op[-1]]
+            direction='write' if op.startswith('write') else 'read'
+            event=['prefix-'+direction,delta+7,width,0] if delta<0 else ['reject-'+direction,delta,width,0]
+            need(tx['events']==[event],'Invalid request split or unobserved: '+repr(tx))
+    need(not evidence['outer_read_fragments'],'Outer read fragments reached the target: '+repr(evidence['outer_read_fragments']))
+    return write,lanes
+
+
+def f55a_word(cp, result):
+    write0,lanes0=jpeg_word(cp,result,'f55a',0xf55a1214)
+    write1,lanes1=jpeg_word(cp,result,'f55b',0xf55b1214)
+    write1(0x42dc31ae)
+    first=[lanes0(),lanes1()]
+    need(first==[[0xc3,0,0x5a,0xa5],[0xae,0x31,0xdc,0x42]],'R1 changed R0')
+    write0(0xa012347e)
+    second=[lanes0(),lanes1()]
+    need(second==[[0x7e,0x34,0x12,0xa0],first[1]],'R0 changed R1')
+    result['jpeg_isolation']=dict(after_r1=first,after_r0=second)
+    return dict(device='a7c2-cp-f55a-word',all_negative_unchanged=True,model_reset=0,physical_reset_known=False,
+                ready_or_ack=False,physical_compatible=False,irq=False,side_effects=False)
+
+
+def f493_counter(cp):
+    """r105: experimental F493 bank +0xe0 read-only virtual-time counter candidate.
+    Three exact 4-byte windows share one arbitrary VM-start epoch (never physical calibration).
+    QEMU qtest is started with -S, so virtual time advances only through clock_step:
+    clock_step 1000ns must advance exactly 2 ticks in this no-wrap interval. Zero is an ordinary counter value."""
+    banks=(0xf48300e0,0xf48400e0,0xf48500e0)
+    logfile=cp.out/(cp.side+'.stderr')
+    def lines(start):
+        return [x for x in logfile.read_bytes()[start:].decode(errors='replace').splitlines() if x.startswith('CP_F493_COUNTER')]
+    start=logfile.stat().st_size
+    first=[cp.read(b) for b in banks]
+    cp.qtest('clock_step 1000')
+    second=[cp.read(b) for b in banks]
+    third=[cp.read(b) for b in banks]
+    need(all((second[i]-first[i])&0xffffffff == 2 for i in range(3)),
+         'clock_step 1000ns did not advance exactly 2 counter ticks: %r -> %r'%(first,second))
+    need(all(second[i]>=first[i] and third[i]>=second[i] for i in range(3)),
+         'counter decreased in the no-wrap interval: %r %r %r'%(first,second,third))
+    shared=first[0]==first[1]==first[2] and second[0]==second[1]==second[2] and third[0]==third[1]==third[2]
+    need(shared,'three windows did not sample the same virtual-time value: %r %r %r'%(first,second,third))
+    accepted=lines(start)
+    need(all('result=0' in x for x in accepted),'accepted counter read was rejected: '+repr(accepted))
+    rejected_writes=[rejected_write(cp,b,0xdeadbeef,'CP_F493_COUNTER') for b in banks]
+    subword=[]
+    for b in banks:
+        start=logfile.stat().st_size
+        cp.qtest('writeb %#x 0xff'%b);cp.qtest('writew %#x 0xff00'%b)
+        cp.qtest('readb %#x'%b);cp.qtest('readw %#x'%b)
+        got=lines(start)
+        need(len(got)==4 and all('result=-1' in x for x in got),'subword access was not rejected: '+repr(got))
+        subword.append(dict(bank=hex(b),lines=got))
+    unaligned=[]
+    for b in banks:
+        start=logfile.stat().st_size
+        cp.qtest('writel %#x 0xdeadbeef'%(b+2));cp.qtest('readl %#x'%(b+2))
+        got=lines(start)
+        need(len(got)==2 and all('result=-1' in x for x in got),'unaligned access was not rejected: '+repr(got))
+        unaligned.append(dict(bank=hex(b+2),lines=got))
+    neighbors=[]
+    for b in banks:
+        start=logfile.stat().st_size
+        for addr in (b-4,b+4):
+            cp.qtest('readl %#x'%addr)
+        got=lines(start)
+        need(not got,'an unmapped neighbour produced a counter device access: '+repr(got))
+        neighbors.append(dict(bank=hex(b),addresses=[hex(b-4),hex(b+4)],device_log=False))
+    final=[cp.read(b) for b in banks]
+    need(all(final[i]>=third[i] for i in range(3)),'rejected accesses changed the counter value')
+    return dict(device='a7c2-cp-f493-counter',windows=[hex(b) for b in banks],read_only=True,
+                value='(uint32_t)(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)/500)',ticks_per_microsecond=2,
+                epoch='arbitrary experimental VM-start epoch',fresh_actual=False,physical_calibration=False,
+                physical_reset_known=False,free_running_hardware_proven=False,zero_is_ready=False,
+                zero_is_ordinary_counter_value=True,monotonic_no_wrap_only=True,
+                first=[hex(v) for v in first],after_clock_step_1000ns=[hex(v) for v in second],third=[hex(v) for v in third],
+                delta_after_clock_step_1000ns=[(second[i]-first[i])&0xffffffff for i in range(3)],
+                shared_timebase_value=shared,monotonic_no_wrap=True,
+                rejected_writes=rejected_writes,subword=subword,unaligned=unaligned,neighbors=neighbors,
+                final=[hex(v) for v in final],accepted_transactions=len(accepted),
+                irq=False,timer=False,pending=False,ready=False,clock=False,reset=False,dmmcfg_side_effect=False,
+                side_effects=False,physical_compatible=False)
 
 
 def scu_i2c(cp):
@@ -2828,6 +3274,37 @@ def f493_config(cp):
     need(cp.read(b100)==0 and cp.read(bf8)==0 and cp.read(b1_100)==0 and cp.read(b1_f8)==0,
          'F493 bank0/bank1 changed by bank2 generic storage')
     three_bank_isolation=dict(bank0_100=0,bank0_f8=0,bank1_100=0,bank1_f8=0,verified_after_bank2_generic=True)
+    # r106: bank0 B-channel7 high/low opaque last-write words. Candidate values are separate from generic storage;
+    # +0x14c=0x12647a and +0x148=0x10 are not a timer/compare or an actual completion proof.
+    high=0xf483014c;low=0xf4830148
+    ch=logfile.stat().st_size
+    need(cp.read(high)==0,'r106 high reset is not zero')
+    cp.write(high,0x12647a);need(cp.read(high)==0x12647a,'r106 high candidate read-back differs')
+    candidate_14c=lines(ch)
+    need(len(candidate_14c)==3,'r106 high candidate transaction count differs')
+    cl=logfile.stat().st_size
+    need(cp.read(low)==0,'r106 low reset is not zero')
+    cp.write(low,0x10);need(cp.read(low)==0x10,'r106 low candidate read-back differs')
+    candidate_148=lines(cl)
+    need(len(candidate_148)==3,'r106 low candidate transaction count differs')
+    gh=logfile.stat().st_size
+    for v in (0,1,0xffffffff,0xdeadbeef,1,0):
+        cp.write(high,v);need(cp.read(high)==v,'r106 high generic read-back differs at '+hex(v))
+    generic_14c=lines(gh)
+    need(len(generic_14c)==12,'r106 high generic transaction count differs')
+    gl=logfile.stat().st_size
+    for v in (0,1,0xffffffff,0xdeadbeef,1,0):
+        cp.write(low,v);need(cp.read(low)==v,'r106 low generic read-back differs at '+hex(v))
+    generic_148=lines(gl)
+    need(len(generic_148)==12,'r106 low generic transaction count differs')
+    # Independence and reset of the two words (generic values end at zero; the high/low states are independent).
+    cp.write(high,0x12345678);need(cp.read(low)==0,'r106 high write changed low word')
+    cp.write(low,0x87654321);need(cp.read(high)==0x12345678,'r106 low write changed high word')
+    cp.write(high,0);cp.write(low,0)
+    need(cp.read(high)==0 and cp.read(low)==0,'r106 reset did not clear both words')
+    r106_pair=dict(high_candidate='0x12647a',low_candidate='0x10',high_fresh_actual=False,low_fresh_actual=False,
+                   independent=True,bank_stride=0x140,timer_compare=False,auto_clear=False,pending=False,irq=False,ready=False,
+                   candidate_14c=candidate_14c,candidate_148=candidate_148,generic_14c=generic_14c,generic_148=generic_148)
     # Other neighbours/out-of-window or sub-word accesses must not reach the device.
     before=logfile.stat().st_size
     outside=[cp.read(ec+4),cp.read(ec+1),cp.read(ec+2),
@@ -2872,6 +3349,7 @@ def f493_config(cp):
                 generic_bank2_100=dict(claims_original_values=False,transactions=generic_bank2_100),
                 generic_bank2_f8=dict(claims_original_values=False,transactions=generic_bank2_f8),
                 three_bank_isolation=three_bank_isolation,
+                r106_bch7_pair=r106_pair,
                 descriptor_layout=dict(bytes_per_record=0x20,records_per_bank=10,bank_stride=0x140,
                                        bank0_first_ram=0x17a8868,bank1_first_ram=0x17a89a8,bank2_first_ram=0x17a8ae8,
                                        descriptor36_bytes=0x24,descriptor36_records_per_bank=8,descriptor36_bank_stride=0x120,
@@ -3032,15 +3510,15 @@ def srst_misc_clr(cp):
                 dmmcfg_side_effect=False,physical_compatible=False)
 
 
-def adc_clkctl(cp):
-    """r99: four independent ADC CLKCTL configuration latches at 0xf104000c/0xf1040044/0xf1040048/0xf104004c."""
-    base0c=0xf104000c;base44=0xf1040044;base48=0xf1040048;base4c=0xf104004c
+def adc_clkctl_bank(cp, bank, shift):
+    """r103: one independent ADC CLKCTL page (bank selected by the caller); all RMW is host-only."""
+    base00=0xf1040000+shift;base04=0xf1040004+shift;base08=0xf1040008+shift;base0c=0xf104000c+shift;base44=0xf1040044+shift;base48=0xf1040048+shift;base4c=0xf104004c+shift;base50=0xf1040050+shift
     logfile=cp.out/(cp.side+'.stderr')
     pattern=re.compile(r'op=(read|write) offset=(0x[0-9a-f]+) value=(0x[0-9a-f]+) result=(-?[0-9]+)')
     def lines(start,word):
         text=logfile.read_bytes()[start:].decode(errors='replace')
         return ['op=%s offset=%s value=%s result=%s'%m.groups()
-                for line in text.splitlines() if line.startswith('CP_ADC_CLKCTL ') and ('word=%s '%word) in line
+                for line in text.splitlines() if line.startswith('CP_ADC_CLKCTL ') and ('bank=%d '%bank) in line and ('word=%s '%word) in line
                 for m in pattern.finditer(line)]
     def half(address):
         # QEMU qtest 16-bit access is readw/writew (there is no readh/writeh command).
@@ -3076,6 +3554,18 @@ def adc_clkctl(cp):
     c0c=logfile.stat().st_size
     need(half(base0c)==0,'ADC CLKCTL 0c model reset read is not zero')
     candidate0c=lines(c0c,'0c');need(len(candidate0c)==1,'ADC CLKCTL 0c candidate transaction count differs')
+    c50=logfile.stat().st_size
+    need(half(base50)==0,'ADC CLKCTL 50 model reset read is not zero')
+    candidate50=lines(c50,'50');need(len(candidate50)==1,'ADC CLKCTL 50 candidate transaction count differs')
+    c00=logfile.stat().st_size
+    need(half(base00)==0,'ADC CLKCTL 00 model reset read is not zero')
+    candidate00=lines(c00,'00');need(len(candidate00)==1,'ADC CLKCTL 00 candidate transaction count differs')
+    c04=logfile.stat().st_size
+    need(half(base04)==0,'ADC CLKCTL 04 model reset read is not zero')
+    candidate04=lines(c04,'04');need(len(candidate04)==1,'ADC CLKCTL 04 candidate transaction count differs')
+    c08=logfile.stat().st_size
+    need(half(base08)==0,'ADC CLKCTL 08 model reset read is not zero')
+    candidate08=lines(c08,'08');need(len(candidate08)==1,'ADC CLKCTL 08 candidate transaction count differs')
     # Generic host write/read of complete 16-bit values, independently for each word.
     g48=logfile.stat().st_size
     for value in (0,2,7,0xffff,0x1234):
@@ -3093,6 +3583,22 @@ def adc_clkctl(cp):
     for value in (0,0x10,0x110,0xffff,0x1234):
         put(base0c,value);need(half(base0c)==value,'ADC CLKCTL 0c generic readback differs at '+hex(value))
     generic0c=lines(g0c,'0c');need(len(generic0c)==10,'ADC CLKCTL 0c generic transaction count differs')
+    g50=logfile.stat().st_size
+    for value in (0,2,7,0xffff,0x1234):
+        put(base50,value);need(half(base50)==value,'ADC CLKCTL 50 generic readback differs at '+hex(value))
+    generic50=lines(g50,'50');need(len(generic50)==10,'ADC CLKCTL 50 generic transaction count differs')
+    g00=logfile.stat().st_size
+    for value in (0,1,0xffff,0x1234,0x8000):
+        put(base00,value);need(half(base00)==value,'ADC CLKCTL 00 generic readback differs at '+hex(value))
+    generic00=lines(g00,'00');need(len(generic00)==10,'ADC CLKCTL 00 generic transaction count differs')
+    g04=logfile.stat().st_size
+    for value in (0,1,0xffff,0x1234,0x8000):
+        put(base04,value);need(half(base04)==value,'ADC CLKCTL 04 generic readback differs at '+hex(value))
+    generic04=lines(g04,'04');need(len(generic04)==10,'ADC CLKCTL 04 generic transaction count differs')
+    g08=logfile.stat().st_size
+    for value in (0,2,3,0xffff,0x1234):
+        put(base08,value);need(half(base08)==value,'ADC CLKCTL 08 generic readback differs at '+hex(value))
+    generic08=lines(g08,'08');need(len(generic08)==10,'ADC CLKCTL 08 generic transaction count differs')
     # bit0 is storage only: a bit0 write/read never proves conversion/power/ready (mixed-word guard).
     b0=logfile.stat().st_size
     put(base0c,1);bit0_value=half(base0c);need(bit0_value==1,'ADC CLKCTL 0c bit0 storage readback differs')
@@ -3110,6 +3616,26 @@ def adc_clkctl(cp):
     rows44=rmw(base44,'44',0x1,[(0x1234,1),(0xabcd,0),(0xffff,0),(0x0000,1),(0x8000,1)],
                ['0x1235','0xabcc','0xfffe','0x1','0x8001'])
     log44=lines(m44,'44');need(len(log44)==20,'ADC CLKCTL 44 RMW transaction count differs')
+    m08=logfile.stat().st_size
+    rows08=rmw(base08,'08',0x3,[(0x1234,2),(0xabcd,3),(0xffff,0),(0x0000,1),(0x8001,3)],
+               ['0x1236','0xabcf','0xfffc','0x1','0x8003'])
+    log08=lines(m08,'08');need(len(log08)==20,'ADC CLKCTL 08 RMW transaction count differs')
+    # 0x04 OR-bit0 configuration: the CP does old|1, then reads bit0 back. Upper bits preserved.
+    o04=logfile.stat().st_size
+    rows04=[]
+    for start in (0x0000,0xabcc,0xabcd,0x8000,0x1234):
+        put(base04,start)
+        old=half(base04)
+        put(base04,old|1)
+        back=half(base04)
+        need(back==(old|1) and (back&1)==1 and (back&0xfffe)==(start&0xfffe),'ADC CLKCTL 04 OR-bit0 differs at '+hex(start))
+        rows04.append(dict(start=hex(start),old=hex(old),written=hex(old|1),read_back=hex(back),bit0=1))
+    need([r['read_back'] for r in rows04]==['0x1','0xabcd','0xabcd','0x8001','0x1235'],'ADC CLKCTL 04 OR-bit0 expected values differ')
+    log04=lines(o04,'04');need(len(log04)==20,'ADC CLKCTL 04 OR-bit0 transaction count differs')
+    m50=logfile.stat().st_size
+    rows50=rmw(base50,'50',0x7,[(0x1234,2),(0xabcd,7),(0xffff,0),(0x0000,5),(0x8001,3)],
+               ['0x1232','0xabcf','0xfff8','0x5','0x8003'])
+    log50=lines(m50,'50');need(len(log50)==20,'ADC CLKCTL 50 RMW transaction count differs')
     # OR-bit4 configuration: the CP does old|0x10, then reads bit4 back. Upper bits preserved, bit4 ends set.
     o0c=logfile.stat().st_size
     rows0c=[]
@@ -3127,13 +3653,13 @@ def adc_clkctl(cp):
     odd_value=cp.read(base48+1)
     cp.qtest('readb %#x'%base48);cp.qtest('readb %#x'%(base48+1));cp.qtest('writeb %#x 0xff'%base48)
     cp.qtest('readw %#x'%(base48+2));cp.qtest('writew %#x 0xffff'%(base48+2))
-    cp.qtest('readw 0xf104004a');cp.qtest('writew 0xf104004a 0xffff')
+    cp.qtest('readw %#x'%(0x4a+shift));cp.qtest('writew %#x 0xffff'%(0x4a+shift))
     segment=logfile.read_bytes()[before:].decode(errors='replace')
     need('CP_ADC_CLKCTL' not in segment,'ADC CLKCTL odd/byte/neighbour-halfword access reached the device')
     before=logfile.stat().st_size
     # Do not use a 32-bit read at 0x4a for the rejection list: it spans 0x4a/0x4c and QEMU can split it.
     # The halfword probes above already reject 0x4a itself. Use only aligned 32-bit neighbours here.
-    outside=[cp.read(0xf1040040),cp.read(0xf104003c),cp.read(0xf1040050),cp.read(0xf104000c),cp.read(0xf1040010),cp.read(0xf1041048),cp.read(0xf1040054)]
+    outside=[cp.read(0xf1040040+shift),cp.read(0xf104003c+shift),cp.read(0xf1040058+shift),cp.read(0xf104000c+shift),cp.read(0xf1040010+shift),cp.read(0xf1042048),cp.read(0xf1040054+shift)]
     need('CP_ADC_CLKCTL' not in logfile.read_bytes()[before:].decode(errors='replace'),'ADC CLKCTL leaked onto neighbours/bank1/status words')
     # valid.max_access_size = 4 presents the original 32-bit access to accepts, which rejects it whole.
     # There must be no successful device transaction and no partial state change; a qtest cannot split it now.
@@ -3142,43 +3668,86 @@ def adc_clkctl(cp):
     cp.qtest('readl %#x'%base4c);cp.qtest('writel %#x 0xffffffff'%base4c)
     cp.qtest('readl %#x'%base44);cp.qtest('writel %#x 0xffffffff'%base44)
     cp.qtest('readl %#x'%base0c);cp.qtest('writel %#x 0xffffffff'%base0c)
-    wide_reject_log=lines(before,'48')+lines(before,'4c')+lines(before,'44')+lines(before,'0c')
+    cp.qtest('readl %#x'%base50);cp.qtest('writel %#x 0xffffffff'%base50)
+    cp.qtest('readl %#x'%base00);cp.qtest('writel %#x 0xffffffff'%base00)
+    cp.qtest('readl %#x'%base04);cp.qtest('writel %#x 0xffffffff'%base04)
+    cp.qtest('readl %#x'%base08);cp.qtest('writel %#x 0xffffffff'%base08)
+    wide_reject_log=lines(before,'48')+lines(before,'4c')+lines(before,'44')+lines(before,'0c')+lines(before,'50')+lines(before,'00')+lines(before,'04')+lines(before,'08')
     need(not wide_reject_log,'ADC CLKCTL 32-bit access produced a successful device transaction')
-    need(half(base48)==0x8003 and half(base4c)==0x8003 and half(base44)==0x8001 and half(base0c)==0x1234,'ADC CLKCTL 32-bit probe changed state')
-    after_wide=lines(before,'48')+lines(before,'4c')+lines(before,'44')+lines(before,'0c')
-    need(len(after_wide)==4,'ADC CLKCTL post-rejection state read-back differs')
+    need(half(base48)==0x8003 and half(base4c)==0x8003 and half(base44)==0x8001 and half(base0c)==0x1234 and half(base50)==0x8003 and half(base00)==0x8000 and half(base08)==0x8003 and half(base04)==0x1235,'ADC CLKCTL 32-bit probe changed state')
+    after_wide=lines(before,'48')+lines(before,'4c')+lines(before,'44')+lines(before,'0c')+lines(before,'50')+lines(before,'00')+lines(before,'08')+lines(before,'04')
+    need(len(after_wide)==8,'ADC CLKCTL post-rejection state read-back differs')
     # Final reset-state writes and reads for the three words.
     f0=logfile.stat().st_size
     put(base48,0);need(half(base48)==0,'ADC CLKCTL 48 final reset-state readback differs')
     put(base4c,0);need(half(base4c)==0,'ADC CLKCTL 4c final reset-state readback differs')
     put(base44,0);need(half(base44)==0,'ADC CLKCTL 44 final reset-state readback differs')
     put(base0c,0);need(half(base0c)==0,'ADC CLKCTL 0c final reset-state readback differs')
-    final=lines(f0,'48')+lines(f0,'4c')+lines(f0,'44')+lines(f0,'0c');need(len(final)==8,'ADC CLKCTL final transaction count differs')
-    return dict(device='a7c2-cp-adc-clkctl',address0c=hex(base0c),address44=hex(base44),address48=hex(base48),address4c=hex(base4c),bytes=2,access='aligned-halfword',
+    put(base50,0);need(half(base50)==0,'ADC CLKCTL 50 final reset-state readback differs')
+    put(base00,0);need(half(base00)==0,'ADC CLKCTL 00 final reset-state readback differs')
+    put(base08,0);need(half(base08)==0,'ADC CLKCTL 08 final reset-state readback differs')
+    put(base04,0);need(half(base04)==0,'ADC CLKCTL 04 final reset-state readback differs')
+    final=lines(f0,'48')+lines(f0,'4c')+lines(f0,'44')+lines(f0,'0c')+lines(f0,'50')+lines(f0,'00')+lines(f0,'08')+lines(f0,'04');need(len(final)==16,'ADC CLKCTL final transaction count differs')
+    return dict(device='a7c2-cp-adc-clkctl',bank=bank,bank_base=hex(0xf1040000+shift),address00=hex(base00),address04=hex(base04),address08=hex(base08),address0c=hex(base0c),address44=hex(base44),address48=hex(base48),address4c=hex(base4c),address50=hex(base50),bytes=2,access='aligned-halfword',
                 model_reset=0,physical_reset_known=False,valid_max_access_size=4,impl_max_access_size=4,
+                candidate04=dict(path='model reset read 0 only',fresh_actual=False,normal_value_claimed=False,transactions=candidate04),
+                candidate08=dict(path='model reset read 0 only',fresh_actual=False,normal_value_claimed=False,transactions=candidate08),
+                candidate00=dict(path='model reset read 0 only',fresh_actual=False,normal_value_claimed=False,transactions=candidate00),
+                candidate50=dict(path='model reset read 0 only',fresh_actual=False,normal_value_claimed=False,transactions=candidate50),
                 candidate0c=dict(path='model reset read 0 only',fresh_actual=False,normal_value_claimed=False,transactions=candidate0c),
                 candidate44=dict(path='model reset read 0 only',fresh_actual=False,normal_value_claimed=False,transactions=candidate44),
                 candidate48=dict(path='model reset read 0 only',fresh_actual=False,normal_value_claimed=False,transactions=candidate48),
                 candidate4c=dict(path='model reset read 0 only',fresh_actual=False,normal_value_claimed=False,transactions=candidate4c),
+                generic04=dict(values=['0x0','0x1','0xffff','0x1234','0x8000'],fresh_actual=False,claims_original_values=False,transactions=generic04),
+                generic08=dict(values=['0x0','0x2','0x3','0xffff','0x1234'],fresh_actual=False,claims_original_values=False,transactions=generic08),
+                generic00=dict(values=['0x0','0x1','0xffff','0x1234','0x8000'],fresh_actual=False,claims_original_values=False,transactions=generic00),
+                generic50=dict(values=['0x0','0x2','0x7','0xffff','0x1234'],fresh_actual=False,claims_original_values=False,transactions=generic50),
                 generic0c=dict(values=['0x0','0x10','0x110','0xffff','0x1234'],fresh_actual=False,claims_original_values=False,transactions=generic0c),
                 generic44=dict(values=['0x0','0x1','0x3','0xffff','0x1234'],fresh_actual=False,claims_original_values=False,transactions=generic44),
                 generic48=dict(values=['0x0','0x2','0x7','0xffff','0x1234'],fresh_actual=False,claims_original_values=False,transactions=generic48),
                 generic4c=dict(values=['0x0','0x2','0x7','0xffff','0x1234'],fresh_actual=False,claims_original_values=False,transactions=generic4c),
                 host_rmw_low3=dict(rule='(old & ~7) | (value & 7)',host_only=True,guest_execution=False,rows=rows48,transactions=log48),
                 host_rmw_low4=dict(rule='(old & ~0xf) | (value & 0xf)',host_only=True,guest_execution=False,rows=rows4c,transactions=log4c),
+                host_or_04_bit0=dict(rule='old | 1, then bit0 read back',host_only=True,guest_execution=False,rows=rows04,transactions=log04),
+                host_rmw_08_low2=dict(rule='(old & ~3) | (value & 3)',host_only=True,guest_execution=False,rows=rows08,transactions=log08),
                 host_or_bit4=dict(rule='old | 0x10, then bit4 read back',host_only=True,guest_execution=False,rows=rows0c,transactions=log0c),
                 bit0_storage_only=dict(value=bit0_value,transactions=bit0,status_producer=False,conversion_or_ready_proven=False,
                                        note='0c bit0 write/read is storage only; bf536e reads this same halfword bit0 as a status consumer and the address-level device cannot distinguish it'),
+                host_rmw_50_low3=dict(rule='(old & ~7) | (value & 7)',host_only=True,guest_execution=False,rows=rows50,transactions=log50),
                 host_rmw_low1=dict(rule='(old & ~1) | (value & 1)',host_only=True,guest_execution=False,rows=rows44,transactions=log44),
                 odd_rejected=dict(address=hex(base48+1),value=odd_value,device_log=False),byte_rejected=True,
-                outside_rejected=outside,neighbors=[0xf104003c,0xf1040040,0xf104004a,0xf1040050,0xf1040054],
-                bank1_rejected=True,status_words_rejected=[0xf1040010,0xf1040050],mixed_word_status_guard=dict(address='0xf104000c',bit0_status_consumer_pc='0xbf5376',config_helper_pc='0xbf537e',status_model_unimplemented_required=True,bus_cannot_distinguish=True,real_bit0_producer='UNKNOWN'),
+                outside_rejected=outside,neighbors=[0xf104003c+shift,0xf1040040+shift,0xf104004a+shift,0xf1040050+shift,0xf1040054+shift],
+                bank2_rejected=True,bank1_mapped=True,status_words_rejected=[0xf1040010+shift,0xf1040058+shift],independent_00_control_latch=True,mixed_word_status_guard=dict(bank=bank,address=hex(0xf104000c+shift),bit0_status_consumer_pc='0xbf5376',config_helper_pc='0xbf537e',status_model_unimplemented_required=True,bus_cannot_distinguish=True,real_bit0_producer='UNKNOWN'),
                 word32_qtest_observable=True,word32_whole_access_rejected=True,partial_success=0,
                 word32_rejection_probe=wide_reject_log,word32_state_after=after_wide,
                 word32_note='valid.max_access_size=4 lets a whole 32-bit access reach accepts and be rejected before any device callback; no successful transaction and no partial write',
                 ready_or_complete=False,clock_switch=False,conversion=False,sampling=False,irq=False,pcie=False,clock=False,reset=False,
                 dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
 
+
+def adc_clkctl(cp):
+    """r103: two independent ADC CLKCTL pages; bank0/bank1 state is never shared, bank2 rejected."""
+    bank0 = adc_clkctl_bank(cp, 0, 0)
+    def put_abs(address, value):
+        cp.qtest('writew %#x %#x' % (address, value))
+    def half_abs(address):
+        reply = cp.qtest('readw %#x' % address)
+        value = int(reply[0], 16) if len(reply) == 1 and re.fullmatch(r'0x[0-9a-fA-F]{1,16}', reply[0] or '') else None
+        need(value is not None and value <= 0xffff, 'Malformed bank-isolation readw response: ' + repr(reply))
+        return value
+    # bank0 marker is written before bank1's sequence, but bank1's candidate reset reads must stay zero.
+    put_abs(0xf1040048, 0x1234)
+    need(half_abs(0xf1040048) == 0x1234, 'bank0 marker write/read differs')
+    bank1 = adc_clkctl_bank(cp, 1, 0x1000)
+    put_abs(0xf1041048, 0x5678)
+    need(half_abs(0xf1041048) == 0x5678, 'bank1 marker write/read differs')
+    after = half_abs(0xf1040048)
+    need(after == 0x1234, 'bank1 qtest changed bank0 state')
+    need(cp.read(0xf1042048) == 0, 'bank2 unexpectedly mapped')
+    return dict(**bank0, bank1=bank1,
+                isolation=dict(bank0_marker='0x1234', bank1_marker='0x5678', bank0_after='0x1234',
+                               bank0_unchanged=True, independent_state=True, bank2_rejected=True,
+                               log_decomposition='254 per page + 5 isolation accesses = 513'))
 
 
 def pl330(cp):
@@ -3243,7 +3812,7 @@ def record_check(result,name,operation):
 
 
 def run(binary,output,only=None):
-    need(only in (None,'scu_i2c','htp','peer_low_alias','f493_config','gpio1_func','srst_misc_clr','adc_clkctl'),'Unknown component selection')
+    need(only in (None,'scu_i2c','htp','peer_low_alias','f493_config','f493_counter','gpio1_func','srst_misc_clr','adc_clkctl','f55a_word','p2s_config'),'Unknown component selection')
     output=Path(output).absolute();binary=Path(binary).resolve(strict=True)
     need(not str(output).startswith('/tmp/') and not output.exists(),'Use a new project output directory')
     output.mkdir(mode=0o700);pair=output/'pair';devices=output/'devices';devices.mkdir(mode=0o700)
@@ -3258,7 +3827,8 @@ def run(binary,output,only=None):
     try:
         result['admission']=link['prepare'](pair,binary)
         os.chdir(pair)
-        ap=endpoint(binary,pair,devices,'ap',p1_spi_component=(only is None));cp=endpoint(binary,pair,devices,'cp')
+        ap=endpoint(binary,pair,devices,'ap',p1_spi_component=(only is None))
+        cp=endpoint(binary,pair,devices,'cp',p2s_config=(only=='p2s_config'))
         # Explicit diagnostic secure bus master reaches only real IGROUPR.
         # GIC security stays enabled; no pending register is exposed here.
         group_words=result['secure_gic_group_words']=[]
@@ -3272,12 +3842,15 @@ def run(binary,output,only=None):
         result['secure_gic_setup']=dict(profile='virtual-native-component-gic-groups-v1',register_bytes=64,
             nonsecure_group_view=nonsecure,all_words_match=all(row['written']==row['readback'] for row in group_words),
             pending_or_irq_synthesized=False,group1_is_component_test_prerequisite=True)
+        if only=='p2s_config':
+            result['executed_checks'].append(only)
+            record_check(result,only,lambda:p2s_config(cp,result))
         for name,operation in (('gpio',lambda:gpio(ap,cp)),('keyboard',lambda:keyboard(cp)),
                                ('p1_spi_component',lambda:p1_spi_component(ap,cp)),('scu_i2c',lambda:scu_i2c(cp)),
-                               ('htp',lambda:htp_reg5d4_transactions(cp)),('f493_config',lambda:f493_config(cp)),('gpio1_func',lambda:gpio1_func(cp)),('srst_misc_clr',lambda:srst_misc_clr(cp)),('adc_clkctl',lambda:adc_clkctl(cp)),
+                               ('htp',lambda:htp_reg5d4_transactions(cp)),('f493_config',lambda:f493_config(cp)),('f493_counter',lambda:f493_counter(cp)),('gpio1_func',lambda:gpio1_func(cp)),('srst_misc_clr',lambda:srst_misc_clr(cp)),('adc_clkctl',lambda:adc_clkctl(cp)),
                                ('tpu_watchdog',lambda:tpu_watchdog(cp)),('dma',lambda:dma(ap,cp)),
                                ('pl080',lambda:pl080(cp)),('pl330',lambda:pl330(cp)),('peer_low_alias',lambda:peer_low_alias(ap,cp)),('uart',lambda:uart(cp,devices)),
-                               ('keyboard_reset',lambda:keyboard_reset(cp))):
+                               ('f55a_word',lambda:f55a_word(cp,result)),('keyboard_reset',lambda:keyboard_reset(cp))):
             if only is None or name==only:
                 result['executed_checks'].append(name)
                 record_check(result,name,operation)
@@ -3310,7 +3883,7 @@ def run(binary,output,only=None):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--binary',required=True,type=Path);parser.add_argument('--output',required=True,type=Path)
-    parser.add_argument('--only',choices=('scu_i2c','htp','peer_low_alias','f493_config','gpio1_func','srst_misc_clr','adc_clkctl'),help='Run only the specified component group; not full-batch acceptance')
+    parser.add_argument('--only',choices=('scu_i2c','htp','peer_low_alias','f493_config','f493_counter','gpio1_func','srst_misc_clr','adc_clkctl','f55a_word','p2s_config'),help='Run only the specified component group; not full-batch acceptance')
     args=parser.parse_args();result=run(args.binary,args.output,args.only)
     print(json.dumps(dict(verified=result['verified'],selected_checks_verified=result['selected_checks_verified'],output=str(args.output),error=result.get('error'))))
     raise SystemExit(0 if result['selected_checks_verified'] else 1)

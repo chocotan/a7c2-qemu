@@ -48,7 +48,7 @@ def test_joint_ee_controls_sanitized_matrix(sanitized_binary):
     cases = [(index, case) for index in range(3) for case in COMMON_CASES]
     cases += [(index, case) for index in (0, 2) for case in REPLY_CASES]
     cases += [(0, case) for case in ("sequence", "sequence-inline", "sequence-thread")]
-    cases += [(1, "order"), (2, "order"), (2, "order-after409d"), (1, "oneway-minimal-io"), (1, "parameter-errors")]
+    cases += [(1, "order"), (2, "order"), (2, "order-after409d"), (1, "oneway-minimal-io"), (1, "parameter-errors"), (0, "parameter-409d-stores"), (0, "parameter-4000-stores")]
     with ThreadPoolExecutor(max_workers=6) as pool:
         runs = [pool.submit(run_case, sanitized_binary, index, case) for index, case in cases]
         failures = []
@@ -58,4 +58,4 @@ def test_joint_ee_controls_sanitized_matrix(sanitized_binary):
             except (AssertionError, subprocess.TimeoutExpired) as error:
                 failures.append(str(error))
     assert not failures, "\n\n".join(failures)
-    print(f"{len(cases)} C sanitizer scenarios passed jointly for409d/4072/3012;3003 unhandled")
+    print(f"{len(cases)} C sanitizer scenarios passed jointly for409d/4072/3012 plus observed4000 stores;3003 unhandled")

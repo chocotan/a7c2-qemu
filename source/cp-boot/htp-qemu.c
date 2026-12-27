@@ -11,7 +11,7 @@
 /* r69: exact transaction total of the htp qtest (1724 + 51 from the r69 block: VFC and
  * strobe candidate replay 32, generic field RMW 6, rejected writes 10, final reads 3).
  * The r69 runner derives the delta and proves cp_htp_lines == followed == this cap. */
-#define CP_HTP_LOG_CAP 1838u /* r80: r79's 1799 + 39 selector-103/104 qtest transactions */
+#define CP_HTP_LOG_CAP (1970u + 46u * CP_HTP_SELECTOR_COUNT + 10u) /* 5+26+5+2*5 per row, 2*5 old */
 OBJECT_DECLARE_SIMPLE_TYPE(CpHtpState, CP_HTP)
 struct CpHtpState {
     SysBusDevice parent_obj;
@@ -1181,11 +1181,14 @@ static void htp_realize(DeviceState *dev, Error **errp)
  * log: every access is forwarded to the main device's core dispatch, so the shared
  * register state and the CP_HTP log counter exist exactly once. */
 #define TYPE_CP_HTP_EXT "a7c2-cp-htp-ext"
-#define CP_HTP_EXT_SLOTS 8u
+#define CP_HTP_EXT_LEGACY 14u
+#define CP_HTP_EXT_SLOTS (CP_HTP_EXT_LEGACY + 4u * CP_HTP_SELECTOR_COUNT)
+_Static_assert(CP_HTP_EXT_SLOTS <= QDEV_MAX_MMIO, "HTP companion MMIO limit");
 OBJECT_DECLARE_SIMPLE_TYPE(CpHtpExtState, CP_HTP_EXT)
 struct CpHtpExtSlot {
     CpHtpExtState *ext;
-    hwaddr core_offset;
+    /* Core offset relative to CP_HTP_WINDOW_BASE, or the absolute address of a word below that base (r104). */
+    hwaddr dispatch;
 };
 struct CpHtpExtState {
     SysBusDevice parent_obj;
@@ -1193,7 +1196,7 @@ struct CpHtpExtState {
     struct CpHtpExtSlot slot[CP_HTP_EXT_SLOTS];
     MemoryRegion regs[CP_HTP_EXT_SLOTS];
 };
-static const struct { hwaddr core_offset; hwaddr size; } htp_ext_windows[CP_HTP_EXT_SLOTS] = {
+static const struct { hwaddr dispatch; hwaddr size; } htp_ext_windows[] = {
     { CP_HTP_VFC_CONTROL_OFFSET, CP_HTP_VFC_WINDOW_SIZE },
     /* r79: opaque selector-102 words (#662/#663), one 4-byte window each; the main device keeps its 32 regions. */
     { CP_HTP_WORD_0610_OFFSET, CP_HTP_WORD_0610_WINDOW_SIZE },
@@ -1203,18 +1206,35 @@ static const struct { hwaddr core_offset; hwaddr size; } htp_ext_windows[CP_HTP_
     { CP_HTP_WORD_0630_OFFSET, CP_HTP_WORD_0630_WINDOW_SIZE },
     { CP_HTP_WORD_0E20_OFFSET, CP_HTP_WORD_0E20_WINDOW_SIZE },
     { CP_HTP_WORD_0E30_OFFSET, CP_HTP_WORD_0E30_WINDOW_SIZE },
+    /* r104: selector-118 opaque words. 0xf54004f4 is 0xcc below CP_HTP_WINDOW_BASE, so its slot dispatches the
+     * absolute address itself: no unsigned core offset is computed and no window is extended. */
+    { CP_HTP_WORD_04F4_ADDRESS, CP_HTP_WORD_04F4_WINDOW_SIZE },
+    { CP_HTP_WORD_0CF4_OFFSET, CP_HTP_WORD_0CF4_WINDOW_SIZE },
+    /* r107: selector-1 opaque words at 0xf5400e00 and 0xf5400600; positive core offsets, no absolute-address special case. */
+    { CP_HTP_WORD_0E00_OFFSET, CP_HTP_WORD_0E00_WINDOW_SIZE },
+    { CP_HTP_WORD_0600_OFFSET, CP_HTP_WORD_0600_WINDOW_SIZE },
+    { CP_HTP_WORD_04F8_ADDRESS, CP_HTP_WORD_04F8_WINDOW_SIZE },
+    { CP_HTP_WORD_0CF0_OFFSET, CP_HTP_WORD_0CF0_WINDOW_SIZE },
+    { CP_HTP_WORD_04F0_ADDRESS, CP_HTP_WORD_04F0_WINDOW_SIZE },
+    /* Zero dispatch denotes a reject-only prefix, never a backing word. */
+#define SELECTOR(i) { CP_HTP_SELECTOR_LOW(i), 12 }, { CP_HTP_SELECTOR_HIGH(i), 8 }, \
+                    { 0, 4 }, { 0, 7 }
+    SELECTOR(1), SELECTOR(2), SELECTOR(3), SELECTOR(4),
+#undef SELECTOR
 };
+_Static_assert(ARRAY_SIZE(htp_ext_windows) == CP_HTP_EXT_LEGACY + 4u * 4u,
+               "unexpected HTP companion table layout");
 static MemTxResult htp_ext_mmio_read(void *opaque, hwaddr offset, uint64_t *value,
                                      unsigned size, MemTxAttrs attrs)
 {
     struct CpHtpExtSlot *slot = opaque;
-    return htp_mmio_read(slot->ext->htp, offset + slot->core_offset, value, size, attrs);
+    return htp_mmio_read(slot->ext->htp, offset + slot->dispatch, value, size, attrs);
 }
 static MemTxResult htp_ext_mmio_write(void *opaque, hwaddr offset, uint64_t value,
                                       unsigned size, MemTxAttrs attrs)
 {
     struct CpHtpExtSlot *slot = opaque;
-    return htp_mmio_write(slot->ext->htp, offset + slot->core_offset, value, size, attrs);
+    return htp_mmio_write(slot->ext->htp, offset + slot->dispatch, value, size, attrs);
 }
 static const MemoryRegionOps htp_ext_ops = {
     .read_with_attrs = htp_ext_mmio_read,
@@ -1223,6 +1243,27 @@ static const MemoryRegionOps htp_ext_ops = {
     .valid = { .min_access_size = 4, .max_access_size = 4, .unaligned = false, .accepts = htp_accepts },
     .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
 };
+/* Keep intact requests up to 8 bytes unsplit until htp_accepts checks aligned W32/R32. */
+static const MemoryRegionOps htp_selector_ops = {
+    .read_with_attrs = htp_ext_mmio_read,
+    .write_with_attrs = htp_ext_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 4, .max_access_size = 8, .unaligned = true, .accepts = htp_accepts },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = true },
+};
+
+static bool htp_prefix_reject(void *opaque, hwaddr off, unsigned size,
+                              bool write, MemTxAttrs attrs)
+{
+    return false;
+}
+
+static const MemoryRegionOps htp_prefix_ops = {
+    .endianness = DEVICE_NATIVE_ENDIAN,
+    .valid = { .max_access_size = 8, .unaligned = true, .accepts = htp_prefix_reject },
+    .impl = { .max_access_size = 8, .unaligned = true },
+};
+
 static void htp_ext_instance_init(Object *obj)
 {
     CpHtpExtState *s = CP_HTP_EXT(obj);
@@ -1238,10 +1279,15 @@ static void htp_ext_realize(DeviceState *dev, Error **errp)
         error_setg(errp, "%s requires the htp link", TYPE_CP_HTP_EXT);
         return;
     }
-    for (i = 0; i < CP_HTP_EXT_SLOTS && htp_ext_windows[i].size != 0; i++) {
+    for (i = 0; i < CP_HTP_EXT_SLOTS; i++) {
+        const MemoryRegionOps *ops = &htp_ext_ops;
+
+        if (i >= CP_HTP_EXT_LEGACY) {
+            ops = htp_ext_windows[i].dispatch ? &htp_selector_ops : &htp_prefix_ops;
+        }
         s->slot[i].ext = s;
-        s->slot[i].core_offset = htp_ext_windows[i].core_offset;
-        memory_region_init_io(&s->regs[i], OBJECT(s), &htp_ext_ops, &s->slot[i],
+        s->slot[i].dispatch = htp_ext_windows[i].dispatch;
+        memory_region_init_io(&s->regs[i], OBJECT(s), ops, &s->slot[i],
                               TYPE_CP_HTP_EXT, htp_ext_windows[i].size);
         sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs[i]);
     }

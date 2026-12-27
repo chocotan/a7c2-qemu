@@ -16,8 +16,12 @@
 #define F493_CONFIG_BANK1_F8_ADDRESS 0xf48400f8u
 #define F493_CONFIG_BANK2_100_ADDRESS 0xf4850100u
 #define F493_CONFIG_BANK2_F8_ADDRESS 0xf48500f8u
+/* r106: bank0 B-channel7 high/low words, independent exact 4-byte last-write windows.
+ * 0x12647a (counter+delta) and the static successor 0x10 are only candidates; no timer/compare or IRQ semantics. */
+#define F493_CONFIG_BCH7_HIGH_ADDRESS 0xf483014cu
+#define F493_CONFIG_BCH7_LOW_ADDRESS 0xf4830148u
 #define F493_CONFIG_WINDOW_SIZE 0x4u
-#define F493_CONFIG_WORD_COUNT 9u
+#define F493_CONFIG_WORD_COUNT 11u
 #define F493_CONFIG_LOG_CAP 192u
 
 enum f493_config_word {
@@ -30,6 +34,8 @@ enum f493_config_word {
     F493_CONFIG_WORD_BANK1_F8 = 6,
     F493_CONFIG_WORD_BANK2_100 = 7,
     F493_CONFIG_WORD_BANK2_F8 = 8,
+    F493_CONFIG_WORD_BCH7_HIGH = 9,
+    F493_CONFIG_WORD_BCH7_LOW = 10,
 };
 
 enum f493_config_result {
@@ -49,6 +55,9 @@ struct f493_config {
     uint32_t bank1_f8_last_write;
     uint32_t bank2_100_last_write;
     uint32_t bank2_f8_last_write;
+    /* r106: independent opaque last-write storage; never timer/compare/IRQ state. */
+    uint32_t bch7_high_last_write;
+    uint32_t bch7_low_last_write;
 };
 
 int f493_config_init(struct f493_config *s);
@@ -59,7 +68,8 @@ int f493_config_write_word(struct f493_config *s, unsigned word, uint32_t offset
 int f493_config_read(const struct f493_config *s, uint32_t offset, uint32_t *out);
 int f493_config_write(struct f493_config *s, uint32_t offset, uint32_t value);
 
-/* QEMU adapter: nine independent exact aligned 4-byte windows, including bank0/bank1/bank2.
- * Full-width last-write storage only: no read-back comparison, DSB, ACK, IRQ, clock,
- * reset or DmmCfg side effect. Sub-word/unaligned/out-of-window accesses are rejected. */
+/* QEMU adapter: eleven independent exact aligned 4-byte windows, including bank0/bank1/bank2 and
+ * the r106 B-channel7 high/low words. Full-width last-write storage only: no read-back comparison, DSB,
+ * ACK, timer, compare, IRQ, clock, reset or DmmCfg side effect. Sub-word/unaligned/out-of-window accesses
+ * are rejected. */
 #endif

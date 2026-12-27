@@ -134,11 +134,34 @@ int main(void)
         CHECK(f493_config_write(&s, offset, offset) == F493_CONFIG_ERR_ACCESS);
     }
     CHECK(f493_config_read(&s, 0, &value) == F493_CONFIG_OK && value == 0xdeadbeefu);
+    /* r106: independent bank0 B-channel7 high/low opaque words. */
+    CHECK(F493_CONFIG_BCH7_HIGH_ADDRESS == 0xf483014cu);
+    CHECK(F493_CONFIG_BCH7_LOW_ADDRESS == 0xf4830148u);
+    CHECK(F493_CONFIG_WORD_BCH7_HIGH == 9u && F493_CONFIG_WORD_BCH7_LOW == 10u);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BCH7_HIGH, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BCH7_HIGH, 0, 0x12647a) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BCH7_HIGH, 0, &value) == F493_CONFIG_OK && value == 0x12647a);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BCH7_LOW, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BCH7_LOW, 0, 0x10) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BCH7_LOW, 0, &value) == F493_CONFIG_OK && value == 0x10);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BCH7_HIGH, 0, &value) == F493_CONFIG_OK && value == 0x12647a);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BCH7_HIGH, 0, 0xdeadbeef) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BCH7_LOW, 0, &value) == F493_CONFIG_OK && value == 0x10);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BCH7_LOW, 0, 0xaaaaaaaa) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BCH7_HIGH, 0, &value) == F493_CONFIG_OK && value == 0xdeadbeef);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BCH7_LOW, 0, &value) == F493_CONFIG_OK && value == 0xaaaaaaaa);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BCH7_HIGH, 0, 0) == F493_CONFIG_OK);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BCH7_LOW, 0, 0) == F493_CONFIG_OK);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BCH7_HIGH, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BCH7_LOW, 0, &value) == F493_CONFIG_OK && value == 0u);
+    CHECK(f493_config_read_word(&s, F493_CONFIG_WORD_BCH7_HIGH, 1, &value) == F493_CONFIG_ERR_ACCESS);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BCH7_LOW, 1, 0) == F493_CONFIG_ERR_ACCESS);
     CHECK(f493_config_init(&s) == F493_CONFIG_OK);
     CHECK(s.ec_last_write == 0u && s.e4_last_write == 0u && s.e8_last_write == 0u &&
           s.bank0_100_last_write == 0u && s.bank0_f8_last_write == 0u &&
           s.bank1_100_last_write == 0u && s.bank1_f8_last_write == 0u &&
-          s.bank2_100_last_write == 0u && s.bank2_f8_last_write == 0u);
+          s.bank2_100_last_write == 0u && s.bank2_f8_last_write == 0u &&
+          s.bch7_high_last_write == 0u && s.bch7_low_last_write == 0u);
     if (failures) {
         fprintf(stderr, "F493 core: %u/%u CHECKS FAILED\n", failures, checks);
         return 1;

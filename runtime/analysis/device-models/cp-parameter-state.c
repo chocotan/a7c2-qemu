@@ -7,6 +7,8 @@
 #define STATE_MAGIC UINT32_C(0x43503436)
 #ifdef CP_PARAMETER_STATE_TEST
 int cp_parameter_state_ee_oneway_test_mismatch;
+int cp_parameter_state_ee_settings_test_mismatch;
+int cp_parameter_state_movie_format_test_mismatch;
 #endif
 
 /* BEGIN GENERATED SOURCE TABLE: report/cp-parameter-state/generate.py */
@@ -776,6 +778,94 @@ int cp_parameter_state_consume_ee_oneway(struct cp_parameter_state *s,
     int rc = cp_parameter_state_read(&next, CP_PARAMETER_EE_ONEWAY_OFFSET, readback.fields, 2);
     if (rc) return rc;
     if (memcmp(readback.fields, p + 8, 2)) return -EIO;
+    memcpy(s, &next, sizeof(*s));
+    *out = readback;
+    return 0;
+}
+
+int cp_parameter_state_consume_ee_settings(struct cp_parameter_state *s,
+    uint32_t metadata_source, uint32_t target, const void *input, size_t size,
+    struct cp_parameter_ee_settings_readback *out) {
+    if (!owner_valid(s) || !span_valid(out, sizeof(*out)) ||
+        (uintptr_t)out % _Alignof(struct cp_parameter_ee_settings_readback) ||
+        overlaps(s, sizeof(*s), out, sizeof(*out))) return -EINVAL;
+    if (s->magic != STATE_MAGIC) return -EINVAL;
+    if (s->batch.owner_pid != getpid()) return -ECHILD;
+    if (!s->batch.enabled) return -EACCES;
+    if (metadata_source != CP_PARAMETER_BATCH_SOURCE || target != CP_PARAMETER_BATCH_TARGET) return -EPERM;
+    if (!span_valid(input, size) || overlaps(s, sizeof(*s), input, size) ||
+        overlaps(out, sizeof(*out), input, size)) return -EINVAL;
+    if (size != CP_PARAMETER_EE_SETTINGS_BYTES) return -EMSGSIZE;
+    const unsigned char *p = input;
+    if (p[0] != 5 || p[2] != 0x9d || p[3] != 0x40 || p[7] != 0x80) return -EPROTO;
+    uint32_t caller = p[4] | (uint32_t)p[5] << 8 | (uint32_t)p[6] << 16 | (uint32_t)p[7] << 24;
+    struct cp_parameter_state next = *s;
+    for (size_t i = 0; i < 4; i++) {
+        for (size_t j = 0; j < 4; j++) {
+            size_t offset = CP_PARAMETER_EE_SETTINGS_OFFSET + 4u * i + j;
+            next.bytes[offset] = j ? 0 : p[8 + i];
+            next.known_mask[offset / 8u] |= (unsigned char)(1u << (offset % 8u));
+        }
+    }
+#ifdef CP_PARAMETER_STATE_TEST
+    if (cp_parameter_state_ee_settings_test_mismatch) next.bytes[CP_PARAMETER_EE_SETTINGS_OFFSET] ^= 0xff;
+#endif
+    struct cp_parameter_ee_settings_readback readback = {
+        .metadata_source = metadata_source, .target = target, .caller = caller,
+        .known_mask = CP_PARAMETER_EE_SETTINGS_KNOWN_MASK, .config_consumed = 1,
+    };
+    memcpy(readback.wire, p, size);
+    int rc = cp_parameter_state_read(&next, CP_PARAMETER_EE_SETTINGS_OFFSET, readback.fields, 16);
+    if (rc) return rc;
+    const unsigned char expected[16] = {p[8], 0, 0, 0, p[9], 0, 0, 0, p[10], 0, 0, 0, p[11], 0, 0, 0};
+    if (memcmp(readback.fields, expected, sizeof expected)) return -EIO;
+    memcpy(s, &next, sizeof(*s));
+    *out = readback;
+    return 0;
+}
+
+int cp_parameter_state_consume_movie_format_observed(struct cp_parameter_state *s,
+    uint32_t metadata_source, uint32_t target, const void *input, size_t size,
+    struct cp_parameter_movie_format_readback *out) {
+    static const size_t offsets[5] = {0x28, 0x2c, 0x34, 0x5c, 0x60};
+    static const unsigned char observed[12] = {5, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0};
+    if (!owner_valid(s) || !span_valid(out, sizeof(*out)) ||
+        (uintptr_t)out % _Alignof(struct cp_parameter_movie_format_readback) ||
+        overlaps(s, sizeof(*s), out, sizeof(*out))) return -EINVAL;
+    if (s->magic != STATE_MAGIC) return -EINVAL;
+    if (s->batch.owner_pid != getpid()) return -ECHILD;
+    if (!s->batch.enabled) return -EACCES;
+    if (metadata_source != CP_PARAMETER_BATCH_SOURCE || target != CP_PARAMETER_BATCH_TARGET) return -EPERM;
+    if (!span_valid(input, size) || overlaps(s, sizeof(*s), input, size) ||
+        overlaps(out, sizeof(*out), input, size)) return -EINVAL;
+    if (size != CP_PARAMETER_MOVIE_FORMAT_BYTES) return -EMSGSIZE;
+    const unsigned char *p = input;
+    if (p[0] != 5 || p[2] != 0 || p[3] != 0x40 || p[7] != 0x80) return -EPROTO;
+    if (memcmp(p + 8, observed, sizeof observed)) return -ENOTSUP;
+    uint32_t caller = p[4] | (uint32_t)p[5] << 8 | (uint32_t)p[6] << 16 | (uint32_t)p[7] << 24;
+    /* 3543bc..35442c: observed dword12=0 preserves P+30; P+178 has another source. */
+    const uint32_t values[5] = {p[8], p[10] != 0, 0, p[17], p[18]};
+    unsigned char expected[20];
+    struct cp_parameter_state next = *s;
+    for (size_t i = 0; i < 5; i++) for (size_t j = 0; j < 4; j++) {
+        size_t offset = offsets[i] + j;
+        expected[4 * i + j] = (unsigned char)(values[i] >> (8 * j));
+        next.bytes[offset] = expected[4 * i + j];
+        next.known_mask[offset / 8u] |= (unsigned char)(1u << (offset % 8u));
+    }
+#ifdef CP_PARAMETER_STATE_TEST
+    if (cp_parameter_state_movie_format_test_mismatch) next.bytes[offsets[0]] ^= 0xff;
+#endif
+    struct cp_parameter_movie_format_readback readback = {
+        .metadata_source = metadata_source, .target = target, .caller = caller,
+        .known_mask = CP_PARAMETER_MOVIE_FORMAT_KNOWN_MASK, .config_consumed = 1,
+    };
+    memcpy(readback.wire, p, size);
+    for (size_t i = 0; i < 5; i++) {
+        int rc = cp_parameter_state_read(&next, offsets[i], readback.fields + 4 * i, 4);
+        if (rc) return rc;
+    }
+    if (memcmp(readback.fields, expected, sizeof expected)) return -EIO;
     memcpy(s, &next, sizeof(*s));
     *out = readback;
     return 0;

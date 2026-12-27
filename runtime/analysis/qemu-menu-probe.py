@@ -47,6 +47,52 @@ def diagnostic_done(console, marker):
     clean = re.sub(rb'\[\s*\d+\.\d+\] (?:UDIF:|\[K\])[^\n]*\n', b'', clean)
     return b'\n' + marker.encode() + b'\n' in clean
 
+def native_settle_watch(proc, sock, resources, owner, owner_sha):
+    """The sandbox child and the bound QMP peer are different processes."""
+    import select
+    try:
+        from fsck_recovery import verify_identity
+        peer = owner['qmp_peer']
+        creds = struct.unpack('3i', sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i')))
+        if (owner['ready'] is not True or owner['owner_pid'] != os.getpid() or
+                owner['claim_sha256'] != native_claim_sha or
+                creds != (peer['pid'], peer['uid'], peer['gid']) or
+                creds != (owner['qemu_pid'], owner['qemu_uid'], owner['qemu_gid'])):
+            return None
+        pidfd = os.pidfd_open(owner['qemu_pid'], 0)
+        resources.callback(os.close, pidfd)
+        verify_identity(pidfd, dict(pid=owner['qemu_pid'], start_ticks=int(owner['qemu_start_ticks']),
+                                    boot_id=owner['host_boot_id']))
+        qmp_fd = sock.fileno()
+        endpoint = os.fstat(qmp_fd)
+        poller = select.poll()
+        poller.register(pidfd, select.POLLIN)
+        poller.register(qmp_fd, select.POLLHUP)
+        if poller.poll(0):  # Never arm against an already terminal or invalid peer.
+            return None
+    except (AttributeError, ImportError, IndexError, KeyError, OSError, TypeError, ValueError, struct.error):
+        return None
+
+    def exited():
+        try:
+            if proc.poll() is None:
+                return False
+            events = dict(poller.poll(0))
+            if (events.get(pidfd) not in (select.POLLIN, select.POLLIN | select.POLLHUP) or
+                    events.get(qmp_fd) != select.POLLHUP or sock.fileno() != qmp_fd or
+                    not os.path.samestat(endpoint, os.fstat(qmp_fd))):
+                return False
+            if native_api['read_ap_admission_claim'](native_pair) != (native_claim, native_claim_sha):
+                return False
+            with native_api['_directory'](out) as fd:
+                return (native_api['_root'](os.fstat(fd)) == owner['run_root_identity'] and
+                        native_api['_read_json'](fd, 'native-ap-vm.json', private=True) == (owner, owner_sha))
+        except (KeyError, OSError, RecursionError, ValueError):
+            return False
+
+    return exited
+
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--load-ipc", action="store_true", help="load original IPC kernel modules")
 parser.add_argument("--bootin", action="store_true", help="use the normal boot manager")
@@ -1029,6 +1075,7 @@ for path in [Path(command[-1]), base / 'qemu-menu-probe.py', base / 'backup_prof
              base / 'gui-model-store.c',base / 'gui-model-store.h',
              base / 'gui_model_capture.py',base / 'menu_live.py',base / 'media_state_readback.py',
              base / 'single_ap_sockets.py',base / 'diagnostic_fs_socket_roots.py',
+             *((base / 'fsck_recovery.py',) if native_pair is not None and live_fd is None and not args.observe else ()),
              base.parent.parent / 'report/camera-input-coverage/input_bindings.py',
              base / 'wifi_toggle.py',base / 'ethernet_peer.py',base / 'menu_control.py',base / 'usb_network.py',
              base / 'ee_entry_snapshot.py', base / 'capture_gate_readback.py',
@@ -1401,12 +1448,15 @@ with (out / "console.log").open("a" if live_fd else "w") as console, \
                     return qmp_unlocked(name,arguments)
 
                 qmp("qmp_capabilities")
+                native_settle_exited = None
                 if native_pair is not None:
                     peer_pid,peer_uid,peer_gid=struct.unpack('3i',sock.getsockopt(
                         socket.SOL_SOCKET,socket.SO_PEERCRED,struct.calcsize('3i')))
-                    native_vm_owner,_=native_api['bind_ap_vm_owner'](
+                    native_vm_owner, owner_sha = native_api['bind_ap_vm_owner'](
                         native_pair,out,native_binary,native_admission,native_claim,native_claim_sha,
                         peer_pid,peer_uid,peer_gid,native_control_fd)
+                    if native_vm_owner is not None and live_fd is None and not args.observe:
+                        native_settle_exited = native_settle_watch(proc, sock, qmp_resources, native_vm_owner, owner_sha)
                     print('NATIVE_AP_QMP_PEER_BOUND',peer_pid,flush=True)
                 if functional_camera is not None:
                     functional_camera.start(proc)
@@ -2098,6 +2148,8 @@ with (out / "console.log").open("a" if live_fd else "w") as console, \
                         raise RuntimeError('Original date clock initialization failed; application not started')
                     if b'Exception>' in (out / "console.log").read_bytes():
                         crashed_during_settle = True
+                        break
+                    if native_settle_exited is not None and native_settle_exited():
                         break
                     if time.monotonic() >= next_screen_dump and screen_dumps < 10:
                         qmp('pmemsave', {'val': 0x43a7b4100, 'size': 640 * 480 * 2,

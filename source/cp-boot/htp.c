@@ -160,10 +160,60 @@ static uint32_t cp_htp_mtg_special_mask(unsigned group, unsigned word)
     return masks[group][word];
 }
 
+static bool cp_htp_selector_lookup(uint32_t key, unsigned *row, unsigned *column)
+{
+    if (key & 3u) {
+        return false;
+    }
+    for (unsigned i = 1; i <= CP_HTP_SELECTOR_COUNT; i++) {
+        uint32_t lo = CP_HTP_SELECTOR_LOW(i);  /* absolute */
+        uint32_t hi = CP_HTP_SELECTOR_HIGH(i); /* core offset */
+
+        if (key >= lo && key < lo + 12u) {
+            *column = (key - lo) / 4u;
+        } else if (key >= hi && key < hi + 8u) {
+            *column = 3u + (key - hi) / 4u;
+        } else {
+            continue;
+        }
+        *row = i - 1u;
+        return true;
+    }
+    return false;
+}
+
 int cp_htp_read(const struct cp_htp *s, uint32_t offset, uint32_t *out)
 {
+    unsigned row, column;
+
     if (s == NULL || out == NULL) {
         return CP_HTP_ERR_ACCESS;
+    }
+    if (cp_htp_selector_lookup(offset, &row, &column)) {
+        *out = s->selector[row][column];
+        return CP_HTP_OK;
+    }
+    /* r104: selector-118 opaque words. 0xf54004f4 lies below CP_HTP_WINDOW_BASE and is dispatched by its
+     * absolute address, before every window-relative lookup (an unsigned core offset would underflow). */
+    if (offset == CP_HTP_WORD_04F4_ADDRESS) {
+        *out = s->word_04f4;
+        return CP_HTP_OK;
+    }
+    if (offset == CP_HTP_WORD_0CF4_OFFSET) {
+        *out = s->word_0cf4;
+        return CP_HTP_OK;
+    }
+    if (offset == CP_HTP_WORD_04F8_ADDRESS) {
+        *out = s->word_04f8;
+        return CP_HTP_OK;
+    }
+    if (offset == CP_HTP_WORD_0CF0_OFFSET) {
+        *out = s->word_0cf0;
+        return CP_HTP_OK;
+    }
+    if (offset == CP_HTP_WORD_04F0_ADDRESS) {
+        *out = s->word_04f0;
+        return CP_HTP_OK;
     }
     if (offset == CP_HTP_REG5D0_OFFSET) {
         if (!s->reg5d0_initialized) {
@@ -450,6 +500,15 @@ int cp_htp_read(const struct cp_htp *s, uint32_t offset, uint32_t *out)
         *out = s->word_0e30;
         return CP_HTP_OK;
     }
+    /* r107: selector-1 opaque full-width storage at 0xf5400e00/0xf5400600. */
+    if (offset == CP_HTP_WORD_0E00_OFFSET) {
+        *out = s->word_0e00;
+        return CP_HTP_OK;
+    }
+    if (offset == CP_HTP_WORD_0600_OFFSET) {
+        *out = s->word_0600;
+        return CP_HTP_OK;
+    }
     if (offset == CP_HTP_STROBE0000_OFFSET) {
         *out = s->strobe0000;
         return CP_HTP_OK;
@@ -459,8 +518,35 @@ int cp_htp_read(const struct cp_htp *s, uint32_t offset, uint32_t *out)
 
 int cp_htp_write(struct cp_htp *s, uint32_t offset, uint32_t value)
 {
+    unsigned row, column;
+
     if (s == NULL) {
         return CP_HTP_ERR_ACCESS;
+    }
+    if (cp_htp_selector_lookup(offset, &row, &column)) {
+        s->selector[row][column] = value;
+        return CP_HTP_OK;
+    }
+    /* r104: opaque full-width storage; 0xf54004f4 by absolute address, 0xf5400cf4 by core offset. */
+    if (offset == CP_HTP_WORD_04F4_ADDRESS) {
+        s->word_04f4 = value;
+        return CP_HTP_OK;
+    }
+    if (offset == CP_HTP_WORD_0CF4_OFFSET) {
+        s->word_0cf4 = value;
+        return CP_HTP_OK;
+    }
+    if (offset == CP_HTP_WORD_04F8_ADDRESS) {
+        s->word_04f8 = value;
+        return CP_HTP_OK;
+    }
+    if (offset == CP_HTP_WORD_0CF0_OFFSET) {
+        s->word_0cf0 = value;
+        return CP_HTP_OK;
+    }
+    if (offset == CP_HTP_WORD_04F0_ADDRESS) {
+        s->word_04f0 = value;
+        return CP_HTP_OK;
     }
     if (offset == CP_HTP_REG5D0_OFFSET) {
         s->reg5d0 = value;
@@ -864,6 +950,15 @@ int cp_htp_write(struct cp_htp *s, uint32_t offset, uint32_t value)
     }
     if (offset == CP_HTP_WORD_0E30_OFFSET) {
         s->word_0e30 = value;
+        return CP_HTP_OK;
+    }
+    /* r107: selector-1 opaque full-width storage at 0xf5400e00/0xf5400600. */
+    if (offset == CP_HTP_WORD_0E00_OFFSET) {
+        s->word_0e00 = value;
+        return CP_HTP_OK;
+    }
+    if (offset == CP_HTP_WORD_0600_OFFSET) {
+        s->word_0600 = value;
         return CP_HTP_OK;
     }
     if (offset == CP_HTP_STROBE0000_OFFSET) {

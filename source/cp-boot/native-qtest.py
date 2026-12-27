@@ -76,13 +76,17 @@ def strip_environment(inherited):
             if not name.startswith(('MENU_', 'QEMU_', 'SONY_', 'A7C2_'))}
 
 
-def child_environment(side, pair, inherited=None, *, p1_spi_component=False):
+def child_environment(side, pair, inherited=None, *, p1_spi_component=False, p2s_config=False):
+    require(type(p2s_config) is bool and (not p2s_config or side=='cp'),
+            'P2S cold configuration is a CP-only experiment')
     require(type(p1_spi_component) is bool and (not p1_spi_component or side=='ap'),
             'P1 SPI component is an explicit AP-only diagnostic')
     env = strip_environment(os.environ if inherited is None else inherited)
     env.update(LINK['environment'](side, pair))
     if side == 'cp':
         env['QEMU_NATIVE_COMPONENT_GIC_GROUPS'] = 'virtual-native-component-gic-groups-v1'
+    if p2s_config:
+        env['QEMU_CP_HYPOTHESIS_P2S'] = 'cold-empty-irq-config-v1'
     if p1_spi_component:
         env['QEMU_NATIVE_P1_SPI_COMPONENT'] = 'virtual-p1-pl022-component-v1'
     return env
@@ -104,7 +108,7 @@ def child_limits():
 
 
 class NativeEndpoint(Endpoint):
-    def __init__(self, binary, pair, out, side, *, p1_spi_component=False):
+    def __init__(self, binary, pair, out, side, *, p1_spi_component=False, p2s_config=False):
         require(side in ('ap', 'cp'), 'Side must be ap or cp')
         self.side = side
         self.binary, self.pair, self.out = Path(binary), Path(pair), Path(out)
@@ -129,7 +133,7 @@ class NativeEndpoint(Endpoint):
         try:
             self.process = subprocess.Popen(
                 self.command_line, cwd=str(self.pair),
-                env=child_environment(side, self.pair, p1_spi_component=p1_spi_component),
+                env=child_environment(side, self.pair, p1_spi_component=p1_spi_component, p2s_config=p2s_config),
                 stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log,
                 preexec_fn=child_limits, start_new_session=True)
             self.qmp_socket = self.connect(side + '-qmp.sock')

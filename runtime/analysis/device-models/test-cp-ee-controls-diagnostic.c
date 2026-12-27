@@ -307,6 +307,70 @@ int main(int argc,char **argv) {
         assert(view().leases[1].faults && !view().leases[1].requests && !view().leases[1].oneway_consumed);
         destroy(request);goto done;
     }
+    if(!strcmp(test,"parameter-409d-stores")) {
+        assert(index==0);
+        struct cp_parameter_ee_settings_readback out;
+        for(unsigned int i=0;i<16;i++) {
+            parameters.bytes[CP_PARAMETER_EE_SETTINGS_OFFSET+i]=0xa5;
+            parameters.known_mask[(CP_PARAMETER_EE_SETTINGS_OFFSET+i)/8u]&=~(1u<<((CP_PARAMETER_EE_SETTINGS_OFFSET+i)%8u));
+        }
+        const unsigned char expected16[16]={expected[0][8],0,0,0,expected[0][9],0,0,0,
+            expected[0][10],0,0,0,expected[0][11],0,0,0};
+        assert(!cp_parameter_state_consume_ee_settings(&parameters,FULL_IMAGING_AP,NATIVE_CP_EE_CONTROLS_SID,request,12,&out));
+        assert(!memcmp(out.fields,expected16,16) && out.config_consumed && out.known_mask==0xffff);
+        unsigned char fields[16];
+        assert(!cp_parameter_state_read(&parameters,CP_PARAMETER_EE_SETTINGS_OFFSET,fields,16));
+        assert(!memcmp(fields,expected16,16));
+        for(unsigned int i=0;i<16;i++)
+            assert(parameters.known_mask[(CP_PARAMETER_EE_SETTINGS_OFFSET+i)/8u]&(1u<<((CP_PARAMETER_EE_SETTINGS_OFFSET+i)%8u)));
+        destroy(request);
+        make_request(0);struct cp_parameter_state before=parameters;
+        assert(cp_parameter_state_consume_ee_settings(&parameters,FULL_IMAGING_AP,NATIVE_CP_EE_CONTROLS_SID,request,11,&out)==-EMSGSIZE);
+        assert(!memcmp(&before,&parameters,sizeof before));destroy(request);
+        make_request(0);
+        assert(cp_parameter_state_consume_ee_settings(&parameters,0,NATIVE_CP_EE_CONTROLS_SID,request,12,&out)==-EPERM);
+        assert(!memcmp(&before,&parameters,sizeof before));destroy(request);
+        make_request(0);before=parameters;out=(struct cp_parameter_ee_settings_readback){0};
+        cp_parameter_state_ee_settings_test_mismatch=1;
+        assert(cp_parameter_state_consume_ee_settings(&parameters,FULL_IMAGING_AP,NATIVE_CP_EE_CONTROLS_SID,request,12,&out)==-EIO);
+        cp_parameter_state_ee_settings_test_mismatch=0;
+        assert(!memcmp(&before,&parameters,sizeof before) && !out.config_consumed);
+        destroy(request);goto done;
+    }
+    if(!strcmp(test,"parameter-4000-stores")) {
+        assert(index==0);
+        unsigned char movie[20]={5,0,0,0x40,0x28,0,0,0x80,5,1,0,0,0,0,0,0,0,0,1,0};
+        const size_t offsets[5]={0x28,0x2c,0x34,0x5c,0x60};
+        const unsigned char expected20[20]={5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0};
+        for(unsigned int i=0;i<5;i++)for(unsigned int j=0;j<4;j++) {
+            size_t offset=offsets[i]+j;parameters.bytes[offset]=0xa5;
+            parameters.known_mask[offset/8u]&=~(1u<<(offset%8u));
+        }
+        unsigned char preserved[4];memcpy(preserved,parameters.bytes+0x30,4);
+        struct cp_parameter_movie_format_readback out={0};
+        assert(!cp_parameter_state_consume_movie_format_observed(&parameters,FULL_IMAGING_AP,NATIVE_CP_EE_CONTROLS_SID,movie,20,&out));
+        assert(!memcmp(out.fields,expected20,20) && out.config_consumed && out.known_mask==0xfffff && out.caller==0x80000028);
+        for(unsigned int i=0;i<5;i++) {
+            unsigned char fields[4];assert(!cp_parameter_state_read(&parameters,offsets[i],fields,4));
+            assert(!memcmp(fields,expected20+4*i,4));
+            for(unsigned int j=0;j<4;j++) { size_t offset=offsets[i]+j;
+                assert(parameters.known_mask[offset/8u]&(1u<<(offset%8u))); }
+        }
+        assert(!memcmp(preserved,parameters.bytes+0x30,4));
+        struct cp_parameter_state before=parameters;
+        assert(cp_parameter_state_consume_movie_format_observed(&parameters,FULL_IMAGING_AP,NATIVE_CP_EE_CONTROLS_SID,movie,19,&out)==-EMSGSIZE);
+        assert(!memcmp(&before,&parameters,sizeof before));
+        assert(cp_parameter_state_consume_movie_format_observed(&parameters,0,NATIVE_CP_EE_CONTROLS_SID,movie,20,&out)==-EPERM);
+        assert(!memcmp(&before,&parameters,sizeof before));
+        movie[16]=1;
+        assert(cp_parameter_state_consume_movie_format_observed(&parameters,FULL_IMAGING_AP,NATIVE_CP_EE_CONTROLS_SID,movie,20,&out)==-ENOTSUP);
+        assert(!memcmp(&before,&parameters,sizeof before));movie[16]=0;
+        out=(struct cp_parameter_movie_format_readback){0};cp_parameter_state_movie_format_test_mismatch=1;
+        assert(cp_parameter_state_consume_movie_format_observed(&parameters,FULL_IMAGING_AP,NATIVE_CP_EE_CONTROLS_SID,movie,20,&out)==-EIO);
+        cp_parameter_state_movie_format_test_mismatch=0;
+        assert(!memcmp(&before,&parameters,sizeof before) && !out.config_consumed);
+        destroy(request);goto done;
+    }
     if(!strcmp(test,"all-bad-lengths")) {
         for(unsigned int bytes=0;bytes<=CP_EE_CONTROLS_REQUEST_MAX+1;bytes++)if(bytes!=sizes[index]) {
             packet(request)->bytes=bytes;int result=123;
