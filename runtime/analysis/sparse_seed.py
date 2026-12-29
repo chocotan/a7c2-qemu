@@ -1,4 +1,4 @@
-"""Lossless sparse delivery for the product's ordinary 1 GiB virtual SD card.
+"""Lossless sparse delivery of the working virtual SD image.
 
 Only nonzero 4 KiB blocks enter RAM0. The guest reconstructs and hashes the full
 ordinary image before original Fsys consumes it; no host block device is used.
@@ -67,10 +67,9 @@ def _cache_base():
     return cold_dir / '.cache' if cold_dir.is_dir() else None
 
 
-def _try_cache_reuse(source, destination, verify_sha):
-    src = Path(source)
+def _try_cache_reuse(destination, stamp):
     cache_base = _cache_base()
-    if not src.is_file() or cache_base is None:
+    if cache_base is None:
         return None
     cache_dir = cache_base / 'sd-seed-noshacache'
     stamp_path = cache_dir / 'stamp.json'
@@ -78,10 +77,7 @@ def _try_cache_reuse(source, destination, verify_sha):
     if not (stamp_path.is_file() and manifest_path.is_file()):
         return None
     try:
-        st = src.stat()
-        want = {'source': str(src.resolve()), 'size': st.st_size, 'mtime_ns': st.st_mtime_ns,
-                'verify_sha': bool(verify_sha), 'fsinfo_normalization': 1}
-        if json.loads(stamp_path.read_text()) != want:
+        if json.loads(stamp_path.read_text()) != stamp:
             return None
         cached = json.loads(manifest_path.read_text())
     except (OSError, json.JSONDecodeError):
@@ -89,16 +85,14 @@ def _try_cache_reuse(source, destination, verify_sha):
     required = ['identity.txt', 'chunks.txt', 'manifest.json', 'zero.bin'] + [row['file'] for row in cached.get('chunks', [])]
     if not all((cache_dir / name).is_file() for name in required):
         return None
-    destination.mkdir(mode=0o700)
     for name in required:
         shutil.copyfile(cache_dir / name, destination / name)
-    return _apply_manifest_source(destination, cached, str(src.absolute()))
+    return _apply_manifest_source(destination, cached, stamp['source'])
 
 
-def _save_cache(source, destination, manifest, verify_sha):
-    src = Path(source)
+def _save_cache(destination, manifest, stamp):
     cache_base = _cache_base()
-    if not src.is_file() or cache_base is None:
+    if cache_base is None:
         return
     cache_dir = cache_base / 'sd-seed-noshacache'
     tmp_dir = cache_base / f'sd-seed.{os.getpid()}.tmp'
@@ -109,9 +103,6 @@ def _save_cache(source, destination, manifest, verify_sha):
         names = ['identity.txt', 'chunks.txt', 'manifest.json', 'zero.bin'] + [row['file'] for row in manifest.get('chunks', [])]
         for name in names:
             shutil.copyfile(destination / name, tmp_dir / name)
-        st = src.stat()
-        stamp = {'source': str(src.resolve()), 'size': st.st_size, 'mtime_ns': st.st_mtime_ns,
-                 'verify_sha': bool(verify_sha), 'fsinfo_normalization': 1}
         (tmp_dir / 'stamp.json').write_text(json.dumps(stamp, sort_keys=True) + '\n')
         old = cache_base / f'sd-seed.old.{os.getpid()}'
         if cache_dir.exists():
@@ -133,10 +124,7 @@ def build(source, destination, *, source_fd=None, verify_sha=True):
         raise ValueError('Sparse seed requires a fresh ordinary destination')
     if shutil.disk_usage(destination.parent).free < TOTAL + 64 * 1024**3:
         raise ValueError('Sparse seed/export requires 4 GiB plus the 64 GiB reserve')
-    if not verify_sha and source_fd is None:
-        cached = _try_cache_reuse(source, destination, verify_sha)
-        if cached is not None:
-            return cached
+    stamp = None
     destination.mkdir(mode=0o700)
     rows = []
     pending = bytearray()
@@ -196,6 +184,12 @@ def build(source, destination, *, source_fd=None, verify_sha=True):
         total = before.st_size
         if total not in VALID_TOTALS:
             raise ValueError('The product camera SD must be 1 GiB or 4 GiB')
+        if not verify_sha and source_fd is None:
+            stamp = {'source': str(Path(source).absolute()), 'identity': list(identity(before)),
+                     'verify_sha': False, 'fsinfo_normalization': 2}
+            cached = _try_cache_reuse(destination, stamp)
+            if cached is not None:
+                return cached
         overrides, fsinfo = fat32_fsinfo_overrides(fd, total)
         source_full = hashlib.sha256() if verify_sha and overrides else None
         used_seek_data = False
@@ -269,7 +263,7 @@ def build(source, destination, *, source_fd=None, verify_sha=True):
             actual.update(_ZERO_SCAN if step == SCAN_CHUNK else _ZERO_SCAN[:step])
             gap -= step
         if actual.hexdigest() != full.hexdigest():
-            raise ValueError('Sparse seed does not reconstruct the original full-card SHA')
+            raise ValueError('Sparse seed does not reconstruct the working full-card SHA')
 
     zero = destination / 'zero.bin'
     with zero.open('xb') as stream:
@@ -281,15 +275,14 @@ def build(source, destination, *, source_fd=None, verify_sha=True):
         raise ValueError('Terminal zero-block readback differs')
     full_hex = full.hexdigest() if full is not None else zero_hex
     manifest = {'schema': 'a7c2-sparse-sd-seed-v1', 'bytes': total,
-                'sha256': full.hexdigest() if verify_sha else None,
+                'sha256': full_hex if verify_sha else None,
+                'source_sha256': (source_full or full).hexdigest() if verify_sha else None,
                 'sha_verified': bool(verify_sha),
                 'block_bytes': BLOCK, 'data_bytes': data_bytes,
                 'chunks': rows, 'terminal_zero_file': 'zero.bin', 'source': str(Path(source).absolute()),
-                'representation_only': True, 'physical_device': False}
+                'representation_only': not overrides, 'physical_device': False}
     if fsinfo is not None:
         manifest['fsinfo_normalization'] = fsinfo
-    if source_full is not None:
-        manifest['source_sha256'] = source_full.hexdigest()
     (destination / 'identity.txt').write_text(f"{total} {full_hex}\n", encoding='ascii')
     (destination / 'chunks.txt').write_text(''.join(
         f"{row['offset']} {row['length']} {row['file']} {row['sha256']}\n" for row in rows), encoding='ascii')
@@ -298,6 +291,6 @@ def build(source, destination, *, source_fd=None, verify_sha=True):
         path = destination / name
         if path.stat().st_size > 16 * 1024**2:
             raise ValueError('Seed metadata exceeds bound')
-    if not verify_sha and source_fd is None:
-        _save_cache(source, destination, manifest, verify_sha)
+    if stamp is not None:
+        _save_cache(destination, manifest, stamp)
     return manifest

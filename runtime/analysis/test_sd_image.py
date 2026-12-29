@@ -223,11 +223,26 @@ class SdImage(unittest.TestCase):
             self.assertTrue((working / 'selected.claim').is_file())
             self.assertFalse((working / 'absent-claim').exists())
 
+    def test_newc_rejects_4gib_card_before_replacing_archive(self):
+        builder = self.root / 'prepare-menu-initramfs.sh'
+        shutil.copyfile(HERE / builder.name, builder)
+        archive = self.root / 'menu-initramfs.cpio'
+        archive.write_bytes(b'previous archive')
+        seed = self.root / 'card.img'
+        with seed.open('xb') as stream:
+            stream.truncate(4 * 1024**3)
+        result = subprocess.run(['bash', str(builder)], env=dict(os.environ, MENU_SD_IMAGE=str(seed)),
+                                capture_output=True, text=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('original-init-cold', result.stderr)
+        self.assertEqual(archive.read_bytes(), b'previous archive')
+
     def test_cpio_sd_inclusion_is_optional_and_does_not_modify_source(self):
         # Execute the full builder against tiny temporary inputs, never real menu-root.
         builder = self.root / 'builder'
         builder.mkdir()
-        shutil.copyfile(HERE / 'prepare-menu-initramfs.sh', builder / 'prepare-menu-initramfs.sh')
+        for name in ('prepare-menu-initramfs.sh', 'sd_transport.py'):
+            shutil.copyfile(HERE / name, builder / name)
         root = builder / 'menu-root'
         (root / 'system').mkdir(parents=True)
         (root / 'usr/lib').mkdir(parents=True)

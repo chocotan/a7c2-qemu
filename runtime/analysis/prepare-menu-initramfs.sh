@@ -13,6 +13,16 @@ elif [[ $# != 0 ]]; then
   echo 'Usage: prepare-menu-initramfs.sh [--without-updater]' >&2
   exit 2
 fi
+# GNU cpio can omit an oversized member while still exiting successfully.
+if [[ ${MENU_SD_IMAGE+x} ]]; then
+  [[ -f "$MENU_SD_IMAGE" && ! -L "$MENU_SD_IMAGE" ]] || {
+    echo 'MENU_SD_IMAGE must be a regular host file' >&2; exit 1;
+  }
+  if (( $(stat -c %s -- "$MENU_SD_IMAGE") >= 4294967296 )); then
+    echo 'newc cannot store a 4 GiB SD image. Use A7C2_BOOT_PROFILE=original-init-cold.' >&2
+    exit 1
+  fi
+fi
 pad_bytes="${CPIO_PAD_BYTES:-0}"
 preload="${PRELOAD_ALL:-0}"
 stamp="${output}.stamp"
@@ -100,9 +110,6 @@ if [[ -n "${MENU_YC_INPUT_RAW:-}" ]]; then
   )
 fi
 if [[ ${MENU_SD_IMAGE+x} ]]; then
-  [[ -f "$MENU_SD_IMAGE" && ! -L "$MENU_SD_IMAGE" ]] || {
-    echo 'MENU_SD_IMAGE must be a regular host file' >&2; exit 1;
-  }
   # Append from a temporary tree so menu-root never retains a previous run's SD.
   (
     sd_stage="$(mktemp -d)"
@@ -114,6 +121,7 @@ sys.path.insert(0,sys.argv[1])
 from sd_transport import card_source,RESERVE,apply_overrides,fat32_fsinfo_overrides
 with card_source(sys.argv[2]) as fd:
     total=os.fstat(fd).st_size
+    if total >= 2**32:raise ValueError('SD image exceeds the newc member size limit')
     if shutil.disk_usage(os.path.dirname(sys.argv[3])).free<total+RESERVE:
         raise ValueError('Insufficient space for virtual SD seed')
     overrides,_=fat32_fsinfo_overrides(fd,total)

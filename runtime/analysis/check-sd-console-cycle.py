@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import time
 from menu_control import VM
-from sd_transport import card_source,digest_fd
+from sd_transport import card_source,digest_fd,digest_pair_fd,fat32_fsinfo_overrides
 
 
 def sha(path):
@@ -18,6 +18,8 @@ def main():
     parser.add_argument('--seed',type=Path,required=True)
     args=parser.parse_args();initial=args.seed.absolute()
     os.environ['A7C2_SD_IMAGE']=str(initial)
+    # This check compares the actual initramfs member on each boot.
+    os.environ['A7C2_VERIFY_SHA']='1'
     original=sha(initial);expected=initial
     vm=VM(native_display='none',natural_boot=True)
     def wait_state(wanted,seconds):
@@ -32,13 +34,19 @@ def main():
         raise TimeoutError(str(vm.status()))
     try:
         for cycle in (1,2):
-            source_sha=sha(expected);vm.start();state=wait_state('running',420)
-            run=Path(state['run']);proof={'ok':False,'cycle':cycle,'same_VM_object':True,'seed_sha256':source_sha}
+            with card_source(expected) as fd:
+                overrides,fsinfo=fat32_fsinfo_overrides(fd,os.fstat(fd).st_size)
+                source_sha,seed_sha=digest_pair_fd(fd,overrides)
+            vm.start();state=wait_state('running',420)
+            run=Path(state['run']);proof={'ok':False,'cycle':cycle,'same_VM_object':True,
+                                         'source_sha256':source_sha,'seed_sha256':seed_sha}
             try:
                 manifest=json.loads((run/'runtime-manifest.json').read_text())
                 assert manifest['virtual_sd_seed']==str(expected)
-                assert manifest['virtual_sd_seed_sha256']==source_sha
-                assert manifest['selected_initramfs_verified_files']['simulation/sd-card.fat']==source_sha
+                assert manifest['virtual_sd_seed_source_sha256']==source_sha
+                assert manifest['virtual_sd_seed_sha256']==seed_sha
+                assert manifest.get('virtual_sd_seed_fsinfo')==fsinfo
+                assert manifest['selected_initramfs_verified_files']['simulation/sd-card.fat']==seed_sha
                 log=(run/'console.log').read_text(errors='replace')
                 for name in ('DATABASE/DATABASE.BIN','M4ROOT/MEDIAPRO.XML'):
                     assert any('op=Open path=A:/PRIVATE/'+name in line and 'result=0 ' in line for line in log.splitlines()),'seed lacks opened original '+name

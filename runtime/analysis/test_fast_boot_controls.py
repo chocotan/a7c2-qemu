@@ -102,7 +102,8 @@ def test_cold_audit_copyfast(tmp_path):
     assert bad.returncode == 7
 
 
-def test_sparse_seed_verify_sha_modes(tmp_path):
+def test_sparse_seed_verify_sha_modes(tmp_path, monkeypatch):
+    monkeypatch.setattr(sparse_seed, '_cache_base', lambda: tmp_path / 'cache')
     if shutil.disk_usage(tmp_path).free < sparse_seed.TOTAL + 64 * 1024**3:
         pytest.skip('Sparse seed reserve requirement not met')
     img = tmp_path / 'card.fat'
@@ -121,7 +122,9 @@ def test_sparse_seed_verify_sha_modes(tmp_path):
     assert (tmp_path / 'seed-fast/identity.txt').read_text().strip() == f"{sparse_seed.TOTAL} {'0' * 64}"
 
     # Second call with verify_sha=False hits cache cleanly without altering source/dest
-    fast2 = sparse_seed.build(img, tmp_path / 'seed-fast-2', verify_sha=False)
+    with monkeypatch.context() as cached:
+        cached.setattr(sparse_seed, 'fat32_fsinfo_overrides', lambda *_: pytest.fail('cache miss'))
+        fast2 = sparse_seed.build(img, tmp_path / 'seed-fast-2', verify_sha=False)
     assert fast2['chunks'] == fast['chunks']
     assert fast2['sha_verified'] is False
 

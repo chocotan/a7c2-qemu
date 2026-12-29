@@ -70,8 +70,17 @@ static int backing(void){
         return pread(state.fd,&last,1,(off_t)(state.image_bytes-1))==1?0:-1;
     }
     unsigned int sectors=u16(boot+19);if(!sectors)sectors=u32(boot+32);
-    return boot[510]==0x55 && boot[511]==0xaa && u16(boot+11)==512 &&
-           sectors==state.image_bytes/512 && boot[13] && !(boot[13]&(boot[13]-1))?0:-1;
+    if(boot[510]!=0x55 || boot[511]!=0xaa || u16(boot+11)!=512 || !boot[13] || (boot[13]&(boot[13]-1)))return -1;
+    uint64_t capacity=state.image_bytes/512;
+    if(sectors==capacity)return 0;
+    /* mkfs.fat can leave less than one track outside a FAT32 volume. */
+    unsigned int reserved=u16(boot+14),fats=boot[16],root=u32(boot+44);
+    uint64_t fat=u32(boot+36),start=reserved+fats*fat;
+    if(sectors>capacity || capacity-sectors>=64 || u16(boot+19) || u16(boot+17) ||
+       u16(boot+22) || u32(boot+28) || u16(boot+42) || !reserved || (fats!=1 && fats!=2) ||
+       !u16(boot+48) || u16(boot+48)>=reserved || start>=sectors)return -1;
+    uint64_t clusters=(sectors-start)/boot[13];
+    return clusters>=65525 && fat*128>=clusters+2 && root>=2 && root<clusters+2?0:-1;
 }
 static int emit_generation(unsigned int owner,unsigned int dst,unsigned int source,const unsigned char *data,unsigned int n,void *request,const char *kind,
                            unsigned long long generation,sd_delivery *delivery){

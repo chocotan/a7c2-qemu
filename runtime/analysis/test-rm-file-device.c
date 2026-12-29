@@ -69,6 +69,14 @@ int main(int argc,char **argv){
     long long image_bytes=0x400000;
     if(!strcmp(argv[1],"large") || !strcmp(argv[1],"bad-geometry"))image_bytes=128LL*1024*1024;
     if(!strcmp(argv[1],"large")){p16(boot+19,0);p32(boot+32,(unsigned int)(image_bytes/512));boot[13]=4;}
+    if(!strncmp(argv[1],"fat32-",6)){
+        image_bytes=0x100000000LL;
+        p16(boot+19,0);boot[13]=8;p16(boot+14,32);boot[16]=2;
+        p32(boot+32,8388576);p32(boot+36,8184);p32(boot+44,2);p16(boot+48,1);
+        if(!strcmp(argv[1],"fat32-tail64"))p32(boot+32,8388608-64);
+        if(!strcmp(argv[1],"fat32-truncated"))p32(boot+32,8388609);
+        if(!strcmp(argv[1],"fat32-small-fat"))p32(boot+36,1);
+    }
     if(!strcmp(argv[1],"oversize"))image_bytes=0x80001000LL;
     if(!strcmp(argv[1],"sparse10g") || !strcmp(argv[1],"ten-gib-without-profile")) {
         image_bytes=10LL*1024*1024*1024;memset(boot,0,sizeof boot);
@@ -84,6 +92,7 @@ int main(int argc,char **argv){
     if(!strcmp(argv[1],"slot0"))setenv("MENU_RM_FILE_SLOT","0",1);
     if(!strcmp(argv[1],"slotbad"))setenv("MENU_RM_FILE_SLOT","7",1);
     int rc=native_rm_file_start("card","claim",&io,reg,unreg,statq);
+    if(!strncmp(argv[1],"fat32-",6) && strcmp(argv[1],"fat32-aligned")){assert(rc && !registered);return 0;}
     if(!strcmp(argv[1],"slotbad")){assert(rc);return 0;}
     if(!strcmp(argv[1],"block-refuse-regular") || !strcmp(argv[1],"block-bad-profile")){assert(rc && !registered);return 0;}
     if(!strcmp(argv[1],"ten-gib-without-profile") || !strcmp(argv[1],"sparse-wrong-size") ||

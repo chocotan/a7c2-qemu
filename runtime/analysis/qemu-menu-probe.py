@@ -547,7 +547,7 @@ if not 1 <= boot_type <= 8:
     parser.error('QEMU_BOOT_TYPE must be between 1 and 8')
 base = Path(__file__).resolve().parent
 sd_seed=Path(os.environ['A7C2_SD_IMAGE']).absolute() if os.environ.get('A7C2_SD_IMAGE') else None
-sd_seed_bytes=sd_seed_sha256=sd_seed_identity=None
+sd_seed_bytes=sd_seed_sha256=sd_seed_source_sha256=sd_seed_identity=None
 sd_seed_fsinfo=None
 host_sd_fd=None
 directory_sd_fd=None
@@ -581,14 +581,17 @@ if os.environ.get('A7C2_DIRECTORY_SD'):
 elif os.environ.get('A7C2_DIRECTORY_SD_FD'):
     parser.error('Unrequested directory SD fd')
 if sd_seed:
-    from sd_transport import card_source,digest_fd,identity as sd_identity,fat32_fsinfo_overrides
+    from sd_transport import card_source,digest_pair_fd,identity as sd_identity,fat32_fsinfo_overrides
     with card_source(sd_seed) as source_fd:
         seed_stat=os.fstat(source_fd)
         if ram_capture_media and (seed_stat.st_nlink!=1 or seed_stat.st_mode&0o022 or seed_stat.st_size!=1024**3):
             raise ValueError('Functional camera requires a private single-link 1GiB card seed')
         sd_seed_bytes=seed_stat.st_size
-        overrides,sd_seed_fsinfo=fat32_fsinfo_overrides(source_fd,sd_seed_bytes)
-        sd_seed_sha256=digest_fd(source_fd,overrides)
+        # Only prepare-menu-initramfs.sh normalizes the raw seed during copying.
+        overrides={}
+        if not ram_capture_media and not (native_pair is not None and capture_diagnostic):
+            overrides,sd_seed_fsinfo=fat32_fsinfo_overrides(source_fd,sd_seed_bytes)
+        sd_seed_source_sha256,sd_seed_sha256=digest_pair_fd(source_fd,overrides)
         sd_seed_identity=list(sd_identity(seed_stat))
 if language_fonts and any(not (base/'menu-root'/FONT_GUEST/name).is_file() for name in FONT_SPECS):
     parser.error('Missing official Chinese fonts; install with prepare-assets.py --install-language-fonts --firmware-root ORIGINAL --runtime RUNTIME')
@@ -1223,6 +1226,7 @@ if args.initramfs:
                 original_capture_verified=False, physical_compatible=False)
         else:
             expected_guest['simulation/sd-card.fat']=sd_seed_sha256
+        manifest['virtual_sd_seed_source_sha256']=sd_seed_source_sha256
         manifest['virtual_sd_seed_sha256']=sd_seed_sha256
         if sd_seed_fsinfo is not None:manifest['virtual_sd_seed_fsinfo']=sd_seed_fsinfo
     if language_fonts:

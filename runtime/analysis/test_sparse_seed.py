@@ -9,6 +9,12 @@ import subprocess
 import pytest
 
 import sparse_seed
+import sd_transport as sd
+
+
+@pytest.fixture(autouse=True)
+def isolated_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(sparse_seed, '_cache_base', lambda: tmp_path / 'cache')
 
 
 def file_sha(path):
@@ -29,7 +35,7 @@ def test_seed_preserves_nonzero_boundaries_and_full_sha(tmp_path, size):
             stream.write(bytes([value]))
     expected = file_sha(source)
     result = sparse_seed.build(source, tmp_path / f'seed-{size}')
-    assert result['bytes'] == size and result['sha256'] == expected
+    assert result['bytes'] == size and result['sha256'] == result['source_sha256'] == expected
     assert result['data_bytes'] <= 5 * 4096
     assert result['data_bytes'] < 1024**2
     manifest = json.loads((tmp_path / f'seed-{size}/manifest.json').read_text())
@@ -93,7 +99,10 @@ def test_fat32_fsinfo_normalized_without_modifying_source(tmp_path, monkeypatch)
     assert result['fsinfo_normalization']['before'] == {
         str(sec): [0x1234, 2] for sec in sectors}
     assert result['source_sha256'] == original_sha
-    assert result['sha256'] != original_sha
+    assert result['sha256'] != original_sha and result['representation_only'] is False
+    with source.open('rb') as stream:
+        overrides, _ = sd.fat32_fsinfo_overrides(stream.fileno(), size)
+        assert sd.digest_pair_fd(stream.fileno(), overrides) == (original_sha, result['sha256'])
     rebuilt = tmp_path / 'rebuilt.fat'
     with rebuilt.open('xb') as stream:
         stream.truncate(size)
@@ -109,5 +118,108 @@ def test_fat32_fsinfo_normalized_without_modifying_source(tmp_path, monkeypatch)
             stream.seek(sec * 512 + 488)
             assert stream.read(8) == b'\xff' * 8
     fast = sparse_seed.build(source, tmp_path / 'seed-fast', verify_sha=False)
+    assert fast['source_sha256'] is fast['sha256'] is None
+    assert not fast['representation_only']
     assert [(row['offset'], row['length']) for row in fast['chunks']] == [
         (row['offset'], row['length']) for row in result['chunks']]
+    for row in fast['chunks']:
+        assert (tmp_path / 'seed-fast' / row['file']).read_bytes() == (tmp_path / 'seed' / row['file']).read_bytes()
+    unchanged = sparse_seed.build(rebuilt, tmp_path / 'unchanged')
+    assert unchanged['representation_only'] and not unchanged['fsinfo_normalization']['changed']
+    assert unchanged['source_sha256'] == unchanged['sha256'] == result['sha256']
+
+
+@pytest.mark.parametrize('gib,options', [
+    (1, []), (4, []), (1, ['-g', '255/63']), (4, ['-g', '255/63']), (4, ['-a', '-s', '64'])])
+def test_mkfs_alignment_and_allocation_without_fsinfo_refresh(tmp_path, gib, options):
+    size = gib * 1024**3
+    source = tmp_path / 'source.img'
+    with source.open('xb') as stream:
+        stream.truncate(size)
+    subprocess.run(['mkfs.fat', '-F', '32', *options, str(source)], check=True)
+    with source.open('rb') as stream:
+        boot = stream.read(512)
+        original = stream.read(7 * 512)
+    bps, spc, reserved, fats = struct.unpack_from('<HBHB', boot, 11)
+    sectors, fat_length = struct.unpack_from('<II', boot, 32)
+    tail = size // bps - sectors
+    assert (tail == 0 if '-a' in options else 0 < tail < 64)
+    if tail:
+        with source.open('r+b') as stream:
+            stream.seek(size - 4)
+            stream.write(b'TAIL')
+    packed = tmp_path / 'packed'
+    result = sparse_seed.build(source, packed, verify_sha=False)
+    assert result['fsinfo_normalization']['tail_sectors'] == tail
+    assert not result['representation_only']
+    rebuilt = tmp_path / 'working.img'
+    with rebuilt.open('x+b') as stream:
+        stream.truncate(size)
+        for row in result['chunks']:
+            stream.seek(row['offset'])
+            stream.write((packed / row['file']).read_bytes())
+        stream.seek(0)
+        expected = bytearray(boot + original)
+        for sector in (1, 7):
+            expected[sector * bps + 488:sector * bps + 496] = b'\xff' * 8
+        assert stream.read(len(expected)) == expected
+        if tail:
+            stream.seek(size - 4)
+            assert stream.read() == b'TAIL'
+        # Allocate a one-byte file in cluster 3 without updating the free count.
+        assert struct.unpack_from('<I', boot, 44)[0] == 2
+        for index in range(fats):
+            stream.seek((reserved + index * fat_length) * bps + 3 * 4)
+            stream.write(struct.pack('<I', 0x0fffffff))
+        data = (reserved + fats * fat_length) * bps
+        stream.seek(data)
+        stream.write(struct.pack('<11sB14xHI', b'CHECK   TXT', 0x20, 3, 1))
+        stream.seek(data + spc * bps)
+        stream.write(b'x')
+    subprocess.run(['fsck.fat', '-n', str(rebuilt)], check=True)
+    with source.open('rb') as stream:
+        assert stream.read(8 * 512) == boot + original
+
+
+def test_fat32_bounds_and_cache_invalidation(tmp_path, monkeypatch):
+    size = 64 * 1024**2
+    monkeypatch.setattr(sparse_seed, 'VALID_TOTALS', (size,))
+    source = tmp_path / 'source.img'
+    with source.open('xb') as stream:
+        stream.truncate(size)
+    subprocess.run(['mkfs.fat', '-F', '32', '-s', '1', str(source)], check=True)
+    with source.open('r+b', buffering=0) as stream:
+        fd = stream.fileno()
+        boot = stream.read(512)
+        assert sd.fat32_fsinfo_overrides(fd, size + 512) == ({}, None)
+        for offset, fmt, value in [(13, 'B', 3), (13, 'B', 8), (28, 'I', 1),
+                                   (32, 'I', size // 512 + 1), (32, 'I', size // 512 - 64),
+                                   (36, 'I', 1), (36, 'I', size // 512), (44, 'I', size // 512),
+                                   (48, 'H', 0), (48, 'H', 32), (50, 'H', 1), (50, 'H', 31)]:
+            bad = bytearray(boot)
+            struct.pack_into('<' + fmt, bad, offset, value)
+            for sector in (0, 6):
+                os.pwrite(fd, bad, sector * 512)
+            assert sd.fat32_fsinfo_overrides(fd, size) == ({}, None), (offset, value)
+        for sector in (0, 6):
+            os.pwrite(fd, boot, sector * 512)
+        for sector in (1, 7):
+            os.pwrite(fd, b'BAD!', sector * 512)
+            assert sd.fat32_fsinfo_overrides(fd, size) == ({}, None)
+            os.pwrite(fd, b'RRaA', sector * 512)
+    first = sparse_seed.build(source, tmp_path / 'first', verify_sha=False)
+    assert not first['representation_only']
+    cache = tmp_path / 'cache/sd-seed-noshacache'
+    stamp = json.loads((cache / 'stamp.json').read_text())
+    stamp['fsinfo_normalization'] = 1
+    (cache / 'stamp.json').write_text(json.dumps(stamp))
+    (cache / 'manifest.json').write_text(json.dumps(dict(first, representation_only=True)))
+    assert sparse_seed.build(source, tmp_path / 'second', verify_sha=False) == first
+    before = source.stat()
+    with source.open('r+b') as stream:
+        for sector in (1, 7):
+            stream.seek(sector * 512 + 488)
+            stream.write(b'\xff' * 8)
+    os.utime(source, ns=(before.st_atime_ns, before.st_mtime_ns))
+    refreshed = sparse_seed.build(source, tmp_path / 'third', verify_sha=False)
+    assert refreshed['representation_only'] and not refreshed['fsinfo_normalization']['changed']

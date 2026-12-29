@@ -16,6 +16,7 @@ class RmFileDevice(unittest.TestCase):
                             str(HERE/'test-rm-file-device.c'),'-ldl','-o',str(binary)],text=True,capture_output=True)
             self.assertEqual(compiled.returncode,0,compiled.stdout+compiled.stderr)
             for case in ('normal','large','bad-geometry','oversize','symlink','allocfail','sendfail','alias','wrongfree','fork','unregfail','fastfree',
+                         'fat32-aligned','fat32-tail64','fat32-truncated','fat32-small-fat',
                          'sparse10g','ten-gib-without-profile','sparse-wrong-size','sparse-bad-profile',
                          'block-refuse-regular','block-bad-profile',
                          'front-normal','front-allocfail','front-sendfail','front-fastfree','front-wrongfree'):

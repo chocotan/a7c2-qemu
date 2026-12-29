@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -163,8 +164,9 @@ def test_bwrap_sandboxes_preserve_host_dynamic_loader_paths():
              ROOT / 'runtime/analysis/test_capture_socket_roots.py',
              ROOT / 'tools/check-persistent-native.py']
     for path in paths:
-        text = path.read_text()
-        assert '--symlink usr/lib /lib64' not in text
-        assert "'--symlink', 'usr/lib', '/lib64'" not in text
-        assert "'--symlink','usr/lib','/lib64'" not in text
-        assert '--ro-bind-try /lib64 /lib64' in text or "'--ro-bind-try','/lib64','/lib64'" in text or "'--ro-bind-try', '/lib64', '/lib64'" in text
+        # Match complete arguments in both shell commands and Python lists.
+        args = re.split(r'''[\s,'"]+''', path.read_text())
+        triples = set(zip(args, args[1:], args[2:]))
+        for directory in ('/lib', '/lib64'):
+            assert ('--ro-bind-try', directory, directory) in triples, (path, directory)
+            assert ('--symlink', 'usr/lib', directory) not in triples, (path, directory)
