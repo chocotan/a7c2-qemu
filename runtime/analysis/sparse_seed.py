@@ -12,7 +12,7 @@ from pathlib import Path
 import shutil
 import stat
 
-from sd_transport import card_source, identity
+from sd_transport import card_source, identity, apply_overrides, fat32_fsinfo_overrides
 
 TOTAL = 4 * 1024**3
 VALID_TOTALS = (1024**3, 4 * 1024**3)
@@ -80,7 +80,7 @@ def _try_cache_reuse(source, destination, verify_sha):
     try:
         st = src.stat()
         want = {'source': str(src.resolve()), 'size': st.st_size, 'mtime_ns': st.st_mtime_ns,
-                'verify_sha': bool(verify_sha)}
+                'verify_sha': bool(verify_sha), 'fsinfo_normalization': 1}
         if json.loads(stamp_path.read_text()) != want:
             return None
         cached = json.loads(manifest_path.read_text())
@@ -111,7 +111,7 @@ def _save_cache(source, destination, manifest, verify_sha):
             shutil.copyfile(destination / name, tmp_dir / name)
         st = src.stat()
         stamp = {'source': str(src.resolve()), 'size': st.st_size, 'mtime_ns': st.st_mtime_ns,
-                 'verify_sha': bool(verify_sha)}
+                 'verify_sha': bool(verify_sha), 'fsinfo_normalization': 1}
         (tmp_dir / 'stamp.json').write_text(json.dumps(stamp, sort_keys=True) + '\n')
         old = cache_base / f'sd-seed.old.{os.getpid()}'
         if cache_dir.exists():
@@ -171,6 +171,9 @@ def build(source, destination, *, source_fd=None, verify_sha=True):
 
     def scan_chunk(big_offset, chunk):
         nonlocal pending_offset
+        if source_full is not None:
+            source_full.update(chunk)
+        chunk = apply_overrides(chunk, big_offset, overrides)
         if full is not None:
             full.update(chunk)
         if chunk == _ZERO_SCAN[:len(chunk)]:
@@ -193,6 +196,8 @@ def build(source, destination, *, source_fd=None, verify_sha=True):
         total = before.st_size
         if total not in VALID_TOTALS:
             raise ValueError('The product camera SD must be 1 GiB or 4 GiB')
+        overrides, fsinfo = fat32_fsinfo_overrides(fd, total)
+        source_full = hashlib.sha256() if verify_sha and overrides else None
         used_seek_data = False
         if not verify_sha and hasattr(os, 'SEEK_DATA') and hasattr(os, 'SEEK_HOLE'):
             try:
@@ -281,6 +286,10 @@ def build(source, destination, *, source_fd=None, verify_sha=True):
                 'block_bytes': BLOCK, 'data_bytes': data_bytes,
                 'chunks': rows, 'terminal_zero_file': 'zero.bin', 'source': str(Path(source).absolute()),
                 'representation_only': True, 'physical_device': False}
+    if fsinfo is not None:
+        manifest['fsinfo_normalization'] = fsinfo
+    if source_full is not None:
+        manifest['source_sha256'] = source_full.hexdigest()
     (destination / 'identity.txt').write_text(f"{total} {full_hex}\n", encoding='ascii')
     (destination / 'chunks.txt').write_text(''.join(
         f"{row['offset']} {row['length']} {row['file']} {row['sha256']}\n" for row in rows), encoding='ascii')

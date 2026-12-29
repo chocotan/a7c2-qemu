@@ -154,15 +154,85 @@ def report(parent, result):
     os.fsync(parent)
 
 
-def digest_fd(fd):
+def apply_overrides(raw, base, overrides):
+    """Apply small byte overrides to a read chunk without touching the source."""
+    if not overrides:
+        return raw
+    stop = base + len(raw)
+    overlaps = [(offset, patch) for offset, patch in overrides.items()
+                if offset < stop and offset + len(patch) > base]
+    if not overlaps:
+        return raw
+    data = bytearray(raw)
+    for offset, patch in overlaps:
+        start, end = max(base, offset), min(stop, offset + len(patch))
+        data[start - base:end - base] = patch[start - offset:end - offset]
+    return bytes(data)
+
+
+def fat32_fsinfo_overrides(fd, total):
+    """Normalize valid FAT32 FSInfo hint fields to unknown in a derived copy.
+
+    Sony's PrFILE2 Fsys_FlushVolume writes data/FAT without refreshing FSInfo,
+    so a concrete initial free count fails read-only fsck after a write. The
+    source descriptor is only read; overrides target the primary and backup
+    FSInfo sectors of a superfloppy FAT32 volume.
+    """
+    if type(total) is not int or total < 512 * 512 or total % 512:
+        return {}, None
+    boot = os.pread(fd, 512, 0)
+    if len(boot) != 512 or boot[510:512] != b'\x55\xaa':
+        return {}, None
+    sector = int.from_bytes(boot[11:13], 'little')
+    spc = boot[13]
+    reserved = int.from_bytes(boot[14:16], 'little')
+    fats = boot[16]
+    root_entries = int.from_bytes(boot[17:19], 'little')
+    total16 = int.from_bytes(boot[19:21], 'little')
+    fat16 = int.from_bytes(boot[22:24], 'little')
+    total32 = int.from_bytes(boot[32:36], 'little')
+    fat32 = int.from_bytes(boot[36:40], 'little')
+    root_cluster = int.from_bytes(boot[44:48], 'little')
+    info_sector = int.from_bytes(boot[48:50], 'little')
+    backup_sector = int.from_bytes(boot[50:52], 'little')
+    if (sector != 512 or spc == 0 or spc & (spc - 1) or reserved == 0 or
+            fats not in (1, 2) or root_entries != 0 or total16 != 0 or
+            fat16 != 0 or total32 * 512 != total or fat32 == 0 or
+            root_cluster < 2 or info_sector == 0 or info_sector >= reserved):
+        return {}, None
+    sectors = [info_sector]
+    if backup_sector and backup_sector + info_sector < reserved:
+        sectors.append(backup_sector + info_sector)
+    overrides, before = {}, {}
+    for sec in sorted(set(sectors)):
+        offset = sec * 512
+        fsi = os.pread(fd, 512, offset)
+        if (len(fsi) != 512 or fsi[0:4] != b'RRaA' or fsi[484:488] != b'rrAa' or
+                fsi[508:512] != b'\x00\x00\x55\xaa'):
+            continue
+        free = int.from_bytes(fsi[488:492], 'little')
+        nxt = int.from_bytes(fsi[492:496], 'little')
+        before[str(sec)] = [free, nxt]
+        if free != 0xffffffff or nxt != 0xffffffff:
+            overrides[offset + 488] = b'\xff' * 8
+    if not before:
+        return {}, None
+    return overrides, {'sectors': sorted(set(sectors)), 'before': before,
+                       'changed': bool(overrides)}
+
+
+def digest_fd(fd, overrides=None):
     before = os.fstat(fd)
     sha = hashlib.sha256()
     os.lseek(fd, 0, os.SEEK_SET)
+    offset = 0
     while True:
         block = os.read(fd, CAP)
         if not block:
             break
+        block = apply_overrides(block, offset, overrides)
         sha.update(block)
+        offset += len(block)
     if identity(before) != identity(os.fstat(fd)):
         raise ValueError('host image changed while hashing')
     return sha.hexdigest()

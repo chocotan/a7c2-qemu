@@ -35,7 +35,7 @@ def main():
             (root/'INPUT.BIN').write_bytes(original)
             scratch = run/'vvfat-writeback';scratch.mkdir(mode=0o700)
             command = ['bwrap','--unshare-all','--die-with-parent','--clearenv',
-                '--ro-bind','/usr','/usr','--symlink','usr/lib','/lib','--symlink','usr/lib','/lib64',
+                '--ro-bind','/usr','/usr','--ro-bind-try','/lib','/lib','--ro-bind-try','/lib64','/lib64',
                 '--proc','/proc','--dev','/dev','--tmpfs','/tmp',
                 '--ro-bind',str(binary),'/tools/qemu-system-aarch64',
                 '--ro-bind',str(BASE.parent/'sources/qemu-tools/usr/lib'),'/tools/usr/lib',

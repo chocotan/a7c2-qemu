@@ -124,7 +124,7 @@ def test_bwrap_exposes_the_same_writable_socket_directory(endpoint_root):
                'print(os.stat("/sockets").st_ino)')
     with root.launch() as (_, fd):
         args = [bwrap, '--unshare-all', '--die-with-parent', '--clearenv', '--ro-bind', '/usr', '/usr',
-                '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib', '/lib64',
+                '--ro-bind-try', '/lib', '/lib', '--ro-bind-try', '/lib64', '/lib64',
                 '--bind-fd', str(fd), '/sockets', '/usr/bin/python3', '-B', '-c', program]
         child = subprocess.run(args, pass_fds=(fd,), capture_output=True, timeout=8)
         assert child.returncode == 0, child.stderr

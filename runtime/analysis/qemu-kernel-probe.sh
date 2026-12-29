@@ -836,7 +836,7 @@ fi
 runner=(exec)
 "${runner[@]}" \
   bwrap --unshare-all --die-with-parent --new-session --clearenv \
-    --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib /lib64 \
+    --ro-bind /usr /usr --ro-bind-try /lib /lib --ro-bind-try /lib64 /lib64 \
     --proc /proc --dev /dev --tmpfs /tmp \
     --ro-bind "$tool_root" /tools \
     --ro-bind "$bootfs/vmlinux.bin" /kernel.img \

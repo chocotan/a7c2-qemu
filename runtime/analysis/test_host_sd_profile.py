@@ -28,8 +28,8 @@ def test_profile_binds_only_pinned_file_and_uses_virtual_storage(tmp_path):
 def test_bwrap_accepts_inherited_pinned_regular_file_not_proc_path(tmp_path):
     with card_lease(tmp_path) as lease:
         result=subprocess.run(['bwrap','--unshare-all','--die-with-parent',
-            '--ro-bind','/usr','/usr','--symlink','usr/lib','/lib',
-            '--symlink','usr/lib','/lib64','--proc','/proc','--dev','/dev',
+            '--ro-bind','/usr','/usr','--ro-bind-try','/lib','/lib',
+            '--ro-bind-try','/lib64','/lib64','--proc','/proc','--dev','/dev',
             '--dir','/sd','--bind-fd',str(lease['fd']),'/sd/card.img',
             '--','/usr/bin/stat','-c','%s %i','/sd/card.img'],
             pass_fds=(lease['fd'],),capture_output=True,text=True,timeout=10)

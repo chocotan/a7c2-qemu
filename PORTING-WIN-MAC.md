@@ -1,7 +1,7 @@
-# Windows / macOS 移植评估（2026-10-21 调研）
+# Windows / macOS 移植评估（2026-10-21 调研；2026-12-30 补充 WSL2 实测）
 
-本文汇总对本包做一次跨平台静态调研的结论。**未改动任何代码，未在 macOS/Windows 实机验证**；
-所有"可行"均为源码层面的推断。调研基于四个并行审计：显示与输入路径、外部命令盘点、
+本文汇总对本包做一次跨平台静态调研的结论。macOS 与 Windows 原生**未做代码改动、未在实机验证**，
+所有"可行"均为源码层面的推断；Windows 11/WSL2（Ubuntu 24.04）的实测补充见下文。调研基于四个并行审计：显示与输入路径、外部命令盘点、
 POSIX 专有 API 审计、guest 交叉编译与 QEMU 构建。前提：操作系统没有的能力允许跳过或降级
 （如 bubblewrap 隔离、seccomp、linux-user、X11 自动化验收）。
 
@@ -49,7 +49,23 @@ POSIX 专有 API 审计、guest 交叉编译与 QEMU 构建。前提：操作系
 5. QEMU 本身 MSYS2 可构建（官方支持），但需统一 MinGW 环境、处理路径转换与 DLL。
 
 结论：Windows 原生 ≈ macOS 全部工作 + IPC/锁/ext2 三处重做，且完全无法在本机验证。
-WSL2 + WSLg 理论上可直接按 Linux 流程运行（较新 WSL2 内核支持 bwrap 命名空间），未实测。
+
+## WSL2（Ubuntu 24.04）实测补充（issue #5）
+
+Windows 11 + WSL 2.7.11.0 + WSLg 1.0.73.2 + Ubuntu 24.04 已实际运行原厂 2.01 默认入口：
+中文首设、菜单、拍照、保存虚拟卡以及从保存的卡重启均已通过。遇到过的三个环境/镜像问题及处理：
+
+- **bwrap 找不到动态加载器**：旧版沙箱把 `/lib64` 链接到 `usr/lib`，但 Ubuntu 的加载器位于
+  `x86_64-linux-gnu/ld-linux-x86-64.so.2`，会报 `bwrap: execvp /qemu: No such file or directory`。
+  当前沙箱改为只读绑定宿主 `/lib` 与 `/lib64`，不再依赖 `usr/lib` 下的固定布局；旧版本可临时执行
+  `sudo ln -s x86_64-linux-gnu/ld-linux-x86-64.so.2 /usr/lib/ld-linux-x86-64.so.2`。
+- **WSLg 窗口不可见**：窗口标题出现 `[WARN:COPY MODE]` 且 `weston.log` 报
+  `rdp_allocate_shared_memory` 的 input/output error 时，属于 WSLg 共享内存故障。先 `wsl --shutdown`
+  重开 WSL，并保持 Ubuntu 会话已启动后再运行 `./start.sh`；这不是项目内的显示后端问题。
+- **自带 FAT32 虚拟卡保存报 Free cluster summary wrong**：原厂 `Fsys_FlushVolume` 只写数据/FAT
+  而不刷新 FSInfo，具体空闲簇计数会在写卡后变旧，导致导出时的只读 `fsck.fat -n` 失败。当前启动与
+  打包会在派生的 guest 工作副本中把主/副 FSInfo 的 FSI_Free_Count 和 FSI_Nxt_Free 归一为未知值
+  `0xFFFFFFFF`，原始镜像只读不变；旧版本可手动把镜像两处 FSInfo 的对应 8 字节改为 `FF`。
 
 ## 允许跳过/降级清单（已与需求方确认）
 
@@ -60,7 +76,7 @@ WSL2 + WSLg 理论上可直接按 Linux 流程运行（较新 WSL2 内核支持 
 
 ## 未验证与风险
 
-- 本文一切 macOS/Windows 结论未经实机构建或运行；macOS 实机首跑大概率还有此处未列出的零散问题。
+- macOS 与 Windows 原生结论未经实机构建或运行；macOS 实机首跑大概率还有此处未列出的零散问题。
 - MSYS2 与原生 Windows Python 混用的行为（socket、路径、FD）未验证。
 - `zig cc` 替代交叉编译链为建议方案，未实际编译过 guest 程序。
-- WSL2 路线未实测，仅依据其命名空间/WSLg 能力推断。
+- WSL2 已按 issue #5 实测默认入口；Windows 原生 MSYS2 路线仍未验证。

@@ -3,6 +3,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import struct
+import subprocess
 
 import pytest
 
@@ -64,3 +66,48 @@ def test_seed_rejects_wrong_size_and_symlink_without_overwrite(tmp_path):
         sparse_seed.build(link, tmp_path/'linked')
     with pytest.raises(ValueError, match='fresh'):
         sparse_seed.build(source, tmp_path/'wrong-size')
+
+
+def test_fat32_fsinfo_normalized_without_modifying_source(tmp_path, monkeypatch):
+    size = 64 * 1024 * 1024
+    source = tmp_path / 'source.fat'
+    with source.open('xb') as stream:
+        stream.truncate(size)
+    subprocess.run(['mkfs.fat', '-F', '32', '-s', '1', '-S', '512', str(source)],
+                   check=True, capture_output=True)
+    with source.open('rb') as stream:
+        boot = stream.read(512)
+    info = int.from_bytes(boot[48:50], 'little')
+    backup = int.from_bytes(boot[50:52], 'little')
+    sectors = (info, backup + info)
+    with source.open('r+b') as stream:
+        for sec in sectors:
+            stream.seek(sec * 512 + 488)
+            stream.write(struct.pack('<II', 0x1234, 2))
+    original_sha = file_sha(source)
+    monkeypatch.setattr(sparse_seed, 'VALID_TOTALS', (size,))
+    result = sparse_seed.build(source, tmp_path / 'seed')
+    assert file_sha(source) == original_sha
+    assert result['fsinfo_normalization']['changed'] is True
+    assert result['fsinfo_normalization']['sectors'] == list(sectors)
+    assert result['fsinfo_normalization']['before'] == {
+        str(sec): [0x1234, 2] for sec in sectors}
+    assert result['source_sha256'] == original_sha
+    assert result['sha256'] != original_sha
+    rebuilt = tmp_path / 'rebuilt.fat'
+    with rebuilt.open('xb') as stream:
+        stream.truncate(size)
+    with rebuilt.open('r+b') as stream:
+        for row in result['chunks']:
+            stream.seek(row['offset'])
+            stream.write((tmp_path / 'seed' / row['file']).read_bytes())
+    assert file_sha(rebuilt) == result['sha256']
+    checked = subprocess.run(['fsck.fat', '-n', str(rebuilt)], capture_output=True, text=True)
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    with rebuilt.open('rb') as stream:
+        for sec in sectors:
+            stream.seek(sec * 512 + 488)
+            assert stream.read(8) == b'\xff' * 8
+    fast = sparse_seed.build(source, tmp_path / 'seed-fast', verify_sha=False)
+    assert [(row['offset'], row['length']) for row in fast['chunks']] == [
+        (row['offset'], row['length']) for row in result['chunks']]

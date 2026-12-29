@@ -25,7 +25,7 @@ def test_real_ram_transfer_rejection_and_w1c(tmp_path,handoff,sa_mode):
     if handoff:require_binary(binary,reference=True,handoff=True)
     if sa_data:require_binary(binary,reference=True,sa_data=not complete,sa_complete=complete)
     command=['bwrap','--unshare-all','--die-with-parent','--new-session','--clearenv',
-        '--ro-bind','/usr','/usr','--symlink','usr/lib','/lib','--symlink','usr/lib','/lib64',
+        '--ro-bind','/usr','/usr','--ro-bind-try','/lib','/lib','--ro-bind-try','/lib64','/lib64',
         '--ro-bind',str(binary),'/qemu','--bind',str(tmp_path),'/out','--proc','/proc','--dev','/dev',
         '--chdir','/','--setenv','QEMU_SONY_PCIDMA','1','--setenv','QEMU_SONY_RC','1',
         *(['--setenv','QEMU_SONY_GIC_HANDOFF','1'] if handoff else []),

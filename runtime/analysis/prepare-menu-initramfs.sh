@@ -111,15 +111,21 @@ if [[ ${MENU_SD_IMAGE+x} ]]; then
     python3 - "$analysis_dir" "$MENU_SD_IMAGE" "$sd_stage/simulation/sd-card.fat" <<'PY'
 import os,sys,subprocess,shutil
 sys.path.insert(0,sys.argv[1])
-from sd_transport import card_source,RESERVE
+from sd_transport import card_source,RESERVE,apply_overrides,fat32_fsinfo_overrides
 with card_source(sys.argv[2]) as fd:
-    if shutil.disk_usage(os.path.dirname(sys.argv[3])).free<os.fstat(fd).st_size+RESERVE:
+    total=os.fstat(fd).st_size
+    if shutil.disk_usage(os.path.dirname(sys.argv[3])).free<total+RESERVE:
         raise ValueError('Insufficient space for virtual SD seed')
-    subprocess.run(['fsck.fat','-n',f'/proc/self/fd/{fd}'],pass_fds=(fd,),check=True,capture_output=True)
+    overrides,_=fat32_fsinfo_overrides(fd,total)
     os.lseek(fd,0,os.SEEK_SET)
     with open(sys.argv[3],'xb') as output:
-        while block:=os.read(fd,0x400000):output.write(block)
+        offset=0
+        while block:=os.read(fd,0x400000):
+            output.write(apply_overrides(block,offset,overrides))
+            offset+=len(block)
+        if offset!=total:raise ValueError('Short virtual SD seed copy')
         output.flush();os.fsync(output.fileno())
+subprocess.run(['fsck.fat','-n',sys.argv[3]],check=True,capture_output=True)
 PY
     printf 'SD_IMAGE_SHA256=%s guest=/simulation/sd-card.fat\n' \
       "$(sha256sum "$sd_stage/simulation/sd-card.fat" | cut -d ' ' -f 1)"

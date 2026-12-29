@@ -151,3 +151,20 @@ def test_host_guard_treats_python_code_as_code_not_executable_name():
                              ('bash', ['bash', '-c', 'qemu-system-aarch64'])]:
         with pytest.raises(RuntimeError, match='forbids'):
             guard('subprocess.Popen', (executable, argv))
+
+
+def test_bwrap_sandboxes_preserve_host_dynamic_loader_paths():
+    paths = [ROOT / 'runtime/analysis/qemu-kernel-probe.sh',
+             ROOT / 'runtime/analysis/test-qemu-native-input.py',
+             ROOT / 'runtime/analysis/check-directory-device.py',
+             ROOT / 'runtime/analysis/test_directory_sd.py',
+             ROOT / 'runtime/analysis/test_host_sd_profile.py',
+             ROOT / 'runtime/analysis/test_rc_qtest.py',
+             ROOT / 'runtime/analysis/test_capture_socket_roots.py',
+             ROOT / 'tools/check-persistent-native.py']
+    for path in paths:
+        text = path.read_text()
+        assert '--symlink usr/lib /lib64' not in text
+        assert "'--symlink', 'usr/lib', '/lib64'" not in text
+        assert "'--symlink','usr/lib','/lib64'" not in text
+        assert '--ro-bind-try /lib64 /lib64' in text or "'--ro-bind-try','/lib64','/lib64'" in text or "'--ro-bind-try', '/lib64', '/lib64'" in text

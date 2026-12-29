@@ -29,7 +29,7 @@ def test_pinned_directory_profile_and_real_sandbox_binding(tmp_path):
         subprocess.run(['bash','-n',str(script)],check=True)
         (card/'input.bin').write_bytes(b'host-directory-input')
         result = subprocess.run(['bwrap','--unshare-all','--die-with-parent',
-            '--ro-bind','/usr','/usr','--symlink','usr/lib','/lib','--symlink','usr/lib','/lib64',
+            '--ro-bind','/usr','/usr','--ro-bind-try','/lib','/lib','--ro-bind-try','/lib64','/lib64',
             '--proc','/proc','--dev','/dev','--dir','/sd','--bind-fd',str(lease['fd']),'/sd',
             '--','/usr/bin/cat','/sd/input.bin'],pass_fds=(lease['fd'],),capture_output=True,timeout=10)
         assert result.returncode == 0 and result.stdout == b'host-directory-input'
