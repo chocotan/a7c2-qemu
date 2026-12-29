@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* One virtual JPEG_R word per instance; no status, IRQ or firmware shadow handling. */
 #include "qemu/osdep.h"
+#include "qapi/error.h"
 #include "qemu/module.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/core/sysbus.h"
@@ -18,20 +19,17 @@ struct CpF55aWord {
     MemoryRegion prefix;
     uint32_t word;
     unsigned logged;
-    bool jpeg_r1;
+    uint8_t bank;
 };
 
-static const char *bank_tag(const CpF55aWord *s)
-{
-    return s->jpeg_r1 ? "CP_F55B" : "CP_F55A";
-}
+static const char *const bank_tags[] = { "CP_F55A", "CP_F55B", "CP_F55C", "CP_F55D", "CP_F55E" };
 
 static void observe(CpF55aWord *s, const char *op, hwaddr off, unsigned size, uint64_t data)
 {
     if (s->logged < 1536) { /* Full boundary matrix includes before/after lane reads. */
         s->logged++;
         fprintf(stderr, "%s op=%s offset=0x%" HWADDR_PRIx " size=%u value=0x%" PRIx64 "\n",
-                bank_tag(s), op, off, size, data);
+                bank_tags[s->bank], op, off, size, data);
     }
 }
 
@@ -81,8 +79,9 @@ static const MemoryRegionOps ops = {
  * overlap before modelling a neighbour. Already split inputs are out of scope. */
 static bool reject_prefix(void *opaque, hwaddr off, unsigned size, bool write, MemTxAttrs attrs)
 {
+    CpF55aWord *s = opaque;
     fprintf(stderr, "%s op=prefix-%s offset=0x%" HWADDR_PRIx " size=%u value=0x0\n",
-            bank_tag(opaque), write ? "write" : "read", off, size);
+            bank_tags[s->bank], write ? "write" : "read", off, size);
     return false;
 }
 
@@ -102,18 +101,24 @@ static void f55a_reset(DeviceState *dev)
 static void f55a_realize(DeviceState *dev, Error **errp)
 {
     CpF55aWord *s = CP_F55A_WORD(dev);
+    g_autofree char *name = NULL;
+    g_autofree char *reject = NULL;
+
+    if (s->bank >= ARRAY_SIZE(bank_tags)) {
+        error_setg(errp, "Unknown JPEG_R bank %u", s->bank);
+        return;
+    }
+    name = g_strdup_printf("a7c2-cp-f55%c-word", 'a' + s->bank);
+    reject = g_strconcat(name, "-reject", NULL);
     f55a_reset(dev);
-    memory_region_init_io(&s->regs, OBJECT(dev), &ops, s,
-                          s->jpeg_r1 ? "a7c2-cp-f55b-word" : TYPE_CP_F55A_WORD, 4);
+    memory_region_init_io(&s->regs, OBJECT(dev), &ops, s, name, 4);
     sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs);
-    memory_region_init_io(&s->prefix, OBJECT(dev), &prefix_ops, s,
-                          s->jpeg_r1 ? "a7c2-cp-f55b-word-reject" : TYPE_CP_F55A_WORD "-reject",
-                          F55A_REJECT_BYTES);
+    memory_region_init_io(&s->prefix, OBJECT(dev), &prefix_ops, s, reject, F55A_REJECT_BYTES);
     sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->prefix);
 }
 
 static const Property f55a_properties[] = {
-    DEFINE_PROP_BOOL("jpeg-r1", CpF55aWord, jpeg_r1, false),
+    DEFINE_PROP_UINT8("jpeg-bank", CpF55aWord, bank, 0),
 };
 
 static const VMStateDescription f55a_vmstate = {

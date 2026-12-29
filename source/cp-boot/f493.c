@@ -98,6 +98,18 @@ int f493_config_write_word(struct f493_config *s, unsigned word, uint32_t offset
     case F493_CONFIG_WORD_BCH7_LOW:
         s->bch7_low_last_write = value;
         break;
+    case F493_CONFIG_WORD_BANK2_A3_SELECT:
+        s->bank2_a3_select = value;
+        break;
+    case F493_CONFIG_WORD_BANK2_INPUT20_CONFIG:
+        s->bank2_input20_config = value;
+        break;
+    case F493_CONFIG_WORD_BANK0_A3_SELECT:
+        s->bank0_a3_select = value;
+        break;
+    case F493_CONFIG_WORD_BANK0_INPUT21_CONFIG:
+        s->bank0_input21_config = value;
+        break;
     default:
         return F493_CONFIG_ERR_ACCESS;
     }

@@ -275,7 +275,10 @@ def proof(recipe):
                          finv_1_bit=22,async_1_bit=22,shared_bits_zero_only=True)],
                 htp_r68_covered_by=[[25,0xf54101b8,0x10],[26,0xf54109a0,0x10],[27,0xf5410170,0x10],[28,0xf5410910,0x20]],
                 htp_ext_device='a7c2-cp-htp-ext',htp_ext_windows=[[0xf5411400,0xc],[0xf5400610,0x4],[0xf5400e10,0x4],[0xf5400620,0x4],[0xf5400630,0x4],[0xf5400e20,0x4],[0xf5400e30,0x4],[0xf54004f4,0x4],[0xf5400cf4,0x4],[0xf5400e00,0x4],[0xf5400600,0x4],[0xf54004f8,4],[0xf5400cf0,4],[0xf54004f0,4],
-                    [0xf5400500,12],[0xf5400d00,8],[0xf54004fc,4],[0xf5400cf9,7]],htp_ext_state='link:htp',htp_main_regions=32,
+                    [0xf5400500,12],[0xf5400d00,8],[0xf54004fc,4],[0xf5400cf9,7],
+                    [0xf5400510,12],[0xf5400d10,8],[0xf540050c,4],[0xf5400d09,7],
+                    [0xf5400520,12],[0xf5400d20,8],[0xf540051c,4],[0xf5400d19,7],
+                    [0xf5400530,12],[0xf5400d30,8],[0xf540052c,4],[0xf5400d29,7]],htp_ext_state='link:htp',htp_main_regions=32,
                 htp_r69_groups=[
                     dict(name='VFC',device='a7c2-cp-htp-ext',control_base=0xf5411400,en_base=0xf5411404,reset_base=0xf5411408,
                          control_mask=0x03ff0701,en_mask=0x28d,reset_mask=0x3ff,en_physical_reset_known=False,ready_or_ack=False),
@@ -301,6 +304,8 @@ def proof(recipe):
                 adc_clkctl=copy.deepcopy(recipe['ADC_CLKCTL']),
                 gpio1_func=copy.deepcopy(recipe['GPIO1_FUNC']),
                 f493_config=dict(device='a7c2-cp-f493-config',window=[0xf49300ec,0x4],windows=[[0xf49300e4,0x4],[0xf49300e8,0x4],[0xf49300ec,0x4]],bank0=dict(windows=[[0xf4830100,0x4],[0xf48300f8,0x4]],model_reset=0,physical_reset_known=False,pending=False,irq=False,counter=False,ready=False,clock=False,reset=False,dmmcfg_side_effect=False,bank1_bank2_mapped=False),bank1=dict(windows=[[0xf4840100,0x4],[0xf48400f8,0x4]],model_reset=0,physical_reset_known=False,pending=False,irq=False,counter=False,ready=False,clock=False,reset=False,dmmcfg_side_effect=False,bank2_mapped=False),bank2=dict(windows=[[0xf4850100,0x4],[0xf48500f8,0x4]],model_reset=0,physical_reset_known=False,pending=False,irq=False,counter=False,ready=False,clock=False,reset=False,dmmcfg_side_effect=False,bank3_mapped=False),bank2_mapped=True,bank3_mapped=False,model_reset=0,physical_reset_known=False,
+                                 a3=dict(windows=[[0xf485004c,4],[0xf48500b0,4],[0xf483004c,4],[0xf48300b4,4]],prefix=7,native_cp_only=True,
+                                         write_only=True,independent=True,physical_reset_known=False,irq=False),
                                  bch7=dict(high_window=[0xf483014c,0x4],low_window=[0xf4830148,0x4],high_candidate=0x12647a,low_candidate=0x10,high_fresh_actual=False,low_fresh_actual=False,independent=True,bank_stride=0x140,timer_compare=False,auto_clear=False,pending=False,irq=False,ready=False),
                                  semantics='last-write-32bit-storage',readback_comparison=False,dsb=False,ready_or_ack=False,
                                  irq=False,clock=False,reset=False,dmmcfg_side_effect=False,side_effects=False),
@@ -344,8 +349,9 @@ def proof(recipe):
                 ap_gpio_output_readback_profile='virtual-native-ap-gpio-output-readback-v1',
                 ap_gpio_output_readback_default_off=True,ap_gpio_output_readback_mask=0x300,
                 ap_gpio_output_source='local-port18-wdata-latch',ap_gpio_output_physical_readback_verified=False)
-    result['f55b_word']=dict(result['f55a_word'],window=[0xf55b1214,4],reject_prefix=[0xf55b120d,7],
-                             native_cp_only=True,bank=1,independent=True)
+    for i,base in enumerate((0xf55b1214,0xf55c1214,0xf55d1214,0xf55e1214),1):
+        result[f'{base>>16:x}_word']=dict(result['f55a_word'],window=[base,4],reject_prefix=[base-7,7],
+                                         native_cp_only=True,bank=i,independent=True)
     for name, digest in result['sources'].items():
         target = 'hw/gpio/notify-qemu.c' if name=='native-notify-qemu.c' else 'hw/misc/a7c2-cp/'+name
         result['outputs'][target] = digest
@@ -803,7 +809,7 @@ def test_compiled_copy_must_match_current_source(recipe, target):
     ('f493_config',{}),
     ('f493_counter',{}),
     ('f55a_word',{}),('p2s_config',{}),
-    ('f55b_word',{}),
+    ('f55b_word',{}),('f55c_word',{}),('f55d_word',{}),('f55e_word',{}),
     ('htp_r68_physical_reset_known',True),
     ('htp_r68_ready_or_ack',True),
     ('htp_mtg_syn_async_2_mask',0x01000000),
@@ -1039,7 +1045,7 @@ def test_diagnostic_scope_drift_rejected(recipe,field,wrong):
                                   'htp_r68_groups','htp_r68_covered_by',
                                   'htp_ext_device','htp_ext_windows','htp_ext_state','htp_main_regions','htp_r69_groups','htp_r79_groups','htp_r80_groups','htp_r104_groups','htp_r107_groups','htp_r108_groups','f493_config','f493_counter','f55a_word','p2s_config',
                                   'htp_r68_physical_reset_known','htp_r68_ready_or_ack',
-                                  'f55b_word',
+                                  'f55b_word','f55c_word','f55d_word','f55e_word',
                                   'p1_spi_component_profile','p1_spi_component_default_off','p1_spi_peer_verified','p1_dma_max_bytes',
                                   'ap_gpio_output_readback_profile','ap_gpio_output_readback_default_off',
                                   'ap_gpio_output_readback_mask','ap_gpio_output_source',

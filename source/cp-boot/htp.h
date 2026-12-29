@@ -464,7 +464,7 @@
 #define CP_HTP_WORD_04F0_WINDOW_SIZE 0x4u
 
 /* Enabled prefix after selector 118. Increase only for confirmed indices. */
-#define CP_HTP_SELECTOR_COUNT 1u
+#define CP_HTP_SELECTOR_COUNT 4u
 _Static_assert(CP_HTP_SELECTOR_COUNT >= 1 && CP_HTP_SELECTOR_COUNT <= 4,
                "only selectors 119..122 have this layout");
 #define CP_HTP_SELECTOR_LOW(i)  (CP_HTP_WORD_04F0_ADDRESS + 16u * (i))

@@ -22,7 +22,9 @@ struct CpF493ConfigState {
 
 static void observe(CpF493ConfigState *s, unsigned word, const char *op, uint64_t value, int result)
 {
-    static const char *const names[] = { "ec", "e4", "e8", "bank0_100", "bank0_f8", "bank1_100", "bank1_f8", "bank2_100", "bank2_f8", "bch7_high_14c", "bch7_low_148" };
+    static const char *const names[] = { "ec", "e4", "e8", "bank0_100", "bank0_f8", "bank1_100", "bank1_f8", "bank2_100", "bank2_f8", "bch7_high_14c", "bch7_low_148",
+        "bank2_a3_select", "bank2_input20_config", "bank0_a3_select", "bank0_input21_config" };
+    _Static_assert(ARRAY_SIZE(names) == F493_CONFIG_WORD_COUNT, "Missing F493 log label");
     if (s->logged++ < F493_CONFIG_LOG_CAP) {
         fprintf(stderr, "CP_F493_CONFIG profile=virtual-cp-f493-config-v1"
                 " word=%s op=%s offset=0x0 value=0x%" PRIx64 " result=%d"
@@ -31,12 +33,20 @@ static void observe(CpF493ConfigState *s, unsigned word, const char *op, uint64_
     }
 }
 
+/* Reject intact requests starting up to seven bytes before a write-only word. */
+#define A_PREFIX 7u
+static bool a_config_word(unsigned word)
+{
+    return word >= F493_CONFIG_WORD_BANK2_A3_SELECT && word <= F493_CONFIG_WORD_BANK0_INPUT21_CONFIG;
+}
+
 static bool f493_config_accepts(void *opaque, hwaddr offset, unsigned size,
                                 bool is_write, MemTxAttrs attrs)
 {
-    (void)opaque;
-    (void)is_write;
-    (void)attrs;
+    CpF493ConfigWindow *window = opaque;
+    if (a_config_word(window->word)) {
+        return is_write && offset == A_PREFIX && size == 4;
+    }
     return offset == 0 && size == 4;
 }
 
@@ -65,7 +75,7 @@ static MemTxResult f493_config_mmio_write(void *opaque, hwaddr offset, uint64_t 
     int rc = F493_CONFIG_ERR_ACCESS;
 
     if (f493_config_accepts(opaque, offset, size, true, attrs)) {
-        rc = f493_config_write_word(&window->dev->state, window->word, offset, value);
+        rc = f493_config_write_word(&window->dev->state, window->word, 0, value);
     }
     observe(window->dev, window->word, "write", value, rc);
     return rc == F493_CONFIG_OK ? MEMTX_OK : MEMTX_ERROR;
@@ -77,6 +87,13 @@ static const MemoryRegionOps f493_config_ops = {
     .endianness = DEVICE_LITTLE_ENDIAN,
     .valid = { .min_access_size = 4, .max_access_size = 4, .unaligned = false, .accepts = f493_config_accepts },
     .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = false },
+};
+
+static const MemoryRegionOps a_config_ops = {
+    .write_with_attrs = f493_config_mmio_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .max_access_size = 8, .unaligned = true, .accepts = f493_config_accepts },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = true },
 };
 
 static void f493_config_device_reset(DeviceState *dev)
@@ -95,10 +112,11 @@ static void f493_config_realize(DeviceState *dev, Error **errp)
     f493_config_device_reset(dev);
     for (unsigned word = 0; word < F493_CONFIG_WORD_COUNT; word++) {
         CpF493ConfigWindow *window = &s->windows[word];
+        bool write_only = a_config_word(word);
         window->dev = s;
         window->word = word;
-        memory_region_init_io(&s->regs[word], OBJECT(dev), &f493_config_ops, window,
-                              TYPE_CP_F493_CONFIG, F493_CONFIG_WINDOW_SIZE);
+        memory_region_init_io(&s->regs[word], OBJECT(dev), write_only ? &a_config_ops : &f493_config_ops,
+                              window, TYPE_CP_F493_CONFIG, F493_CONFIG_WINDOW_SIZE + (write_only ? A_PREFIX : 0));
         sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs[word]);
     }
 }

@@ -158,7 +158,7 @@ HTP_R80_GROUPS=[
 # r104: selector-118 opaque 32-bit words. 0xf54004f4 is the r103b dynamic stop (b7164e stored 1; #853); the static base+4
 # order then writes 4, 16 and the +0x800 pair 0xf5400cf4 with 1, 4, 16 (#856). 0xf54004f4 lies 0xcc below the window base
 # (signed core offset -0xcc) and is dispatched by absolute address: no unsigned core offset is computed and no window is
-# extended. 0xf5400cf8 and indices 2..4 remain unmapped; r111 stopped on index 1's 0xf5400504 store.
+# extended. 0xf5400cf8 remains unmapped; selectors 119..122 have independent rows.
 # No RMW/set_bit, fixed read-back or ready/ACK/IRQ/
 # clock/reset side effect.
 HTP_R104_GROUPS=[
@@ -191,6 +191,8 @@ HTP_R108_GROUPS=[
 # e4/e8 and every neighbour remain unmapped. model_reset=0 is not a physical-reset claim.
 F493_CONFIG_DEVICE='a7c2-cp-f493-config'
 F493_CONFIG=dict(device=F493_CONFIG_DEVICE,window=[0xf49300ec,0x4],windows=[[0xf49300e4,0x4],[0xf49300e8,0x4],[0xf49300ec,0x4]],bank0=dict(windows=[[0xf4830100,0x4],[0xf48300f8,0x4]],model_reset=0,physical_reset_known=False,pending=False,irq=False,counter=False,ready=False,clock=False,reset=False,dmmcfg_side_effect=False,bank1_bank2_mapped=False),bank1=dict(windows=[[0xf4840100,0x4],[0xf48400f8,0x4]],model_reset=0,physical_reset_known=False,pending=False,irq=False,counter=False,ready=False,clock=False,reset=False,dmmcfg_side_effect=False,bank2_mapped=False),bank2=dict(windows=[[0xf4850100,0x4],[0xf48500f8,0x4]],model_reset=0,physical_reset_known=False,pending=False,irq=False,counter=False,ready=False,clock=False,reset=False,dmmcfg_side_effect=False,bank3_mapped=False),bank2_mapped=True,bank3_mapped=False,model_reset=0,physical_reset_known=False,
+                 a3=dict(windows=[[0xf485004c,4],[0xf48500b0,4],[0xf483004c,4],[0xf48300b4,4]],prefix=7,native_cp_only=True,
+                         write_only=True,independent=True,physical_reset_known=False,irq=False),
                  bch7=dict(high_window=[0xf483014c,0x4],low_window=[0xf4830148,0x4],
                            high_candidate=0x12647a,low_candidate=0x10,high_fresh_actual=False,low_fresh_actual=False,
                            independent=True,bank_stride=0x140,timer_compare=False,auto_clear=False,
@@ -279,8 +281,9 @@ F55A_WORD=dict(device='a7c2-cp-f55a-word',window=[0xf55a1214,4],endianness='litt
                irq=False,side_effects=False,firmware_rmw=True,cross_boundary_atomicity_verified=False,
                reject_prefix=[0xf55a1214-F55A_REJECT_BYTES,F55A_REJECT_BYTES],prefix_backing=False,
                prefix_accepts=False,prefix_max_access_size=F55A_MAX_ACCESS)
-F55B_WORD=dict(F55A_WORD,window=[0xf55b1214,4],reject_prefix=[0xf55b1214-F55A_REJECT_BYTES,F55A_REJECT_BYTES],
-               native_cp_only=True,bank=1,independent=True)
+JPEG_WORDS={f'{base>>16:x}_word':dict(F55A_WORD,window=[base,4],
+            reject_prefix=[base-F55A_REJECT_BYTES,F55A_REJECT_BYTES],native_cp_only=True,bank=i,independent=True)
+            for i,base in enumerate(range(0xf55b1214,0xf55f1214,0x10000),1)}
 P2S_CONFIG=dict(device='a7c2-cp-p2s-config',profile='cold-empty-irq-config-v1',native_cp_only=True,
                 window=[0xf4800904,8],reject_prefix=[0xf48008fd,7],aligned_bytes=4,enable_mask=1,
                 enable_initial=0,clear_request=1,pending=False,irq=False,transfer=False,
@@ -464,26 +467,27 @@ INSERT='''    const char *peripherals = g_getenv("QEMU_CP_BOOT_PERIPHERALS");
         }
         sysbus_mmio_map(f55a_bus, 1, f55a_base - reject_bytes);
         fprintf(stderr, "CP_F55A_PREFIX vacant_bytes=%u target_bytes=4 reject_only=1\\n", reject_bytes);
-        if (native_link_enabled("cp")) {
-            const hwaddr base = 0xf55b1214;
+        const unsigned jpeg_last = native_link_enabled("cp") ? 4 : 0;
+        for (unsigned bank = 1; bank <= jpeg_last; bank++) {
+            const hwaddr base = 0xf55a1214 + bank * 0x10000;
             DeviceState *word = qdev_new("a7c2-cp-f55a-word");
             SysBusDevice *bus = SYS_BUS_DEVICE(word);
-            qdev_prop_set_bit(word, "jpeg-r1", true);
+            qdev_prop_set_uint8(word, "jpeg-bank", bank);
             sysbus_realize_and_unref(bus, &error_fatal);
             if (memory_region_size(sysbus_mmio_get_region(bus, 0)) != 4 ||
                 memory_region_size(sysbus_mmio_get_region(bus, 1)) != 7) {
-                error_report("Unexpected F55B word or rejection prefix size");
+                error_report("Unexpected JPEG_R%u word or rejection prefix size", bank);
                 exit(1);
             }
             for (unsigned i = 0; i < 11; i++) {
                 if (memory_region_present(get_system_memory(), base - 7 + i)) {
-                    error_report("F55B region occupied at prefix plus %u", i);
+                    error_report("JPEG_R%u region occupied at prefix plus %u", bank, i);
                     exit(1);
                 }
             }
             sysbus_mmio_map(bus, 0, base);
             sysbus_mmio_map(bus, 1, base - 7);
-            fprintf(stderr, "CP_F55B_PREFIX vacant_bytes=7 target_bytes=4 reject_only=1\\n");
+            fprintf(stderr, "CP_F55%c_PREFIX vacant_bytes=7 target_bytes=4 reject_only=1\\n", 'A' + bank);
         }
         if (p2s_profile) {
             const hwaddr base = 0xf48008fd;
@@ -520,6 +524,23 @@ INSERT='''    const char *peripherals = g_getenv("QEMU_CP_BOOT_PERIPHERALS");
         /* r106: independent B-channel7 high/low last-write words; no timer/compare/IRQ state. */
         sysbus_mmio_map(f493_bus, 9, 0xf483014c);
         sysbus_mmio_map(f493_bus, 10, 0xf4830148);
+        if (native_link_enabled("cp")) {
+            const hwaddr a3_words[] = { 0xf485004c, 0xf48500b0, 0xf483004c, 0xf48300b4 };
+            for (unsigned i = 0; i < ARRAY_SIZE(a3_words); i++) {
+                hwaddr start = a3_words[i] - 7;
+                if (memory_region_size(sysbus_mmio_get_region(f493_bus, 11 + i)) != 11) {
+                    error_report("Unexpected F493 A3 window size");
+                    exit(1);
+                }
+                for (unsigned j = 0; j < 11; j++) {
+                    if (memory_region_present(get_system_memory(), start + j)) {
+                        error_report("F493 A3 slot %u occupied at +%u", i, j);
+                        exit(1);
+                    }
+                }
+                sysbus_mmio_map(f493_bus, 11 + i, start);
+            }
+        }
         DeviceState *scu = qdev_new("a7c2-cp-scu");
         for (unsigned bank = 0; bank < 5; bank++) {
             char property[8];
@@ -1034,7 +1055,7 @@ def validate_receipt(proof,inherited):
         proof.get('f493_config')!=F493_CONFIG or
         proof.get('f493_counter')!=F493_COUNTER or
         proof.get('f55a_word')!=F55A_WORD or proof.get('p2s_config')!=P2S_CONFIG or
-        proof.get('f55b_word')!=F55B_WORD or
+        any(proof.get(k)!=word for k,word in JPEG_WORDS.items()) or
         proof.get('scu_clksel5')!=SCU_CLKSEL5 or proof.get('scu_state_a')!=SCU_STATE_A or proof.get('srst_misc_clr')!=SRST_MISC_CLR or proof.get('adc_clkctl')!=ADC_CLKCTL or proof.get('gpio1_func')!=GPIO1_FUNC or
         proof.get('htp_r68_physical_reset_known') is not False or
         proof.get('htp_r68_ready_or_ack') is not False or
@@ -1421,7 +1442,7 @@ def stage(tree):
         f493_config=dict(F493_CONFIG),
         f493_counter=dict(F493_COUNTER),
         f55a_word=dict(F55A_WORD),p2s_config=dict(P2S_CONFIG),
-        f55b_word=dict(F55B_WORD),
+        **JPEG_WORDS,
         scu_clksel5=dict(SCU_CLKSEL5),
         scu_state_a=dict(SCU_STATE_A),
         srst_misc_clr=dict(SRST_MISC_CLR),

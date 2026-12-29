@@ -2602,7 +2602,7 @@ def jpeg_word(cp, result, bank, base):
         reply=cp.qtest(command)
         events=[]
         for line in log.read_bytes()[start:].decode(errors='replace').splitlines():
-            if line.startswith(('CP_F55A ','CP_F55B ')):
+            if line.startswith('CP_F55'):
                 need(line.startswith(tag+' '),'Unexpected other JPEG bank callback')
                 fields=dict(field.split('=',1) for field in line.split()[1:])
                 events.append([fields['op'],int(fields['offset'],16),int(fields['size']),int(fields['value'],16)])
@@ -2676,15 +2676,13 @@ def jpeg_word(cp, result, bank, base):
 
 
 def f55a_word(cp, result):
-    write0,lanes0=jpeg_word(cp,result,'f55a',0xf55a1214)
-    write1,lanes1=jpeg_word(cp,result,'f55b',0xf55b1214)
-    write1(0x42dc31ae)
-    first=[lanes0(),lanes1()]
-    need(first==[[0xc3,0,0x5a,0xa5],[0xae,0x31,0xdc,0x42]],'R1 changed R0')
-    write0(0xa012347e)
-    second=[lanes0(),lanes1()]
-    need(second==[[0x7e,0x34,0x12,0xa0],first[1]],'R0 changed R1')
-    result['jpeg_isolation']=dict(after_r1=first,after_r0=second)
+    banks=[jpeg_word(cp,result,f'f55{letter}',0xf55a1214+i*0x10000) for i,letter in enumerate('abcde')]
+    values=(0xa012347e,0x42dc31ae,0x9e52b60c,0x715ac8f3,0xec410b85)
+    for (write,_),value in zip(banks,values):
+        write(value)
+    observed=[lanes() for _,lanes in banks]
+    need(observed==[list(v.to_bytes(4,'little')) for v in values],'JPEG_R bank isolation differs')
+    result['jpeg_isolation']=observed
     return dict(device='a7c2-cp-f55a-word',all_negative_unchanged=True,model_reset=0,physical_reset_known=False,
                 ready_or_ack=False,physical_compatible=False,irq=False,side_effects=False)
 
@@ -3328,6 +3326,34 @@ def f493_config(cp):
     # The final read-backs are valid evidence, not rejected accesses; exclude them from the rejection segment.
     rejected_segment=logfile.read_bytes()[before:after_reject].decode(errors='replace')
     need('CP_F493_CONFIG' not in rejected_segment,'F493 rejected access reached the independent device')
+    # The qtest wire exposes data, not MemTxResult. Verify callbacks and reject read leakage separately.
+    r115_a3=dict(words={},write_only=True,aligned_w32_only=True,prefix_bytes=7,mmio_readback_used=False,
+                 memtx_status_observed=False,irq=False,status=False,ready_or_ack=False,fresh_actual=False,physical_compatible=False)
+    def probe(word,base,op,delta,value=None):
+        command=f'{op} {base+delta:#x}'+('' if value is None else f' {value:#x}')
+        start=logfile.stat().st_size
+        reply=cp.qtest(command)
+        events=[line for line in logfile.read_bytes()[start:].decode(errors='replace').splitlines()
+                if 'CP_F493_CONFIG' in line]
+        accepted=op=='writel' and delta==0
+        expected=[f'CP_F493_CONFIG profile=virtual-cp-f493-config-v1 word={word} op=write offset=0x0 '
+                  f'value={value:#x} result=0 physical_reset_known=0 side_effects=0 physical_compatible=0'] if accepted else []
+        tx=dict(command=command,delta=delta,reply=reply,events=events,accepted=bool(events))
+        r115_a3['words'][word]['transactions'].append(tx)
+        need(events==expected,'Unexpected or partial F493 callback: '+repr(tx))
+        if op.startswith('read'):
+            need(len(reply)==1 and re.fullmatch(r'0x0{1,16}',reply[0]),'Unexpected A3 read data: '+repr(tx))
+    for word,base,actual,sentinel in (('bank2_a3_select',0xf485004c,0x14,0xa55a31c7),
+                                     ('bank2_input20_config',0xf48500b0,1,0x5aa5ce38),
+                                     ('bank0_a3_select',0xf483004c,0x15,0x1234abce),
+                                     ('bank0_input21_config',0xf48300b4,1,0x7ee755aa)):
+        r115_a3['words'][word]=dict(address=hex(base),actual=hex(actual),sentinel=hex(sentinel),transactions=[])
+        probe(word,base,'writel',0,actual)
+        # One qtest command per whole access, including every overlapping start and both neighbours.
+        for delta in (-12,-8,*range(-7,4),4,8):
+            for kind,value in (('b',0x96),('w',0x5eed),('l',sentinel),('q',0x123456788badf00d)):
+                probe(word,base,'read'+kind,delta)
+                probe(word,base,'write'+kind,delta,value)
     return dict(profile='virtual-cp-f493-config-v1',address=hex(ec),bytes=4,model_reset=0,physical_reset_known=False,
                 candidate=dict(path='7a7262 write 0 completes',fresh_actual=False,transactions=candidate),
                 candidate_e4=dict(path='7a7240 write 0 completes',fresh_actual=False,transactions=candidate_e4),
@@ -3349,7 +3375,7 @@ def f493_config(cp):
                 generic_bank2_100=dict(claims_original_values=False,transactions=generic_bank2_100),
                 generic_bank2_f8=dict(claims_original_values=False,transactions=generic_bank2_f8),
                 three_bank_isolation=three_bank_isolation,
-                r106_bch7_pair=r106_pair,
+                r106_bch7_pair=r106_pair,r115_a3=r115_a3,
                 descriptor_layout=dict(bytes_per_record=0x20,records_per_bank=10,bank_stride=0x140,
                                        bank0_first_ram=0x17a8868,bank1_first_ram=0x17a89a8,bank2_first_ram=0x17a8ae8,
                                        descriptor36_bytes=0x24,descriptor36_records_per_bank=8,descriptor36_bank_stride=0x120,
