@@ -3,6 +3,7 @@
 #include "qemu/osdep.h"
 #include "qemu/module.h"
 #include "hw/core/sysbus.h"
+#include "hw/core/qdev-properties.h"
 #include "qapi/error.h"
 #include "migration/vmstate.h"
 #include "htp.h"
@@ -10,8 +11,42 @@
 #define TYPE_CP_HTP "a7c2-cp-htp"
 /* r69: exact transaction total of the htp qtest (1724 + 51 from the r69 block: VFC and
  * strobe candidate replay 32, generic field RMW 6, rejected writes 10, final reads 3).
- * The r69 runner derives the delta and proves cp_htp_lines == followed == this cap. */
-#define CP_HTP_LOG_CAP (1970u + 46u * CP_HTP_SELECTOR_COUNT + 10u) /* 5+26+5+2*5 per row, 2*5 old */
+ * r128 adds 42 aligned transactions for the five JPEG_IEC_MTG syncsel words and
+ * 0x830 bits 24..28. The runner derives the delta and proves cp_htp_lines ==
+ * followed == this cap. */
+/* r134/r135: exact replay of every remaining TBH word's static write sequence plus isolation (6)
+ * and final readback (3). r135 uses the tail-jump-corrected v2 table: replay 1284, total 1293. */
+#define CP_HTP_R134_QTEST_LINES 1293u
+/* r136: replay of the second TBH table's BFI target region (70 words; initial read plus four
+ * write/read values each = 630) plus isolation (6) and final readback (3). */
+#define CP_HTP_R136_QTEST_LINES 639u
+/* r138: four words x (initial read + four write/read pairs) = 36, plus isolation 6 and final 3. */
+#define CP_HTP_R138_QTEST_LINES 45u
+/* r142: the same four-word access family at 0xf3511000, also 36 replay + 6 isolation + 3 final lines. */
+#define CP_HTP_R142_QTEST_LINES 45u
+/* r144: the same four-word access family at 0xf3c11000, also 36 replay + 6 isolation + 3 final lines. */
+#define CP_HTP_R144_QTEST_LINES 45u
+/* r145: the same four-word access family at 0xf3822000, also 36 replay + 6 isolation + 3 final lines. */
+#define CP_HTP_R145_QTEST_LINES 45u
+/* r149: the same four-word access family at 0xf3922000, also 36 replay + 6 isolation + 3 final lines. */
+#define CP_HTP_R149_QTEST_LINES 45u
+/* r151: the same four-word access family at 0xf3c22000, also 36 replay + 6 isolation + 3 final lines. */
+#define CP_HTP_R151_QTEST_LINES 45u
+/* r152: the same four-word access family at 0xf3832000, also 36 replay + 6 isolation + 3 final lines. */
+#define CP_HTP_R152_QTEST_LINES 45u
+/* r154: the same four-word access family at 0xf3932000, also 36 replay + 6 isolation + 3 final lines. */
+#define CP_HTP_R154_QTEST_LINES 45u
+/* r156: the same four-word access family at 0xf3c32000, also 36 replay + 6 isolation + 3 final lines. */
+#define CP_HTP_R156_QTEST_LINES 45u
+/* r157: the same three packed-LSB word family at 0xf5408040, also 27 replay + 6 isolation + 3 final lines. */
+#define CP_HTP_R157_QTEST_LINES 36u
+/* r161: two Thumb RMW words at 0xf3480000/0010, also 18 replay + 4 isolation + 2 final lines. */
+#define CP_HTP_R161_QTEST_LINES 24u
+/* r160: the same four-word descriptor family at 0xf3582000, also 36 replay + 6 isolation + 3 final lines. */
+#define CP_HTP_R160_QTEST_LINES 45u
+/* r158: the same four-word descriptor family at 0xf3580000, also 36 replay + 6 isolation + 3 final lines. */
+#define CP_HTP_R158_QTEST_LINES 45u
+#define CP_HTP_LOG_CAP (1970u + 42u + 33u + 37u + 37u + 37u + CP_HTP_R134_QTEST_LINES + CP_HTP_R136_QTEST_LINES + CP_HTP_R138_QTEST_LINES + CP_HTP_R142_QTEST_LINES + CP_HTP_R144_QTEST_LINES + CP_HTP_R145_QTEST_LINES + CP_HTP_R149_QTEST_LINES + CP_HTP_R151_QTEST_LINES + CP_HTP_R152_QTEST_LINES + CP_HTP_R154_QTEST_LINES + CP_HTP_R156_QTEST_LINES + CP_HTP_R157_QTEST_LINES + CP_HTP_R158_QTEST_LINES + CP_HTP_R160_QTEST_LINES + CP_HTP_R161_QTEST_LINES + 2u + 46u * CP_HTP_SELECTOR_COUNT + 11u) /* 5+26+5+2*5 per row, 2*5 old, r130 33, r131 37, r132 37, r133 37, r134/r135 1293, r136 639 + 1 r128 lower-neighbour read */
 OBJECT_DECLARE_SIMPLE_TYPE(CpHtpState, CP_HTP)
 struct CpHtpState {
     SysBusDevice parent_obj;
@@ -1182,7 +1217,7 @@ static void htp_realize(DeviceState *dev, Error **errp)
  * register state and the CP_HTP log counter exist exactly once. */
 #define TYPE_CP_HTP_EXT "a7c2-cp-htp-ext"
 #define CP_HTP_EXT_LEGACY 14u
-#define CP_HTP_EXT_SLOTS (CP_HTP_EXT_LEGACY + 4u * CP_HTP_SELECTOR_COUNT)
+#define CP_HTP_EXT_SLOTS (CP_HTP_EXT_LEGACY + 4u * CP_HTP_SELECTOR_COUNT + 1u)
 _Static_assert(CP_HTP_EXT_SLOTS <= QDEV_MAX_MMIO, "HTP companion MMIO limit");
 OBJECT_DECLARE_SIMPLE_TYPE(CpHtpExtState, CP_HTP_EXT)
 struct CpHtpExtSlot {
@@ -1195,8 +1230,31 @@ struct CpHtpExtState {
     CpHtpState *htp;
     struct CpHtpExtSlot slot[CP_HTP_EXT_SLOTS];
     MemoryRegion regs[CP_HTP_EXT_SLOTS];
+    bool r130_words;
+    bool r131_words;
+    bool r132_words;
+    bool r133_words;
+    int32_t r134_bank; /* -1: none; 0..CP_HTP_R134_BANK_COUNT-1: one bank of the TBH word table */
+    int32_t r136_bank; /* -1: none; 0..CP_HTP_R136_BANK_COUNT-1: one bank of the BFI target region */
+    int32_t r138_bank; /* -1: none; 0: four first-base descriptor helper words */
+    int32_t r142_bank; /* -1: none; 0: four first-base descriptor helper words */
+    int32_t r144_bank; /* -1: none; 0: four first-base descriptor helper words */
+    int32_t r145_bank; /* -1: none; 0: four first-base descriptor helper words */
+    int32_t r149_bank; /* -1: none; 0: four first-base descriptor helper words */
+    int32_t r151_bank; /* -1: none; 0: four first-base descriptor helper words */
+    int32_t r152_bank; /* -1: none; 0: four first-base descriptor helper words */
+    int32_t r154_bank; /* -1: none; 0: four first-base descriptor helper words */
+    int32_t r156_bank; /* -1: none; 0: four first-base descriptor helper words */
+    int32_t r160_bank; /* -1: none; 0: four first-base descriptor helper words */
+    int32_t r158_bank; /* -1: none; 0: four first-base descriptor helper words */
+    int32_t r157_bank; /* -1: none; 0: three packed-LSB words */
+    int32_t r161_bank; /* -1: none; 0: two Thumb RMW words */
 };
-static const struct { hwaddr dispatch; hwaddr size; } htp_ext_windows[] = {
+struct CpHtpExtWindow {
+    hwaddr dispatch;
+    hwaddr size;
+};
+static const struct CpHtpExtWindow htp_ext_windows[] = {
     { CP_HTP_VFC_CONTROL_OFFSET, CP_HTP_VFC_WINDOW_SIZE },
     /* r79: opaque selector-102 words (#662/#663), one 4-byte window each; the main device keeps its 32 regions. */
     { CP_HTP_WORD_0610_OFFSET, CP_HTP_WORD_0610_WINDOW_SIZE },
@@ -1221,9 +1279,43 @@ static const struct { hwaddr dispatch; hwaddr size; } htp_ext_windows[] = {
                     { 0, 4 }, { 0, 7 }
     SELECTOR(1), SELECTOR(2), SELECTOR(3), SELECTOR(4),
 #undef SELECTOR
+    /* r128: five contiguous JPEG_IEC_MTG syncsel words at 0xf5410bc0..0xf5410bd0. */
+    { CP_HTP_MTG_JPEG_IEC_SYNCSEL_OFFSET, CP_HTP_MTG_JPEG_IEC_SYNCSEL_WINDOW_SIZE },
 };
-_Static_assert(ARRAY_SIZE(htp_ext_windows) == CP_HTP_EXT_LEGACY + 4u * 4u,
+_Static_assert(ARRAY_SIZE(htp_ext_windows) == CP_HTP_EXT_LEGACY + 4u * 4u + 1u,
                "unexpected HTP companion table layout");
+/* r130: selector-19 opaque words on a second a7c2-cp-htp-ext instance; the first
+ * companion instance already uses 31 of QDEV_MAX_MMIO=32 slots. */
+static const struct CpHtpExtWindow htp_ext_r130_windows[] = {
+    { CP_HTP_WORD_08D0_OFFSET, CP_HTP_WORD_08D0_WINDOW_SIZE },
+    { CP_HTP_WORD_00D0_ADDRESS, CP_HTP_WORD_00D0_WINDOW_SIZE },
+};
+_Static_assert(ARRAY_SIZE(htp_ext_r130_windows) <= CP_HTP_EXT_SLOTS,
+               "HTP r130 companion window count exceeds the region array");
+/* r131: selector-93 opaque words on a third a7c2-cp-htp-ext instance; the r130
+ * companion keeps its two validated words unchanged. */
+static const struct CpHtpExtWindow htp_ext_r131_windows[] = {
+    { CP_HTP_WORD_0810_OFFSET, CP_HTP_WORD_0810_WINDOW_SIZE },
+    { CP_HTP_WORD_0010_ADDRESS, CP_HTP_WORD_0010_WINDOW_SIZE },
+};
+_Static_assert(ARRAY_SIZE(htp_ext_r131_windows) <= CP_HTP_EXT_SLOTS,
+               "HTP r131 companion window count exceeds the region array");
+/* r132: selector-21 opaque words on a fourth a7c2-cp-htp-ext instance; the
+ * earlier companions keep their validated two words unchanged. */
+static const struct CpHtpExtWindow htp_ext_r132_windows[] = {
+    { CP_HTP_WORD_0840_OFFSET, CP_HTP_WORD_0840_WINDOW_SIZE },
+    { CP_HTP_WORD_0040_ADDRESS, CP_HTP_WORD_0040_WINDOW_SIZE },
+};
+_Static_assert(ARRAY_SIZE(htp_ext_r132_windows) <= CP_HTP_EXT_SLOTS,
+               "HTP r132 companion window count exceeds the region array");
+/* r133: selector-22 opaque words on a fifth a7c2-cp-htp-ext instance; the
+ * earlier companions keep their validated two words unchanged. */
+static const struct CpHtpExtWindow htp_ext_r133_windows[] = {
+    { CP_HTP_WORD_0850_OFFSET, CP_HTP_WORD_0850_WINDOW_SIZE },
+    { CP_HTP_WORD_0050_ADDRESS, CP_HTP_WORD_0050_WINDOW_SIZE },
+};
+_Static_assert(ARRAY_SIZE(htp_ext_r133_windows) <= CP_HTP_EXT_SLOTS,
+               "HTP r133 companion window count exceeds the region array");
 static MemTxResult htp_ext_mmio_read(void *opaque, hwaddr offset, uint64_t *value,
                                      unsigned size, MemTxAttrs attrs)
 {
@@ -1274,28 +1366,301 @@ static void htp_ext_instance_init(Object *obj)
 static void htp_ext_realize(DeviceState *dev, Error **errp)
 {
     CpHtpExtState *s = CP_HTP_EXT(dev);
+    const struct CpHtpExtWindow *table;
+    unsigned count;
     unsigned i;
     if (s->htp == NULL) {
         error_setg(errp, "%s requires the htp link", TYPE_CP_HTP_EXT);
         return;
     }
-    for (i = 0; i < CP_HTP_EXT_SLOTS; i++) {
+    {
+        unsigned modes = (s->r130_words ? 1u : 0u) + (s->r131_words ? 1u : 0u) +
+                         (s->r132_words ? 1u : 0u) + (s->r133_words ? 1u : 0u) +
+                         (s->r134_bank >= 0 ? 1u : 0u) + (s->r136_bank >= 0 ? 1u : 0u) +
+                         (s->r138_bank >= 0 ? 1u : 0u) + (s->r142_bank >= 0 ? 1u : 0u) + (s->r144_bank >= 0 ? 1u : 0u) + (s->r145_bank >= 0 ? 1u : 0u) + (s->r149_bank >= 0 ? 1u : 0u) + (s->r151_bank >= 0 ? 1u : 0u) + (s->r152_bank >= 0 ? 1u : 0u) + (s->r154_bank >= 0 ? 1u : 0u) + (s->r156_bank >= 0 ? 1u : 0u) + (s->r157_bank >= 0 ? 1u : 0u) + (s->r158_bank >= 0 ? 1u : 0u) + (s->r160_bank >= 0 ? 1u : 0u) + (s->r161_bank >= 0 ? 1u : 0u);
+        if (modes > 1u) {
+            error_setg(errp, "%s: r130-words, r131-words, r132-words, r133-words, r134-bank, r136-bank, r138-bank, r142-bank, r144-bank, r145-bank, r149-bank, r151-bank, r152-bank, r154-bank, r156-bank, r157-bank, r158-bank, r160-bank and r161-bank are mutually exclusive",
+                       TYPE_CP_HTP_EXT);
+            return;
+        }
+    }
+    if (s->r138_bank >= 0) {
+        if (s->r138_bank != 0) {
+            error_setg(errp, "%s: r138-bank %d out of range", TYPE_CP_HTP_EXT, s->r138_bank);
+            return;
+        }
+        for (i = 0; i < CP_HTP_R138_WORD_COUNT; i++) {
+            s->slot[i].ext = s;
+            s->slot[i].dispatch = cp_htp_r138_words[i].key;
+            memory_region_init_io(&s->regs[i], OBJECT(s), &htp_ext_ops, &s->slot[i],
+                                  TYPE_CP_HTP_EXT, 4);
+            sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs[i]);
+        }
+        return;
+    }
+    if (s->r142_bank >= 0) {
+        if (s->r142_bank != 0) {
+            error_setg(errp, "%s: r142-bank %d out of range", TYPE_CP_HTP_EXT, s->r142_bank);
+            return;
+        }
+        for (i = 0; i < CP_HTP_R142_WORD_COUNT; i++) {
+            s->slot[i].ext = s;
+            s->slot[i].dispatch = cp_htp_r142_words[i].key;
+            memory_region_init_io(&s->regs[i], OBJECT(s), &htp_ext_ops, &s->slot[i],
+                                  TYPE_CP_HTP_EXT, 4);
+            sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs[i]);
+        }
+        return;
+    }
+    if (s->r144_bank >= 0) {
+        if (s->r144_bank != 0) {
+            error_setg(errp, "%s: r144-bank %d out of range", TYPE_CP_HTP_EXT, s->r144_bank);
+            return;
+        }
+        for (i = 0; i < CP_HTP_R144_WORD_COUNT; i++) {
+            s->slot[i].ext = s;
+            s->slot[i].dispatch = cp_htp_r144_words[i].key;
+            memory_region_init_io(&s->regs[i], OBJECT(s), &htp_ext_ops, &s->slot[i],
+                                  TYPE_CP_HTP_EXT, 4);
+            sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs[i]);
+        }
+        return;
+    }
+    if (s->r145_bank >= 0) {
+        if (s->r145_bank != 0) {
+            error_setg(errp, "%s: r145-bank %d out of range", TYPE_CP_HTP_EXT, s->r145_bank);
+            return;
+        }
+        for (i = 0; i < CP_HTP_R145_WORD_COUNT; i++) {
+            s->slot[i].ext = s;
+            s->slot[i].dispatch = cp_htp_r145_words[i].key;
+            memory_region_init_io(&s->regs[i], OBJECT(s), &htp_ext_ops, &s->slot[i],
+                                  TYPE_CP_HTP_EXT, 4);
+            sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs[i]);
+        }
+        return;
+    }
+    if (s->r149_bank >= 0) {
+        if (s->r149_bank != 0) {
+            error_setg(errp, "%s: r149-bank %d out of range", TYPE_CP_HTP_EXT, s->r149_bank);
+            return;
+        }
+        for (i = 0; i < CP_HTP_R149_WORD_COUNT; i++) {
+            s->slot[i].ext = s;
+            s->slot[i].dispatch = cp_htp_r149_words[i].key;
+            memory_region_init_io(&s->regs[i], OBJECT(s), &htp_ext_ops, &s->slot[i],
+                                  TYPE_CP_HTP_EXT, 4);
+            sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs[i]);
+        }
+        return;
+    }
+    if (s->r151_bank >= 0) {
+        if (s->r151_bank != 0) {
+            error_setg(errp, "%s: r151-bank %d out of range", TYPE_CP_HTP_EXT, s->r151_bank);
+            return;
+        }
+        for (i = 0; i < CP_HTP_R151_WORD_COUNT; i++) {
+            s->slot[i].ext = s;
+            s->slot[i].dispatch = cp_htp_r151_words[i].key;
+            memory_region_init_io(&s->regs[i], OBJECT(s), &htp_ext_ops, &s->slot[i],
+                                  TYPE_CP_HTP_EXT, 4);
+            sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs[i]);
+        }
+        return;
+    }
+    if (s->r152_bank >= 0) {
+        if (s->r152_bank != 0) {
+            error_setg(errp, "%s: r152-bank %d out of range", TYPE_CP_HTP_EXT, s->r152_bank);
+            return;
+        }
+        for (i = 0; i < CP_HTP_R152_WORD_COUNT; i++) {
+            s->slot[i].ext = s;
+            s->slot[i].dispatch = cp_htp_r152_words[i].key;
+            memory_region_init_io(&s->regs[i], OBJECT(s), &htp_ext_ops, &s->slot[i],
+                                  TYPE_CP_HTP_EXT, 4);
+            sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs[i]);
+        }
+        return;
+    }
+    if (s->r154_bank >= 0) {
+        if (s->r154_bank != 0) {
+            error_setg(errp, "%s: r154-bank %d out of range", TYPE_CP_HTP_EXT, s->r154_bank);
+            return;
+        }
+        for (i = 0; i < CP_HTP_R154_WORD_COUNT; i++) {
+            s->slot[i].ext = s;
+            s->slot[i].dispatch = cp_htp_r154_words[i].key;
+            memory_region_init_io(&s->regs[i], OBJECT(s), &htp_ext_ops, &s->slot[i],
+                                  TYPE_CP_HTP_EXT, 4);
+            sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs[i]);
+        }
+        return;
+    }
+    if (s->r156_bank >= 0) {
+        if (s->r156_bank != 0) {
+            error_setg(errp, "%s: r156-bank %d out of range", TYPE_CP_HTP_EXT, s->r156_bank);
+            return;
+        }
+        for (i = 0; i < CP_HTP_R156_WORD_COUNT; i++) {
+            s->slot[i].ext = s;
+            s->slot[i].dispatch = cp_htp_r156_words[i].key;
+            memory_region_init_io(&s->regs[i], OBJECT(s), &htp_ext_ops, &s->slot[i],
+                                  TYPE_CP_HTP_EXT, 4);
+            sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs[i]);
+        }
+        return;
+    }
+    if (s->r160_bank >= 0) {
+        if (s->r160_bank != 0) {
+            error_setg(errp, "%s: r160-bank %d out of range", TYPE_CP_HTP_EXT, s->r160_bank);
+            return;
+        }
+        for (i = 0; i < CP_HTP_R160_WORD_COUNT; i++) {
+            s->slot[i].ext = s;
+            s->slot[i].dispatch = cp_htp_r160_words[i].key;
+            memory_region_init_io(&s->regs[i], OBJECT(s), &htp_ext_ops, &s->slot[i],
+                                  TYPE_CP_HTP_EXT, 4);
+            sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs[i]);
+        }
+        return;
+    }
+    if (s->r158_bank >= 0) {
+        if (s->r158_bank != 0) {
+            error_setg(errp, "%s: r158-bank %d out of range", TYPE_CP_HTP_EXT, s->r158_bank);
+            return;
+        }
+        for (i = 0; i < CP_HTP_R158_WORD_COUNT; i++) {
+            s->slot[i].ext = s;
+            s->slot[i].dispatch = cp_htp_r158_words[i].key;
+            memory_region_init_io(&s->regs[i], OBJECT(s), &htp_ext_ops, &s->slot[i],
+                                  TYPE_CP_HTP_EXT, 4);
+            sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs[i]);
+        }
+        return;
+    }
+    if (s->r157_bank >= 0) {
+        if (s->r157_bank != 0) {
+            error_setg(errp, "%s: r157-bank %d out of range", TYPE_CP_HTP_EXT, s->r157_bank);
+            return;
+        }
+        for (i = 0; i < CP_HTP_R157_WORD_COUNT; i++) {
+            s->slot[i].ext = s;
+            s->slot[i].dispatch = cp_htp_r157_words[i].key;
+            memory_region_init_io(&s->regs[i], OBJECT(s), &htp_ext_ops, &s->slot[i],
+                                  TYPE_CP_HTP_EXT, 4);
+            sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs[i]);
+        }
+        return;
+    }
+    if (s->r161_bank >= 0) {
+        if (s->r161_bank != 0) {
+            error_setg(errp, "%s: r161-bank %d out of range", TYPE_CP_HTP_EXT, s->r161_bank);
+            return;
+        }
+        for (i = 0; i < CP_HTP_R161_WORD_COUNT; i++) {
+            s->slot[i].ext = s;
+            s->slot[i].dispatch = cp_htp_r161_words[i].key;
+            memory_region_init_io(&s->regs[i], OBJECT(s), &htp_ext_ops, &s->slot[i],
+                                  TYPE_CP_HTP_EXT, 4);
+            sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs[i]);
+        }
+        return;
+    }
+    if (s->r136_bank >= 0) {
+        unsigned base;
+        if ((unsigned)s->r136_bank >= CP_HTP_R136_BANK_COUNT) {
+            error_setg(errp, "%s: r136-bank %d out of range", TYPE_CP_HTP_EXT, s->r136_bank);
+            return;
+        }
+        base = CP_HTP_R136_BANK_SLOTS * (unsigned)s->r136_bank;
+        count = CP_HTP_R136_BANK_SLOTS;
+        if (base + count > CP_HTP_R136_WORD_COUNT) {
+            count = CP_HTP_R136_WORD_COUNT - base;
+        }
+        for (i = 0; i < count; i++) {
+            s->slot[i].ext = s;
+            s->slot[i].dispatch = cp_htp_r136_words[base + i].key;
+            memory_region_init_io(&s->regs[i], OBJECT(s), &htp_ext_ops, &s->slot[i],
+                                  TYPE_CP_HTP_EXT, 4);
+            sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs[i]);
+        }
+        return;
+    }
+    if (s->r134_bank >= 0) {
+        unsigned base;
+        if ((unsigned)s->r134_bank >= CP_HTP_R134_BANK_COUNT) {
+            error_setg(errp, "%s: r134-bank %d out of range", TYPE_CP_HTP_EXT, s->r134_bank);
+            return;
+        }
+        base = CP_HTP_R134_BANK_SLOTS * (unsigned)s->r134_bank;
+        count = CP_HTP_R134_BANK_SLOTS;
+        if (base + count > CP_HTP_R134_WINDOW_COUNT) {
+            count = CP_HTP_R134_WINDOW_COUNT - base;
+        }
+        for (i = 0; i < count; i++) {
+            s->slot[i].ext = s;
+            s->slot[i].dispatch = cp_htp_r134_words[cp_htp_r134_windowed[base + i]].key;
+            memory_region_init_io(&s->regs[i], OBJECT(s), &htp_ext_ops, &s->slot[i],
+                                  TYPE_CP_HTP_EXT, 4);
+            sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs[i]);
+        }
+        return;
+    }
+    if (s->r133_words) {
+        table = htp_ext_r133_windows;
+        count = ARRAY_SIZE(htp_ext_r133_windows);
+    } else if (s->r132_words) {
+        table = htp_ext_r132_windows;
+        count = ARRAY_SIZE(htp_ext_r132_windows);
+    } else if (s->r131_words) {
+        table = htp_ext_r131_windows;
+        count = ARRAY_SIZE(htp_ext_r131_windows);
+    } else if (s->r130_words) {
+        table = htp_ext_r130_windows;
+        count = ARRAY_SIZE(htp_ext_r130_windows);
+    } else {
+        table = htp_ext_windows;
+        count = CP_HTP_EXT_SLOTS;
+    }
+    for (i = 0; i < count; i++) {
         const MemoryRegionOps *ops = &htp_ext_ops;
 
-        if (i >= CP_HTP_EXT_LEGACY) {
-            ops = htp_ext_windows[i].dispatch ? &htp_selector_ops : &htp_prefix_ops;
+        if (!s->r130_words && !s->r131_words && !s->r132_words && !s->r133_words && i >= CP_HTP_EXT_LEGACY) {
+            ops = table[i].dispatch ? &htp_selector_ops : &htp_prefix_ops;
         }
         s->slot[i].ext = s;
-        s->slot[i].dispatch = htp_ext_windows[i].dispatch;
+        s->slot[i].dispatch = table[i].dispatch;
         memory_region_init_io(&s->regs[i], OBJECT(s), ops, &s->slot[i],
-                              TYPE_CP_HTP_EXT, htp_ext_windows[i].size);
+                              TYPE_CP_HTP_EXT, table[i].size);
         sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs[i]);
     }
 }
+static const Property htp_ext_properties[] = {
+    DEFINE_PROP_BOOL("r130-words", CpHtpExtState, r130_words, false),
+    DEFINE_PROP_BOOL("r131-words", CpHtpExtState, r131_words, false),
+    DEFINE_PROP_BOOL("r132-words", CpHtpExtState, r132_words, false),
+    DEFINE_PROP_BOOL("r133-words", CpHtpExtState, r133_words, false),
+    DEFINE_PROP_INT32("r134-bank", CpHtpExtState, r134_bank, -1),
+    DEFINE_PROP_INT32("r136-bank", CpHtpExtState, r136_bank, -1),
+    DEFINE_PROP_INT32("r138-bank", CpHtpExtState, r138_bank, -1),
+    DEFINE_PROP_INT32("r142-bank", CpHtpExtState, r142_bank, -1),
+    DEFINE_PROP_INT32("r144-bank", CpHtpExtState, r144_bank, -1),
+    DEFINE_PROP_INT32("r145-bank", CpHtpExtState, r145_bank, -1),
+    DEFINE_PROP_INT32("r149-bank", CpHtpExtState, r149_bank, -1),
+    DEFINE_PROP_INT32("r151-bank", CpHtpExtState, r151_bank, -1),
+    DEFINE_PROP_INT32("r152-bank", CpHtpExtState, r152_bank, -1),
+    DEFINE_PROP_INT32("r154-bank", CpHtpExtState, r154_bank, -1),
+    DEFINE_PROP_INT32("r156-bank", CpHtpExtState, r156_bank, -1),
+    DEFINE_PROP_INT32("r160-bank", CpHtpExtState, r160_bank, -1),
+    DEFINE_PROP_INT32("r158-bank", CpHtpExtState, r158_bank, -1),
+    DEFINE_PROP_INT32("r157-bank", CpHtpExtState, r157_bank, -1),
+    DEFINE_PROP_INT32("r161-bank", CpHtpExtState, r161_bank, -1),
+};
 static void htp_ext_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
     dc->realize = htp_ext_realize;
+    device_class_set_props(dc, htp_ext_properties);
     dc->desc = "Companion windows for non-adjacent CP HTP words (state lives in a7c2-cp-htp)";
 }
 static const TypeInfo htp_ext_type = {

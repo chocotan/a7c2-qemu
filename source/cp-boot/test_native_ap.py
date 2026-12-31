@@ -199,6 +199,45 @@ def test_generated_linux_ddr_fits_existing_backing_and_peer_view(monkeypatch,pro
     assert 0x504000000<0x580000000<=0x400000000+size
 
 
+def test_native_dmm_load_keeps_original_icdt_order_only_for_native_pair():
+    product = Path(__file__).resolve().parents[2]
+    source = (product/'runtime/analysis/qemu-menu-probe.py').read_text()
+    compile(source, 'qemu-menu-probe.py', 'exec')
+    block = source.split('if args.load_dmm:', 1)[1].split('# input/ioexp/', 1)[0]
+    assert block.count('insmod /usr/kmod/icdt.ko') == 1
+    assert block.count('if native_pair is not None else []) + [') == 1
+    assert block.index('insmod /usr/kmod/dmm.ko') < block.index('insmod /usr/kmod/icdt.ko') < block.index('if native_pair is not None else []) + [') < block.index('insmod /usr/kmod/grm_ma.ko')
+    assert 'insmod /usr/kmod/liro.ko' not in block
+    assert block.count('if native_pair is not None else []') == 1
+    assert 'if native_pair is None' not in block
+    factory = (product/'runtime/analysis/menu-root/sbin/initrc/insmod_drv2').read_text()
+    assert factory.index('insmod /usr/kmod/dmm.ko') < factory.index('insmod /usr/kmod/icdt.ko') < factory.index('insmod /usr/kmod/grm_ma.ko')
+
+
+def test_native_aif_clock_intent_is_ap_only_and_has_no_completion():
+    source=Path(__file__).parent
+    link=(source/'native-link-ap.inc').read_text()
+    device=(source/'aif-clock-qemu.c').read_text()
+    assert link.count('qdev_new("a7c2-cp-aif-clock")') == 1
+    assert 'memory_region_add_subregion_overlap(sysmem, 0xf3402019,' in link
+    assert '.accepts = aif_accepts' in device
+    assert '.write_with_attrs = aif_write_attrs' in device
+    assert '.unaligned = true' in device
+    assert 'clock_started_verified=0' in device and 'read_response_known=0' in device
+    assert 'readback_hardware_verified=0' in device and 'intent-read' in device
+    assert 'qemu_set_irq' not in device
+    board=(source.parents[1]/'runtime/analysis/native_pcie_board.py').read_text()
+    assert "('sony-native-aif-clock-alias',0xf3402000,0x1000)" in board
+    assert "('sony-native-sysv-low-alias',0xf3400000,0x1000)" in board
+    assert "('sony-native-aux-control-alias',0xf30a1000,0x1000)" in board
+    assert "('sony-native-dma0-alias',0xf1058000,0x1000)" in board
+    recipe=runpy.run_path(str(source/'stage-peripherals.py'))
+    assert recipe['AIF_CLOCK']['native_ap_only'] is True
+    assert recipe['AIF_CLOCK']['ready_or_ack'] is False
+    assert recipe['AIF_CLOCK']['readback_model']=='last-written-intent-test-shim'
+    assert recipe['AIF_CLOCK']['readback_hardware_verified'] is False
+
+
 def test_native_qmp_quit_and_unavailable_teardown_are_guarded():
     product=Path(__file__).resolve().parents[2]
     source=(product/'runtime/analysis/qemu-menu-probe.py').read_text()
@@ -260,7 +299,7 @@ def test_real_fdt_native_transport_aliases_only_cover_implemented_devices():
         assert iomap_property(fdt,buffer,path,b'virt')==struct.pack('>Q',0xffffffff00000000|physical)
         assert iomap_property(fdt,buffer,path,b'size')==struct.pack('>Q',size)
         assert iomap_property(fdt,buffer,path,b'memtype')==struct.pack('>I',1)
-    assert [(hex(p),n) for _,p,n in api['WINDOWS']]==[('0xf7300000',4096),('0xf7380000',8192)]
+    assert [(hex(p),n) for _,p,n in api['WINDOWS']]==[('0xf7300000',4096),('0xf7380000',8192),('0xf3402000',4096),('0xf3400000',4096),('0xf30a1000',4096),('0xf1058000',4096)]
     for (path,field),value in kept.items():assert iomap_property(fdt,buffer,path,field)==value
     snapshot=buffer.raw
     with pytest.raises(ValueError,match='already exists'):api['add_iomaps'](fdt,buffer,api['PROFILE'])

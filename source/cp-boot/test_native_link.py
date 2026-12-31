@@ -114,7 +114,9 @@ def test_prepare_sparse_geometry_full_identity_and_no_claim(inputs, monkeypatch)
     assert budget['fits'] is True
     assert not any(manifest[name] for name in ('physical_hardware_verified', 'fullboot_verified', 'original_ap_consumed'))
     assert link.admit(inputs.directory, inputs.binary) == manifest
-    assert len(inputs.calls) == 2 and all(required for _, required in inputs.calls)
+    full_calls = len(inputs.calls)
+    assert link.admit(inputs.directory, inputs.binary) == manifest
+    assert len(inputs.calls) == full_calls and all(required for _, required in inputs.calls)
     assert not (inputs.directory / 'ap-admission.claim').exists()
     assert not (inputs.directory / link.FAILURE_MANIFEST).exists()
 
@@ -669,3 +671,160 @@ def test_ap_qmp_owner_record_binds_peer_binary_and_lock(pair,monkeypatch,socket_
                     claim,claim_sha,peer_pid,os.getuid(),os.getgid(),lock_fd)
             assert not (run/'native-ap-vm.json').exists()
     finally:os.close(lock_fd)
+
+
+def test_binary_contract_reuses_only_pinned_unchanged_identity(inputs, monkeypatch):
+    calls = []
+    real_digest = link._digest
+    def counted(path):
+        calls.append(path)
+        return real_digest(path)
+    monkeypatch.setattr(link, '_digest', counted)
+    first = link._binary_contract(inputs.binary)
+    count = len(calls)
+    assert link._binary_contract(inputs.binary) == first
+    assert len(calls) == count
+    assert link._ADMIT_CACHE_STATS['hits'] >= 1
+    cached = link._ADMIT_CACHE[str(inputs.binary)]
+    assert os.fstat(cached['fd']).st_ino == inputs.binary.stat().st_ino
+
+
+def test_cached_binary_rename_requires_full_admission(pair, monkeypatch):
+    assert link.admit(pair.directory, pair.binary) == pair.manifest
+    calls = []
+    real_digest = link._digest
+    def counted(path):
+        calls.append(path)
+        return real_digest(path)
+    monkeypatch.setattr(link, '_digest', counted)
+    replacement = pair.binary.with_name('replacement')
+    replacement.write_bytes(b'replacement binary; not admitted\n')
+    replacement.chmod(0o755)
+    os.replace(replacement, pair.binary)
+    with pytest.raises(ValueError):
+        link.admit(pair.directory, pair.binary)
+    assert pair.binary in calls
+    assert link._ADMIT_CACHE_STATS['invalidations'] >= 1
+
+
+def test_cached_binary_metadata_and_ram_are_still_checked(pair, monkeypatch):
+    checks = []
+    real_verify = link._verify_files
+    def verify(fd, files):
+        checks.append(files)
+        return real_verify(fd, files)
+    monkeypatch.setattr(link, '_verify_files', verify)
+    calls = []
+    real_digest = link._digest
+    def counted(path):
+        calls.append(path)
+        return real_digest(path)
+    monkeypatch.setattr(link, '_digest', counted)
+    assert link.admit(pair.directory, pair.binary) == pair.manifest
+    assert len(checks) == 2 and not calls
+    pair.binary.write_bytes(pair.binary.read_bytes())
+    assert link.admit(pair.directory, pair.binary) == pair.manifest
+    assert len(checks) == 4 and pair.binary in calls
+    count = len(calls)
+    assert link.admit(pair.directory, pair.binary) == pair.manifest
+    assert len(checks) == 6 and len(calls) == count
+
+
+def test_cached_stage_source_change_requires_full_admission(pair):
+    assert link.admit(pair.directory, pair.binary) == pair.manifest
+    pair.source.write_bytes(b'changed after first full admission\n')
+    with pytest.raises(ValueError, match='Stage source'):
+        link.admit(pair.directory, pair.binary)
+
+
+def test_stage_generation_covers_recipe_source_dependencies(pair, monkeypatch):
+    paths = {name for name, _ in link._stage_generation(pair.binary)}
+    assert str(link.HERE/'htp.h') in paths
+    peripheral = json.loads((pair.tree/'cp-peripherals-stage.json').read_bytes())
+    assert {str(link.HERE/name) for name in peripheral.get('sources', {})} <= paths
+    assert {str(link.PRODUCT/name) for name in peripheral.get('runtime_sources', {})} <= paths
+    original_stat = link.os.stat
+    def missing_selector(path, *args, **kwargs):
+        if os.fspath(path).endswith('htp.h') and kwargs.get('dir_fd') is not None:
+            raise FileNotFoundError(2, 'missing recipe header')
+        return original_stat(path, *args, **kwargs)
+    monkeypatch.setattr(link.os, 'stat', missing_selector)
+    with pytest.raises(FileNotFoundError):
+        link._stage_generation(pair.binary)
+
+
+def test_full_stage_snapshot_rejects_concurrent_source_change(inputs, monkeypatch):
+    real_generation = link._stage_generation
+    calls = 0
+    def racing(binary):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            inputs.source.write_bytes(b'changed between full validation and generation\n')
+        return real_generation(binary)
+    monkeypatch.setattr(link, '_stage_generation', racing)
+    with pytest.raises(ValueError, match='Stage source changed during admission'):
+        link._binary_contract(inputs.binary)
+    assert str(inputs.binary) not in link._ADMIT_CACHE
+
+
+def test_cached_binary_replacement_during_stage_scan_is_not_accepted(pair, monkeypatch):
+    replacement = pair.binary.with_name('replacement')
+    replacement.write_bytes(b'replaced while cached stage was scanned\n')
+    replacement.chmod(0o755)
+    real_generation = link._stage_generation
+    def replace_during_scan(binary):
+        generation = real_generation(binary)
+        os.replace(replacement, pair.binary)
+        return generation
+    monkeypatch.setattr(link, '_stage_generation', replace_during_scan)
+    with pytest.raises(ValueError):
+        link.admit(pair.directory, pair.binary)
+
+
+def test_binary_rewrite_before_pin_cannot_join_old_digest_to_new_generation(inputs, monkeypatch):
+    real_digest = link._digest
+    calls = 0
+    def racing(path):
+        nonlocal calls
+        result = real_digest(path)
+        if path == inputs.binary:
+            calls += 1
+            if calls == 2:
+                data = bytearray(inputs.binary.read_bytes())
+                data[-1] ^= 1
+                inputs.binary.write_bytes(data)
+        return result
+    monkeypatch.setattr(link, '_digest', racing)
+    with pytest.raises(ValueError, match='Binary identity changed during admission'):
+        link._binary_contract(inputs.binary)
+    assert str(inputs.binary) not in link._ADMIT_CACHE
+
+
+def test_binary_rewrite_after_stage_generation_cannot_be_cached(inputs, monkeypatch):
+    real_generation = link._stage_generation
+    calls = 0
+    def racing(binary):
+        nonlocal calls
+        calls += 1
+        generation = real_generation(binary)
+        if calls == 2:
+            data = bytearray(inputs.binary.read_bytes())
+            data[-1] ^= 1
+            inputs.binary.write_bytes(data)
+        return generation
+    monkeypatch.setattr(link, '_stage_generation', racing)
+    with pytest.raises(ValueError, match='Binary identity changed during admission'):
+        link._binary_contract(inputs.binary)
+    assert str(inputs.binary) not in link._ADMIT_CACHE
+
+
+def test_stage_receipts_use_bounded_nofollow_reader(pair, monkeypatch):
+    real_read = link._read_json
+    names = []
+    def checked(fd, name, private=False):
+        names.append(name)
+        return real_read(fd, name, private=private)
+    monkeypatch.setattr(link, '_read_json', checked)
+    link._stage_generation(pair.binary)
+    assert set(names) == {'cp-notify-build.json', 'cp-notify-stage.json', 'cp-peripherals-stage.json'}

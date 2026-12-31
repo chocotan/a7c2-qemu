@@ -136,9 +136,11 @@ static void test_original_write_read_sequence(void)
 static void test_unknown_boundaries_and_reset(void)
 {
     static const uint32_t bad[] = {
-        0u, 1u, 3u, 5u, 8u, 0xcu, 0x11u, 0x18u, 0x1cu, 0x21u,
-        0x25u, 0x28u, 0x2cu, 0x30u,
-        0x800u, 0x80cu, 0x811u, 0x818u, 0x81cu, 0x820u, 0xffffffffu,
+        /* r134 maps core keys 0 (0xf54005c0) and 0x800 (0xf5400dc0); r135 maps core key 0x30
+         * (0xf54005f0, TBH selector 105); all three were removed from the rejection list. */
+        1u, 3u, 5u, 8u, 0xcu, 0x11u, 0x18u, 0x1cu, 0x21u,
+        0x25u, 0x28u, 0x2cu,
+        0x80cu, 0x811u, 0x818u, 0x81cu, 0x820u, 0xffffffffu,
     };
     struct cp_htp s, before;
     uint32_t value = 0xfeedfaceu;
@@ -1571,7 +1573,7 @@ static void test_bit_table_r65(void)
     CHECK(CP_HTP_BIT_TABLE_WINDOW_SIZE == 0x10u);
     CHECK(CP_HTP_BIT_TABLE_828_MASK == 0xffu);
     CHECK(CP_HTP_BIT_TABLE_82C_MASK == 0x3u);
-    CHECK(CP_HTP_BIT_TABLE_830_MASK == 0x1fu);
+    CHECK(CP_HTP_BIT_TABLE_830_MASK == 0x1f00001fu);
     CHECK(CP_HTP_BIT_TABLE_834_MASK == 1u);
     CHECK(cp_htp_init(&s) == CP_HTP_OK);
 
@@ -1633,6 +1635,65 @@ static void test_bit_table_r65(void)
     CHECK(cp_htp_init(&s) == CP_HTP_OK);
     for (unsigned i = 0; i < 4u; i++) {
         CHECK(s.bit_table[i] == 0u);
+    }
+}
+
+static void test_mtg_jpeg_iec_r128(void)
+{
+    static const uint32_t words[CP_HTP_MTG_JPEG_IEC_SYNCSEL_WORDS] = {
+        0u, 4u, 8u, 12u, 16u,
+    };
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+    uint32_t want;
+
+    CHECK(CP_HTP_MTG_JPEG_IEC_SYNCSEL_OFFSET == 0x10600u);
+    CHECK(CP_HTP_MTG_JPEG_IEC_SYNCSEL_WINDOW_BASE == 0xf5410bc0u);
+    CHECK(CP_HTP_MTG_JPEG_IEC_SYNCSEL_WINDOW_SIZE == 0x14u);
+    CHECK(CP_HTP_MTG_JPEG_IEC_SYNCSEL_WORDS == 5u);
+    CHECK(CP_HTP_MTG_JPEG_IEC_SYNCSEL_MASK == 0x0003003fu);
+    CHECK(CP_HTP_BIT_TABLE_830_MASK == 0x1f00001fu);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+
+    /* Original 0x5378bc setter: read, low6=7 / bits16..17=1, write, readback. */
+    for (unsigned i = 0; i < CP_HTP_MTG_JPEG_IEC_SYNCSEL_WORDS; i++) {
+        uint32_t off = CP_HTP_MTG_JPEG_IEC_SYNCSEL_OFFSET + words[i];
+        CHECK(cp_htp_read(&s, off, &value) == CP_HTP_OK && value == 0u);
+        CHECK(cp_htp_write(&s, off, 0x00010007u) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, off, &value) == CP_HTP_OK && value == 0x00010007u);
+    }
+    for (unsigned i = 0; i < CP_HTP_MTG_JPEG_IEC_SYNCSEL_WORDS; i++) {
+        uint32_t off = CP_HTP_MTG_JPEG_IEC_SYNCSEL_OFFSET + words[i];
+        CHECK(cp_htp_read(&s, off, &value) == CP_HTP_OK && value == 0x00010007u);
+        CHECK(cp_htp_write(&s, off, 0x0003003fu) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, off, &value) == CP_HTP_OK && value == 0x0003003fu);
+        CHECK(cp_htp_write(&s, off, 0x00000040u) == CP_HTP_ERR_ACCESS);
+        CHECK(cp_htp_write(&s, off, 0x00040000u) == CP_HTP_ERR_ACCESS);
+        CHECK(cp_htp_write(&s, off, 0x80000000u) == CP_HTP_ERR_ACCESS);
+        CHECK(cp_htp_read(&s, off, &value) == CP_HTP_OK && value == 0x0003003fu);
+    }
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_JPEG_IEC_SYNCSEL_OFFSET - 4u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_JPEG_IEC_SYNCSEL_OFFSET + 0x14u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_JPEG_IEC_SYNCSEL_OFFSET + 1u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_MTG_JPEG_IEC_SYNCSEL_OFFSET + 4u, 0x00010007u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_MTG_JPEG_IEC_SYNCSEL_OFFSET, &value) == CP_HTP_OK && value == 0x0003003fu);
+
+    /* 0x5384a0 setter indices 0x41..0x45 set bits 24..28 on 0x830. */
+    CHECK(cp_htp_write(&s, CP_HTP_BIT_TABLE_830_OFFSET, 0x1fu) == CP_HTP_OK);
+    want = 0x1fu;
+    for (unsigned bit = 24u; bit <= 28u; bit++) {
+        want |= 1u << bit;
+        CHECK(cp_htp_write(&s, CP_HTP_BIT_TABLE_830_OFFSET, want) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, CP_HTP_BIT_TABLE_830_OFFSET, &value) == CP_HTP_OK && value == want);
+    }
+    CHECK(want == 0x1f00001fu);
+    CHECK(cp_htp_write(&s, CP_HTP_BIT_TABLE_830_OFFSET, 0x20000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_BIT_TABLE_830_OFFSET, 0x20u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, CP_HTP_BIT_TABLE_830_OFFSET, 0x80000000u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, CP_HTP_BIT_TABLE_830_OFFSET, &value) == CP_HTP_OK && value == 0x1f00001fu);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    for (unsigned i = 0; i < CP_HTP_MTG_JPEG_IEC_SYNCSEL_WORDS; i++) {
+        CHECK(s.mtg_jpeg_iec_syncsel[i] == 0u);
     }
 }
 
@@ -2568,6 +2629,765 @@ static void test_r107_selector1_words(void)
     CHECK(s.word_0600 == 0u && s.word_0e00 == 0u);
 }
 
+static void test_r130_selector19_words(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_WORD_08D0_ADDRESS == 0xf54008d0u);
+    CHECK(CP_HTP_WORD_08D0_OFFSET == 0x310u);
+    CHECK(CP_HTP_WORD_08D0_WINDOW_SIZE == 0x4u);
+    CHECK(CP_HTP_WORD_00D0_ADDRESS == 0xf54000d0u);
+    CHECK(CP_HTP_WORD_00D0_WINDOW_SIZE == 0x4u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_08D0_OFFSET, &value) == CP_HTP_OK && value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_00D0_ADDRESS, &value) == CP_HTP_OK && value == 0u);
+#define R130WORD(off) do { \
+        CHECK(cp_htp_write(&s, (off), 1u) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK && value == 1u); \
+        CHECK(cp_htp_write(&s, (off), 4u) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK && value == 4u); \
+        CHECK(cp_htp_write(&s, (off), UINT32_MAX) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK && value == UINT32_MAX); \
+        CHECK(cp_htp_write(&s, (off), 0u) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK && value == 0u); \
+    } while (0)
+    R130WORD(CP_HTP_WORD_08D0_OFFSET);
+    R130WORD(CP_HTP_WORD_00D0_ADDRESS);
+#undef R130WORD
+    CHECK(cp_htp_write(&s, CP_HTP_WORD_08D0_OFFSET, 0x12345678u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_00D0_ADDRESS, &value) == CP_HTP_OK && value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_WORD_00D0_ADDRESS, 0x9abcdef0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_08D0_OFFSET, &value) == CP_HTP_OK && value == 0x12345678u);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_00D0_ADDRESS, &value) == CP_HTP_OK && value == 0x9abcdef0u);
+#define R130REJECT(off) do { \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_ERR_ACCESS); \
+        CHECK(cp_htp_write(&s, (off), 0u) == CP_HTP_ERR_ACCESS); \
+    } while (0)
+    R130REJECT(0x30cu);
+    R130REJECT(0x314u);
+    R130REJECT(0xf54008ccu);
+    R130REJECT(0xf54008d4u);
+    R130REJECT(0xf54000ccu);
+    R130REJECT(0xf54000d4u);
+    R130REJECT(0xf54008d0u);
+    /* r134 maps core key 0xd0 (0xf5400690, TBH selector 151); replaced by unmapped 0x1000. */
+    R130REJECT(0x1000u);
+#undef R130REJECT
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(s.word_08d0 == 0u && s.word_00d0 == 0u);
+}
+
+static void test_r131_selector93_words(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_WORD_0810_ADDRESS == 0xf5400810u);
+    CHECK(CP_HTP_WORD_0810_OFFSET == 0x250u);
+    CHECK(CP_HTP_WORD_0810_WINDOW_SIZE == 0x4u);
+    CHECK(CP_HTP_WORD_0010_ADDRESS == 0xf5400010u);
+    CHECK(CP_HTP_WORD_0010_WINDOW_SIZE == 0x4u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0810_OFFSET, &value) == CP_HTP_OK && value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0010_ADDRESS, &value) == CP_HTP_OK && value == 0u);
+#define R131WORD(off) do { \
+        CHECK(cp_htp_write(&s, (off), 1u) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK && value == 1u); \
+        CHECK(cp_htp_write(&s, (off), 0x10u) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK && value == 0x10u); \
+        CHECK(cp_htp_write(&s, (off), 0x100u) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK && value == 0x100u); \
+        CHECK(cp_htp_write(&s, (off), 0x400u) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK && value == 0x400u); \
+        CHECK(cp_htp_write(&s, (off), UINT32_MAX) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK && value == UINT32_MAX); \
+        CHECK(cp_htp_write(&s, (off), 0u) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK && value == 0u); \
+    } while (0)
+    R131WORD(CP_HTP_WORD_0810_OFFSET);
+    R131WORD(CP_HTP_WORD_0010_ADDRESS);
+#undef R131WORD
+    CHECK(cp_htp_write(&s, CP_HTP_WORD_0810_OFFSET, 0x12345678u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0010_ADDRESS, &value) == CP_HTP_OK && value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_WORD_0010_ADDRESS, 0x9abcdef0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0810_OFFSET, &value) == CP_HTP_OK && value == 0x12345678u);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0010_ADDRESS, &value) == CP_HTP_OK && value == 0x9abcdef0u);
+#define R131REJECT(off) do { \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_ERR_ACCESS); \
+        CHECK(cp_htp_write(&s, (off), 0u) == CP_HTP_ERR_ACCESS); \
+    } while (0)
+    R131REJECT(0x24cu);
+    R131REJECT(0x254u);
+    R131REJECT(0xf540080cu);
+    R131REJECT(0xf5400814u);
+    R131REJECT(0xf540000cu);
+    R131REJECT(0xf5400014u);
+    R131REJECT(0xf5400810u);
+    R131REJECT(0x1010u);
+#undef R131REJECT
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(s.word_0810 == 0u && s.word_0010 == 0u);
+}
+
+static void test_r132_selector21_words(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_WORD_0840_ADDRESS == 0xf5400840u);
+    CHECK(CP_HTP_WORD_0840_OFFSET == 0x280u);
+    CHECK(CP_HTP_WORD_0840_WINDOW_SIZE == 0x4u);
+    CHECK(CP_HTP_WORD_0040_ADDRESS == 0xf5400040u);
+    CHECK(CP_HTP_WORD_0040_WINDOW_SIZE == 0x4u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0840_OFFSET, &value) == CP_HTP_OK && value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0040_ADDRESS, &value) == CP_HTP_OK && value == 0u);
+#define R132WORD(off) do { \
+        CHECK(cp_htp_write(&s, (off), 1u) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK && value == 1u); \
+        CHECK(cp_htp_write(&s, (off), 4u) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK && value == 4u); \
+        CHECK(cp_htp_write(&s, (off), 0x10u) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK && value == 0x10u); \
+        CHECK(cp_htp_write(&s, (off), UINT32_MAX) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK && value == UINT32_MAX); \
+        CHECK(cp_htp_write(&s, (off), 0u) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK && value == 0u); \
+    } while (0)
+    R132WORD(CP_HTP_WORD_0840_OFFSET);
+    R132WORD(CP_HTP_WORD_0040_ADDRESS);
+#undef R132WORD
+    CHECK(cp_htp_write(&s, CP_HTP_WORD_0840_OFFSET, 0x12345678u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0040_ADDRESS, &value) == CP_HTP_OK && value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_WORD_0040_ADDRESS, 0x9abcdef0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0840_OFFSET, &value) == CP_HTP_OK && value == 0x12345678u);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0040_ADDRESS, &value) == CP_HTP_OK && value == 0x9abcdef0u);
+#define R132REJECT(off) do { \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_ERR_ACCESS); \
+        CHECK(cp_htp_write(&s, (off), 0u) == CP_HTP_ERR_ACCESS); \
+    } while (0)
+    R132REJECT(0x27cu);
+    R132REJECT(0x284u);
+    R132REJECT(0xf540083cu);
+    R132REJECT(0xf5400844u);
+    R132REJECT(0xf540003cu);
+    R132REJECT(0xf5400044u);
+    R132REJECT(0xf5400840u);
+    R132REJECT(0x1280u);
+#undef R132REJECT
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(s.word_0840 == 0u && s.word_0040 == 0u);
+}
+
+static void test_r133_selector22_words(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_WORD_0850_ADDRESS == 0xf5400850u);
+    CHECK(CP_HTP_WORD_0850_OFFSET == 0x290u);
+    CHECK(CP_HTP_WORD_0850_WINDOW_SIZE == 0x4u);
+    CHECK(CP_HTP_WORD_0050_ADDRESS == 0xf5400050u);
+    CHECK(CP_HTP_WORD_0050_WINDOW_SIZE == 0x4u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0850_OFFSET, &value) == CP_HTP_OK && value == 0u);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0050_ADDRESS, &value) == CP_HTP_OK && value == 0u);
+#define R133WORD(off) do { \
+        CHECK(cp_htp_write(&s, (off), 1u) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK && value == 1u); \
+        CHECK(cp_htp_write(&s, (off), 4u) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK && value == 4u); \
+        CHECK(cp_htp_write(&s, (off), 0x10u) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK && value == 0x10u); \
+        CHECK(cp_htp_write(&s, (off), UINT32_MAX) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK && value == UINT32_MAX); \
+        CHECK(cp_htp_write(&s, (off), 0u) == CP_HTP_OK); \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_OK && value == 0u); \
+    } while (0)
+    R133WORD(CP_HTP_WORD_0850_OFFSET);
+    R133WORD(CP_HTP_WORD_0050_ADDRESS);
+#undef R133WORD
+    CHECK(cp_htp_write(&s, CP_HTP_WORD_0850_OFFSET, 0x12345678u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0050_ADDRESS, &value) == CP_HTP_OK && value == 0u);
+    CHECK(cp_htp_write(&s, CP_HTP_WORD_0050_ADDRESS, 0x9abcdef0u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0850_OFFSET, &value) == CP_HTP_OK && value == 0x12345678u);
+    CHECK(cp_htp_read(&s, CP_HTP_WORD_0050_ADDRESS, &value) == CP_HTP_OK && value == 0x9abcdef0u);
+#define R133REJECT(off) do { \
+        CHECK(cp_htp_read(&s, (off), &value) == CP_HTP_ERR_ACCESS); \
+        CHECK(cp_htp_write(&s, (off), 0u) == CP_HTP_ERR_ACCESS); \
+    } while (0)
+    R133REJECT(0x28cu);
+    R133REJECT(0x294u);
+    R133REJECT(0xf540084cu);
+    R133REJECT(0xf5400854u);
+    R133REJECT(0xf540004cu);
+    R133REJECT(0xf5400054u);
+    R133REJECT(0xf5400850u);
+    R133REJECT(0x1290u);
+#undef R133REJECT
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(s.word_0850 == 0u && s.word_0050 == 0u);
+}
+
+static void test_r136_bfi_words(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_R136_WORD_COUNT == 70u && CP_HTP_R136_BANK_COUNT == 3u && CP_HTP_R136_BANK_SLOTS == 31u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_r136_index(0xf5410aa4u) < 0 && cp_htp_r136_index(0xf5410bc0u) < 0);
+    CHECK(cp_htp_r136_words[0].key == CP_HTP_R136_BASE_ADDRESS && cp_htp_r136_index(CP_HTP_R136_BASE_ADDRESS) == 0);
+    for (unsigned i = 0; i < CP_HTP_R136_WORD_COUNT; i++) {
+        uint32_t key = cp_htp_r136_words[i].key;
+        CHECK(key == CP_HTP_R136_BASE_ADDRESS + 4u * i);
+        CHECK(cp_htp_r136_index(key) == (int)i);
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0u);
+        CHECK(cp_htp_write(&s, key, 0x100u + i) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0x100u + i);
+    }
+    /* the second TBH table performs BFI read-modify-write: the model keeps the other bits intact */
+    CHECK(cp_htp_write(&s, 0xf5410aa8u, 0x0u) == CP_HTP_OK);
+    CHECK(cp_htp_write(&s, 0xf5410aa8u, 0x3fu) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, 0xf5410aa8u, &value) == CP_HTP_OK && value == 0x3fu);
+    CHECK(cp_htp_write(&s, 0xf5410aa8u, 0x30000u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, 0xf5410aa8u, &value) == CP_HTP_OK && value == 0x30000u);
+    /* words just outside the region stay rejected */
+    CHECK(cp_htp_read(&s, 0xf5410aa4u, &value) == CP_HTP_ERR_ACCESS);
+    /* 0xf5410bc0 belongs to the r128 JPEG_IEC window; its host-side read semantics are
+     * covered by the r128 tests, so only the region boundary index is asserted here. */
+    CHECK(cp_htp_r136_index(0xf5410bc0u) < 0);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    for (unsigned i = 0; i < CP_HTP_R136_WORD_COUNT; i++) {
+        CHECK(s.r136[i] == 0u);
+    }
+}
+
+static void test_r138_descriptor_words(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_R138_WORD_COUNT == 4u && CP_HTP_R138_BANK_COUNT == 1u && CP_HTP_R138_BANK_SLOTS == 4u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_r138_index(0xf3410ffcu) < 0 && cp_htp_r138_index(0xf3411004u) < 0);
+    CHECK(cp_htp_r138_index(0xf341100cu) < 0 && cp_htp_r138_index(0xf3411014u) < 0);
+    CHECK(cp_htp_r138_index(0xf341101cu) < 0 && cp_htp_r138_index(0xf3411480u) < 0);
+    for (unsigned i = 0; i < CP_HTP_R138_WORD_COUNT; i++) {
+        uint32_t key = cp_htp_r138_words[i].key;
+        CHECK(key == CP_HTP_R138_BASE_ADDRESS + 8u * i);
+        CHECK(cp_htp_r138_index(key) == (int)i);
+        if (i) {
+            CHECK(cp_htp_r138_words[i - 1u].key < key);
+        }
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0u);
+        CHECK(cp_htp_write(&s, key, 0x500000u + i) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0x500000u + i);
+    }
+    /* CP-side nibble RMW at the observed fault word preserves all other bits. */
+    CHECK(cp_htp_write(&s, 0xf3411008u, 0x00a00000u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, 0xf3411008u, &value) == CP_HTP_OK && value == 0x00a00000u);
+    CHECK(cp_htp_read(&s, 0xf3411004u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, 0xf3411014u, 1u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, 0xf3411480u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    for (unsigned i = 0; i < CP_HTP_R138_WORD_COUNT; i++) {
+        CHECK(s.r138[i] == 0u);
+    }
+}
+
+static void test_r142_descriptor_words(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_R142_WORD_COUNT == 4u && CP_HTP_R142_BANK_COUNT == 1u && CP_HTP_R142_BANK_SLOTS == 4u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_r142_index(0xf3510ffcu) < 0 && cp_htp_r142_index(0xf3511004u) < 0);
+    CHECK(cp_htp_r142_index(0xf351100cu) < 0 && cp_htp_r142_index(0xf3511014u) < 0);
+    CHECK(cp_htp_r142_index(0xf351101cu) < 0 && cp_htp_r142_index(0xf3511480u) < 0);
+    for (unsigned i = 0; i < CP_HTP_R142_WORD_COUNT; i++) {
+        uint32_t key = cp_htp_r142_words[i].key;
+        CHECK(key == CP_HTP_R142_BASE_ADDRESS + 8u * i);
+        CHECK(cp_htp_r142_index(key) == (int)i);
+        if (i) {
+            CHECK(cp_htp_r142_words[i - 1u].key < key);
+        }
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0u);
+        CHECK(cp_htp_write(&s, key, 0x500000u + i) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0x500000u + i);
+    }
+    /* CP-side nibble RMW at the observed fault word preserves all other bits. */
+    CHECK(cp_htp_write(&s, 0xf3511008u, 0x00a00000u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, 0xf3511008u, &value) == CP_HTP_OK && value == 0x00a00000u);
+    CHECK(cp_htp_read(&s, 0xf3511004u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, 0xf3511014u, 1u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, 0xf3511480u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    for (unsigned i = 0; i < CP_HTP_R142_WORD_COUNT; i++) {
+        CHECK(s.r142[i] == 0u);
+    }
+}
+
+static void test_r144_descriptor_words(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_R144_WORD_COUNT == 4u && CP_HTP_R144_BANK_COUNT == 1u && CP_HTP_R144_BANK_SLOTS == 4u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_r144_index(0xf3c10ffcu) < 0 && cp_htp_r144_index(0xf3c11004u) < 0);
+    CHECK(cp_htp_r144_index(0xf3c1100cu) < 0 && cp_htp_r144_index(0xf3c11014u) < 0);
+    CHECK(cp_htp_r144_index(0xf3c1101cu) < 0 && cp_htp_r144_index(0xf3c11480u) < 0);
+    for (unsigned i = 0; i < CP_HTP_R144_WORD_COUNT; i++) {
+        uint32_t key = cp_htp_r144_words[i].key;
+        CHECK(key == CP_HTP_R144_BASE_ADDRESS + 8u * i);
+        CHECK(cp_htp_r144_index(key) == (int)i);
+        if (i) {
+            CHECK(cp_htp_r144_words[i - 1u].key < key);
+        }
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0u);
+        CHECK(cp_htp_write(&s, key, 0x500000u + i) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0x500000u + i);
+    }
+    /* CP-side nibble RMW at the observed fault word preserves all other bits. */
+    CHECK(cp_htp_write(&s, 0xf3c11008u, 0x00a00000u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, 0xf3c11008u, &value) == CP_HTP_OK && value == 0x00a00000u);
+    CHECK(cp_htp_read(&s, 0xf3c11004u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, 0xf3c11014u, 1u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, 0xf3c11480u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    for (unsigned i = 0; i < CP_HTP_R144_WORD_COUNT; i++) {
+        CHECK(s.r144[i] == 0u);
+    }
+}
+
+static void test_r145_descriptor_words(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_R145_WORD_COUNT == 4u && CP_HTP_R145_BANK_COUNT == 1u && CP_HTP_R145_BANK_SLOTS == 4u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_r145_index(0xf3821ffcu) < 0 && cp_htp_r145_index(0xf3822004u) < 0);
+    CHECK(cp_htp_r145_index(0xf382200cu) < 0 && cp_htp_r145_index(0xf3822014u) < 0);
+    CHECK(cp_htp_r145_index(0xf382201cu) < 0 && cp_htp_r145_index(0xf3822400u) < 0);
+    for (unsigned i = 0; i < CP_HTP_R145_WORD_COUNT; i++) {
+        uint32_t key = cp_htp_r145_words[i].key;
+        CHECK(key == CP_HTP_R145_BASE_ADDRESS + 8u * i);
+        CHECK(cp_htp_r145_index(key) == (int)i);
+        if (i) {
+            CHECK(cp_htp_r145_words[i - 1u].key < key);
+        }
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0u);
+        CHECK(cp_htp_write(&s, key, 0x500000u + i) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0x500000u + i);
+    }
+    /* CP-side nibble RMW at the observed fault word preserves all other bits. */
+    CHECK(cp_htp_write(&s, 0xf3822008u, 0x00a00000u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, 0xf3822008u, &value) == CP_HTP_OK && value == 0x00a00000u);
+    CHECK(cp_htp_read(&s, 0xf3822004u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, 0xf3822014u, 1u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, 0xf3822400u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    for (unsigned i = 0; i < CP_HTP_R145_WORD_COUNT; i++) {
+        CHECK(s.r145[i] == 0u);
+    }
+}
+
+static void test_r149_descriptor_words(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_R149_WORD_COUNT == 4u && CP_HTP_R149_BANK_COUNT == 1u && CP_HTP_R149_BANK_SLOTS == 4u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_r149_index(0xf3921ffcu) < 0 && cp_htp_r149_index(0xf3922004u) < 0);
+    CHECK(cp_htp_r149_index(0xf392200cu) < 0 && cp_htp_r149_index(0xf3922014u) < 0);
+    CHECK(cp_htp_r149_index(0xf392201cu) < 0);
+    for (uint32_t addr = 0xf3922200u; addr <= 0xf3922400u; addr += 0x80u) {
+        CHECK(cp_htp_r149_index(addr) < 0);
+    }
+    for (unsigned i = 0; i < CP_HTP_R149_WORD_COUNT; i++) {
+        uint32_t key = cp_htp_r149_words[i].key;
+        CHECK(key == CP_HTP_R149_BASE_ADDRESS + 8u * i);
+        CHECK(cp_htp_r149_index(key) == (int)i);
+        if (i) {
+            CHECK(cp_htp_r149_words[i - 1u].key < key);
+        }
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0u);
+        CHECK(cp_htp_write(&s, key, 0x500000u + i) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0x500000u + i);
+    }
+    /* CP-side nibble RMW at the observed fault word preserves all other bits. */
+    CHECK(cp_htp_write(&s, 0xf3922008u, 0x00a00000u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, 0xf3922008u, &value) == CP_HTP_OK && value == 0x00a00000u);
+    CHECK(cp_htp_read(&s, 0xf3922004u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, 0xf3922014u, 1u) == CP_HTP_ERR_ACCESS);
+    for (uint32_t addr = 0xf3922200u; addr <= 0xf3922400u; addr += 0x80u) {
+        CHECK(cp_htp_read(&s, addr, &value) == CP_HTP_ERR_ACCESS);
+    }
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    for (unsigned i = 0; i < CP_HTP_R149_WORD_COUNT; i++) {
+        CHECK(s.r149[i] == 0u);
+    }
+}
+
+static void test_r151_descriptor_words(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_R151_WORD_COUNT == 4u && CP_HTP_R151_BANK_COUNT == 1u && CP_HTP_R151_BANK_SLOTS == 4u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_r151_index(0xf3c21ffcu) < 0 && cp_htp_r151_index(0xf3c22004u) < 0);
+    CHECK(cp_htp_r151_index(0xf3c2200cu) < 0 && cp_htp_r151_index(0xf3c22014u) < 0);
+    CHECK(cp_htp_r151_index(0xf3c2201cu) < 0);
+    for (uint32_t addr = 0xf3c22200u; addr <= 0xf3c22400u; addr += 0x200u) {
+        CHECK(cp_htp_r151_index(addr) < 0);
+    }
+    for (unsigned i = 0; i < CP_HTP_R151_WORD_COUNT; i++) {
+        uint32_t key = cp_htp_r151_words[i].key;
+        CHECK(key == CP_HTP_R151_BASE_ADDRESS + 8u * i);
+        CHECK(cp_htp_r151_index(key) == (int)i);
+        if (i) {
+            CHECK(cp_htp_r151_words[i - 1u].key < key);
+        }
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0u);
+        CHECK(cp_htp_write(&s, key, 0x500000u + i) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0x500000u + i);
+    }
+    /* CP-side nibble RMW at the observed fault word preserves all other bits. */
+    CHECK(cp_htp_write(&s, 0xf3c22008u, 0x00a00000u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, 0xf3c22008u, &value) == CP_HTP_OK && value == 0x00a00000u);
+    CHECK(cp_htp_read(&s, 0xf3c22004u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, 0xf3c22014u, 1u) == CP_HTP_ERR_ACCESS);
+    for (uint32_t addr = 0xf3c22200u; addr <= 0xf3c22400u; addr += 0x200u) {
+        CHECK(cp_htp_read(&s, addr, &value) == CP_HTP_ERR_ACCESS);
+    }
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    for (unsigned i = 0; i < CP_HTP_R151_WORD_COUNT; i++) {
+        CHECK(s.r151[i] == 0u);
+    }
+}
+
+static void test_r152_descriptor_words(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_R152_WORD_COUNT == 4u && CP_HTP_R152_BANK_COUNT == 1u && CP_HTP_R152_BANK_SLOTS == 4u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_r152_index(0xf3831ffcu) < 0 && cp_htp_r152_index(0xf3832004u) < 0);
+    CHECK(cp_htp_r152_index(0xf383200cu) < 0 && cp_htp_r152_index(0xf3832014u) < 0);
+    CHECK(cp_htp_r152_index(0xf383201cu) < 0);
+    for (uint32_t addr = 0xf3832200u; addr <= 0xf3832480u; addr += 0x80u) {
+        CHECK(cp_htp_r152_index(addr) < 0);
+    }
+    for (unsigned i = 0; i < CP_HTP_R152_WORD_COUNT; i++) {
+        uint32_t key = cp_htp_r152_words[i].key;
+        CHECK(key == CP_HTP_R152_BASE_ADDRESS + 8u * i);
+        CHECK(cp_htp_r152_index(key) == (int)i);
+        if (i) {
+            CHECK(cp_htp_r152_words[i - 1u].key < key);
+        }
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0u);
+        CHECK(cp_htp_write(&s, key, 0x500000u + i) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0x500000u + i);
+    }
+    /* CP-side nibble RMW at the observed fault word preserves all other bits. */
+    CHECK(cp_htp_write(&s, 0xf3832008u, 0x00a00000u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, 0xf3832008u, &value) == CP_HTP_OK && value == 0x00a00000u);
+    CHECK(cp_htp_read(&s, 0xf3832004u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, 0xf3832014u, 1u) == CP_HTP_ERR_ACCESS);
+    for (uint32_t addr = 0xf3832200u; addr <= 0xf3832480u; addr += 0x80u) {
+        CHECK(cp_htp_read(&s, addr, &value) == CP_HTP_ERR_ACCESS);
+    }
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    for (unsigned i = 0; i < CP_HTP_R152_WORD_COUNT; i++) {
+        CHECK(s.r152[i] == 0u);
+    }
+}
+
+static void test_r154_descriptor_words(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_R154_WORD_COUNT == 4u && CP_HTP_R154_BANK_COUNT == 1u && CP_HTP_R154_BANK_SLOTS == 4u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_r154_index(0xf3931ffcu) < 0 && cp_htp_r154_index(0xf3932004u) < 0);
+    CHECK(cp_htp_r154_index(0xf393200cu) < 0 && cp_htp_r154_index(0xf3932014u) < 0);
+    CHECK(cp_htp_r154_index(0xf393201cu) < 0);
+    for (uint32_t addr = 0xf3932200u; addr <= 0xf3932480u; addr += 0x80u) {
+        CHECK(cp_htp_r154_index(addr) < 0);
+    }
+    for (unsigned i = 0; i < CP_HTP_R154_WORD_COUNT; i++) {
+        uint32_t key = cp_htp_r154_words[i].key;
+        CHECK(key == CP_HTP_R154_BASE_ADDRESS + 8u * i);
+        CHECK(cp_htp_r154_index(key) == (int)i);
+        if (i) {
+            CHECK(cp_htp_r154_words[i - 1u].key < key);
+        }
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0u);
+        CHECK(cp_htp_write(&s, key, 0x500000u + i) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0x500000u + i);
+    }
+    /* CP-side nibble RMW at the observed fault word preserves all other bits. */
+    CHECK(cp_htp_write(&s, 0xf3932008u, 0x00a00000u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, 0xf3932008u, &value) == CP_HTP_OK && value == 0x00a00000u);
+    CHECK(cp_htp_read(&s, 0xf3932004u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, 0xf3932014u, 1u) == CP_HTP_ERR_ACCESS);
+    for (uint32_t addr = 0xf3932200u; addr <= 0xf3932480u; addr += 0x80u) {
+        CHECK(cp_htp_read(&s, addr, &value) == CP_HTP_ERR_ACCESS);
+    }
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    for (unsigned i = 0; i < CP_HTP_R154_WORD_COUNT; i++) {
+        CHECK(s.r154[i] == 0u);
+    }
+}
+
+static void test_r156_descriptor_words(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_R156_WORD_COUNT == 4u && CP_HTP_R156_BANK_COUNT == 1u && CP_HTP_R156_BANK_SLOTS == 4u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_r156_index(0xf3c31ffcu) < 0 && cp_htp_r156_index(0xf3c32004u) < 0);
+    CHECK(cp_htp_r156_index(0xf3c3200cu) < 0 && cp_htp_r156_index(0xf3c32014u) < 0);
+    CHECK(cp_htp_r156_index(0xf3c3201cu) < 0);
+    for (uint32_t addr = 0xf3c32200u; addr <= 0xf3c32480u; addr += 0x80u) {
+        CHECK(cp_htp_r156_index(addr) < 0);
+    }
+    for (unsigned i = 0; i < CP_HTP_R156_WORD_COUNT; i++) {
+        uint32_t key = cp_htp_r156_words[i].key;
+        CHECK(key == CP_HTP_R156_BASE_ADDRESS + 8u * i);
+        CHECK(cp_htp_r156_index(key) == (int)i);
+        if (i) {
+            CHECK(cp_htp_r156_words[i - 1u].key < key);
+        }
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0u);
+        CHECK(cp_htp_write(&s, key, 0x500000u + i) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0x500000u + i);
+    }
+    /* CP-side nibble RMW at the observed fault word preserves all other bits. */
+    CHECK(cp_htp_write(&s, 0xf3c32008u, 0x00a00000u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, 0xf3c32008u, &value) == CP_HTP_OK && value == 0x00a00000u);
+    CHECK(cp_htp_read(&s, 0xf3c32004u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, 0xf3c32014u, 1u) == CP_HTP_ERR_ACCESS);
+    for (uint32_t addr = 0xf3c32200u; addr <= 0xf3c32480u; addr += 0x80u) {
+        CHECK(cp_htp_read(&s, addr, &value) == CP_HTP_ERR_ACCESS);
+    }
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    for (unsigned i = 0; i < CP_HTP_R156_WORD_COUNT; i++) {
+        CHECK(s.r156[i] == 0u);
+    }
+}
+
+static void test_r160_descriptor_words(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_R160_WORD_COUNT == 4u && CP_HTP_R160_BANK_COUNT == 1u && CP_HTP_R160_BANK_SLOTS == 4u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_r160_index(0xf3581ffcu) < 0 && cp_htp_r160_index(0xf3582004u) < 0);
+    CHECK(cp_htp_r160_index(0xf358200cu) < 0 && cp_htp_r160_index(0xf3582014u) < 0);
+    CHECK(cp_htp_r160_index(0xf358201cu) < 0);
+    for (uint32_t addr = 0xf3582200u; addr <= 0xf3582480u; addr += 0x80u) {
+        CHECK(cp_htp_r160_index(addr) < 0);
+    }
+    for (unsigned i = 0; i < CP_HTP_R160_WORD_COUNT; i++) {
+        uint32_t key = cp_htp_r160_words[i].key;
+        CHECK(key == CP_HTP_R160_BASE_ADDRESS + 8u * i);
+        CHECK(cp_htp_r160_index(key) == (int)i);
+        if (i) {
+            CHECK(cp_htp_r160_words[i - 1u].key < key);
+        }
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0u);
+        CHECK(cp_htp_write(&s, key, 0x500000u + i) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0x500000u + i);
+    }
+    /* CP-side nibble RMW at the observed fault word preserves all other bits. */
+    CHECK(cp_htp_write(&s, 0xf3582008u, 0x00a00000u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, 0xf3582008u, &value) == CP_HTP_OK && value == 0x00a00000u);
+    CHECK(cp_htp_read(&s, 0xf3582004u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, 0xf3582014u, 1u) == CP_HTP_ERR_ACCESS);
+    for (uint32_t addr = 0xf3582200u; addr <= 0xf3582480u; addr += 0x80u) {
+        CHECK(cp_htp_read(&s, addr, &value) == CP_HTP_ERR_ACCESS);
+    }
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    for (unsigned i = 0; i < CP_HTP_R160_WORD_COUNT; i++) {
+        CHECK(s.r160[i] == 0u);
+    }
+}
+
+static void test_r158_descriptor_words(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_R158_WORD_COUNT == 4u && CP_HTP_R158_BANK_COUNT == 1u && CP_HTP_R158_BANK_SLOTS == 4u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_r158_index(0xf357fffcu) < 0 && cp_htp_r158_index(0xf3580004u) < 0);
+    CHECK(cp_htp_r158_index(0xf358000cu) < 0 && cp_htp_r158_index(0xf3580014u) < 0);
+    CHECK(cp_htp_r158_index(0xf358001cu) < 0);
+    for (uint32_t addr = 0xf3580200u; addr <= 0xf3580480u; addr += 0x80u) {
+        CHECK(cp_htp_r158_index(addr) < 0);
+    }
+    for (unsigned i = 0; i < CP_HTP_R158_WORD_COUNT; i++) {
+        uint32_t key = cp_htp_r158_words[i].key;
+        CHECK(key == CP_HTP_R158_BASE_ADDRESS + 8u * i);
+        CHECK(cp_htp_r158_index(key) == (int)i);
+        if (i) {
+            CHECK(cp_htp_r158_words[i - 1u].key < key);
+        }
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0u);
+        CHECK(cp_htp_write(&s, key, 0x500000u + i) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0x500000u + i);
+    }
+    /* CP-side nibble RMW at the observed fault word preserves all other bits. */
+    CHECK(cp_htp_write(&s, 0xf3580008u, 0x00a00000u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, 0xf3580008u, &value) == CP_HTP_OK && value == 0x00a00000u);
+    CHECK(cp_htp_read(&s, 0xf3580004u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, 0xf3580014u, 1u) == CP_HTP_ERR_ACCESS);
+    for (uint32_t addr = 0xf3580200u; addr <= 0xf3580480u; addr += 0x80u) {
+        CHECK(cp_htp_read(&s, addr, &value) == CP_HTP_ERR_ACCESS);
+    }
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    for (unsigned i = 0; i < CP_HTP_R158_WORD_COUNT; i++) {
+        CHECK(s.r158[i] == 0u);
+    }
+}
+
+static void test_r157_packed_words(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_R157_WORD_COUNT == 3u && CP_HTP_R157_BANK_COUNT == 1u && CP_HTP_R157_BANK_SLOTS == 3u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_r157_index(0xf540803cu) < 0 && cp_htp_r157_index(0xf5408041u) < 0);
+    CHECK(cp_htp_r157_index(0xf5408045u) < 0 && cp_htp_r157_index(0xf5408049u) < 0);
+    CHECK(cp_htp_r157_index(0xf540804cu) < 0 && cp_htp_r157_index(0xf5408050u) < 0);
+    for (unsigned i = 0; i < CP_HTP_R157_WORD_COUNT; i++) {
+        uint32_t key = cp_htp_r157_words[i].key;
+        CHECK(key == CP_HTP_R157_BASE_ADDRESS + 4u * i);
+        CHECK(cp_htp_r157_index(key) == (int)i);
+        if (i) {
+            CHECK(cp_htp_r157_words[i - 1u].key < key);
+        }
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0u);
+        CHECK(cp_htp_write(&s, key, 0x500000u + i) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0x500000u + i);
+    }
+    CHECK(cp_htp_write(&s, 0xf5408040u, 7u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, 0xf5408040u, &value) == CP_HTP_OK && value == 7u);
+    CHECK(cp_htp_write(&s, 0xf5408044u, 7u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, 0xf5408044u, &value) == CP_HTP_OK && value == 7u);
+    CHECK(cp_htp_write(&s, 0xf5408048u, 7u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, 0xf5408048u, &value) == CP_HTP_OK && value == 7u);
+    CHECK(cp_htp_read(&s, 0xf5408041u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, 0xf540804cu, 1u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, 0xf5408050u, 1u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    for (unsigned i = 0; i < CP_HTP_R157_WORD_COUNT; i++) {
+        CHECK(s.r157[i] == 0u);
+    }
+}
+
+static void test_r161_thumb_rmw_words(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_R161_WORD_COUNT == 2u && CP_HTP_R161_BANK_COUNT == 1u && CP_HTP_R161_BANK_SLOTS == 2u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_r161_index(0xf347fffcu) < 0 && cp_htp_r161_index(0xf3480001u) < 0);
+    CHECK(cp_htp_r161_index(0xf3480005u) < 0 && cp_htp_r161_index(0xf3480009u) < 0);
+    CHECK(cp_htp_r161_index(0xf348000cu) < 0 && cp_htp_r161_index(0xf3480014u) < 0);
+    for (unsigned i = 0; i < CP_HTP_R161_WORD_COUNT; i++) {
+        uint32_t key = cp_htp_r161_words[i].key;
+        CHECK(key == CP_HTP_R161_BASE_ADDRESS + 0x10u * i);
+        CHECK(cp_htp_r161_index(key) == (int)i);
+        if (i) {
+            CHECK(cp_htp_r161_words[i - 1u].key < key);
+        }
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0u);
+        CHECK(cp_htp_write(&s, key, 0x500000u + i) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0x500000u + i);
+    }
+    CHECK(cp_htp_write(&s, 0xf3480000u, 1u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, 0xf3480000u, &value) == CP_HTP_OK && value == 1u);
+    CHECK(cp_htp_write(&s, 0xf3480010u, 1u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, 0xf3480010u, &value) == CP_HTP_OK && value == 1u);
+    CHECK(cp_htp_read(&s, 0xf3480001u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, 0xf348000cu, 1u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, 0xf3480014u, 1u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    for (unsigned i = 0; i < CP_HTP_R161_WORD_COUNT; i++) {
+        CHECK(s.r161[i] == 0u);
+    }
+}
+
+static void test_r134_tbh_words(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_R134_WORD_COUNT == 190u && CP_HTP_R134_WINDOW_COUNT == 188u);
+    CHECK(CP_HTP_R134_BANK_COUNT == 7u && CP_HTP_R134_BANK_SLOTS == 31u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_r134_index(0x7fffffffu) < 0 && cp_htp_r134_index(0xf5400abcu) < 0);
+    CHECK(cp_htp_r134_words[0].key == 0u && cp_htp_r134_index(0u) == 0);
+    for (unsigned i = 0; i < CP_HTP_R134_WORD_COUNT; i++) {
+        uint32_t key = cp_htp_r134_words[i].key;
+        CHECK(cp_htp_r134_index(key) == (int)i);
+        if (i) {
+            CHECK(cp_htp_r134_words[i - 1u].key < key);
+        }
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0u);
+        CHECK(cp_htp_write(&s, key, 0x100u + i) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0x100u + i);
+    }
+    for (unsigned i = 0; i < CP_HTP_R134_WORD_COUNT; i++) {
+        CHECK(cp_htp_read(&s, cp_htp_r134_words[i].key, &value) == CP_HTP_OK && value == 0x100u + i);
+    }
+    /* windowed index table: strictly increasing, in range, excludes exactly the two core-only words */
+    CHECK(cp_htp_r134_windowed[0] == 1u);
+    for (unsigned i = 0; i < CP_HTP_R134_WINDOW_COUNT; i++) {
+        CHECK(cp_htp_r134_windowed[i] < CP_HTP_R134_WORD_COUNT);
+        if (i) {
+            CHECK(cp_htp_r134_windowed[i - 1u] < cp_htp_r134_windowed[i]);
+        }
+        CHECK(cp_htp_r134_windowed[i] != 0u && cp_htp_r134_windowed[i] != 98u);
+    }
+    /* the two core-only words are keys 0 (main window) and 0x800 (DD4 window); r135 moved 0x800 to index 98 */
+    CHECK(cp_htp_r134_words[98].key == 0x800u && cp_htp_r134_index(0x800u) == 98);
+    /* r135 additions: core key 0x30 (0xf54005f0) at index 1, absolute 0xf5400120/0xf5400130 at 128/129 */
+    CHECK(cp_htp_r134_words[1].key == 0x30u && cp_htp_r134_windowed[0] == 1u);
+    CHECK(cp_htp_r134_words[128].key == 0xf5400120u && cp_htp_r134_index(0xf5400120u) == 128);
+    CHECK(cp_htp_r134_words[129].key == 0xf5400130u && cp_htp_r134_index(0xf5400130u) == 129);
+    CHECK(cp_htp_write(&s, 0x30u, 0x10u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, 0x30u, &value) == CP_HTP_OK && value == 0x10u);
+    CHECK(cp_htp_write(&s, 0xf5400120u, 0x1u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, 0xf5400120u, &value) == CP_HTP_OK && value == 0x1u);
+    CHECK(cp_htp_read(&s, 0xf5400124u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, 0xf5400134u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, 0u, 0x5555u) == CP_HTP_OK);
+    CHECK(cp_htp_read(&s, 0u, &value) == CP_HTP_OK && value == 0x5555u);
+    CHECK(cp_htp_read(&s, 0xf54005c0u, &value) == CP_HTP_ERR_ACCESS && value == 0x5555u);
+    /* neighbours of table words stay rejected */
+    CHECK(cp_htp_read(&s, 0x1u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_read(&s, 0x81u, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    for (unsigned i = 0; i < CP_HTP_R134_WORD_COUNT; i++) {
+        CHECK(s.r134[i] == 0u);
+    }
+}
+
 static void test_selector_rows(void)
 {
     struct cp_htp s, before;
@@ -2579,7 +3399,8 @@ static void test_selector_rows(void)
         uint32_t keys[] = {lo, lo + 4, lo + 8, hi, hi + 4};
         for (unsigned j = 0; j < 5; j++) {
             uint32_t key = keys[j];
-            if (i <= CP_HTP_SELECTOR_COUNT) {
+            /* r134 maps selector-row-5 word 0xf5400540 (absolute key) and core key 0x780 (0xf5400d40); TBH selector 142. */
+            if (i <= CP_HTP_SELECTOR_COUNT || (i == 5u && (key == 0xf5400540u || key == 0x780u))) {
                 CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0);
                 CHECK(cp_htp_write(&s, key, UINT32_MAX) == CP_HTP_OK);
                 CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == UINT32_MAX);
@@ -2634,6 +3455,7 @@ int main(void)
     test_mtg_groups_r63();
     test_mtg_special_r64();
     test_bit_table_r65();
+    test_mtg_jpeg_iec_r128();
     test_r67_groups();
     test_r68_groups();
     test_r69_vfc();
@@ -2641,6 +3463,25 @@ int main(void)
     test_r80_selector103_104_words();
     test_r104_selector118_words();
     test_r107_selector1_words();
+    test_r130_selector19_words();
+    test_r131_selector93_words();
+    test_r132_selector21_words();
+    test_r133_selector22_words();
+    test_r134_tbh_words();
+    test_r136_bfi_words();
+    test_r138_descriptor_words();
+    test_r142_descriptor_words();
+    test_r144_descriptor_words();
+    test_r145_descriptor_words();
+    test_r149_descriptor_words();
+    test_r151_descriptor_words();
+    test_r152_descriptor_words();
+    test_r154_descriptor_words();
+    test_r156_descriptor_words();
+    test_r160_descriptor_words();
+    test_r158_descriptor_words();
+    test_r157_packed_words();
+    test_r161_thumb_rmw_words();
     test_selector_rows();
     if (failures) {
         fprintf(stderr, "HTP core: %u/%u CHECKS FAILED\n", failures, checks);

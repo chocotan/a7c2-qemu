@@ -25,6 +25,14 @@
             sysbus_mmio_get_region(atu_bus, 0), 3);
         memory_region_add_subregion_overlap(sysmem, 0xc0000000,
             sysbus_mmio_get_region(atu_bus, 1), 3);
+        /* r118 original liro aif_clock_set: STR W9=1 to 0xf3402020.
+         * The 7-byte prefix and every read/invalid width remain rejected. */
+        DeviceState *aif = qdev_new("a7c2-cp-aif-clock");
+        object_property_add_child(OBJECT(vms), "native-aif-clock", OBJECT(aif));
+        SysBusDevice *aif_bus = SYS_BUS_DEVICE(aif);
+        sysbus_realize_and_unref(aif_bus, &error_fatal);
+        memory_region_add_subregion_overlap(sysmem, 0xf3402019,
+            sysbus_mmio_get_region(aif_bus, 0), 3);
         if (p1_spi) {
             DeviceState *spi = qdev_new("pl022");
             object_property_add_child(OBJECT(vms), "p1-spi-component", OBJECT(spi));

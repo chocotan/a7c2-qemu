@@ -110,6 +110,15 @@ int f493_config_write_word(struct f493_config *s, unsigned word, uint32_t offset
     case F493_CONFIG_WORD_BANK0_INPUT21_CONFIG:
         s->bank0_input21_config = value;
         break;
+    case F493_CONFIG_WORD_BANK1_058:
+        s->bank1_058 = value;
+        break;
+    case F493_CONFIG_WORD_BANK1_0D8:
+        s->bank1_0d8 = value;
+        break;
+    case F493_CONFIG_WORD_BANK0_054:
+        s->bank0_054 = value;
+        break;
     default:
         return F493_CONFIG_ERR_ACCESS;
     }

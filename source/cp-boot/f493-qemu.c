@@ -23,7 +23,7 @@ struct CpF493ConfigState {
 static void observe(CpF493ConfigState *s, unsigned word, const char *op, uint64_t value, int result)
 {
     static const char *const names[] = { "ec", "e4", "e8", "bank0_100", "bank0_f8", "bank1_100", "bank1_f8", "bank2_100", "bank2_f8", "bch7_high_14c", "bch7_low_148",
-        "bank2_a3_select", "bank2_input20_config", "bank0_a3_select", "bank0_input21_config" };
+        "bank2_a3_select", "bank2_input20_config", "bank0_a3_select", "bank0_input21_config", "bank1_058", "bank1_0d8", "bank0_054" };
     _Static_assert(ARRAY_SIZE(names) == F493_CONFIG_WORD_COUNT, "Missing F493 log label");
     if (s->logged++ < F493_CONFIG_LOG_CAP) {
         fprintf(stderr, "CP_F493_CONFIG profile=virtual-cp-f493-config-v1"
@@ -37,7 +37,7 @@ static void observe(CpF493ConfigState *s, unsigned word, const char *op, uint64_
 #define A_PREFIX 7u
 static bool a_config_word(unsigned word)
 {
-    return word >= F493_CONFIG_WORD_BANK2_A3_SELECT && word <= F493_CONFIG_WORD_BANK0_INPUT21_CONFIG;
+    return word >= F493_CONFIG_WORD_BANK2_A3_SELECT && word <= F493_CONFIG_WORD_BANK0_054;
 }
 
 static bool f493_config_accepts(void *opaque, hwaddr offset, unsigned size,
@@ -96,6 +96,30 @@ static const MemoryRegionOps a_config_ops = {
     .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = true },
 };
 
+#define BANK0_A3_SHARED_SIZE 0x13u
+static bool bank0_a3_shared_accepts(void *opaque, hwaddr offset, unsigned size,
+                                    bool is_write, MemTxAttrs attrs)
+{
+    return is_write && size == 4 && (offset == 0x7 || offset == 0xf);
+}
+
+static MemTxResult bank0_a3_shared_write(void *opaque, hwaddr offset, uint64_t value,
+                                         unsigned size, MemTxAttrs attrs)
+{
+    CpF493ConfigState *s = opaque;
+    unsigned word = offset == 0x7 ? F493_CONFIG_WORD_BANK0_A3_SELECT : F493_CONFIG_WORD_BANK0_054;
+    int rc = f493_config_write_word(&s->state, word, 0, value);
+    observe(s, word, "write", value, rc);
+    return rc == F493_CONFIG_OK ? MEMTX_OK : MEMTX_ERROR;
+}
+
+static const MemoryRegionOps bank0_a3_shared_ops = {
+    .write_with_attrs = bank0_a3_shared_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .max_access_size = 8, .unaligned = true, .accepts = bank0_a3_shared_accepts },
+    .impl = { .min_access_size = 4, .max_access_size = 4, .unaligned = true },
+};
+
 static void f493_config_device_reset(DeviceState *dev)
 {
     CpF493ConfigState *s = CP_F493_CONFIG(dev);
@@ -111,6 +135,15 @@ static void f493_config_realize(DeviceState *dev, Error **errp)
     (void)errp;
     f493_config_device_reset(dev);
     for (unsigned word = 0; word < F493_CONFIG_WORD_COUNT; word++) {
+        if (word == F493_CONFIG_WORD_BANK0_A3_SELECT) {
+            memory_region_init_io(&s->regs[word], OBJECT(dev), &bank0_a3_shared_ops, s,
+                                  TYPE_CP_F493_CONFIG, BANK0_A3_SHARED_SIZE);
+            sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs[word]);
+            continue;
+        }
+        if (word == F493_CONFIG_WORD_BANK0_054) {
+            continue;  // dispatched by the shared bank0 A3 region, not a second overlapping slot
+        }
         CpF493ConfigWindow *window = &s->windows[word];
         bool write_only = a_config_word(word);
         window->dev = s;

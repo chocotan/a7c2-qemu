@@ -323,6 +323,43 @@ def p1_spi_component(ap,cp):
                 original_driver_binding_verified=False,physical_compatible=False)
 
 
+def aif_clock(ap,cp):
+    """r121: write intent plus last-written-intent test-shim readback; no hw reset/clock/IRQ claim."""
+    need(ap.side=='ap' and cp.side=='cp','AIF clock component requires the native AP endpoint')
+    base=0xf3402020;window=base-7;accepted=[];reads=[];denials=[]
+    suffix={1:'b',2:'w',4:'l',8:'q'}
+    for offset in range(11):
+        for size in (1,2,4,8):
+            address=window+offset
+            if offset==7 and size==4:
+                for value in (1,0,0xa55a31c7):
+                    ap.qtest(f'writel {address:#x} {value:#x}')
+                    accepted.append(dict(address=hex(address),value=hex(value)))
+                    before=(ap.out/'ap.stderr').stat().st_size
+                    got=ap.read(address)
+                    text=(ap.out/'ap.stderr').read_bytes()[before:].decode(errors='replace')
+                    need(got==value and 'op=intent-read' in text and 'result=0' in text and 'read_response_known=0' in text,
+                         f'AIF test-shim readback differs: got {got:#x} expected {value:#x} log={text[-1000:]}')
+                    reads.append(dict(address=hex(address),value=hex(got),expected=hex(value)))
+                continue
+            for operation in ('read','write'):
+                command=f'{operation}{suffix[size]} {address:#x}'
+                if operation=='write':command+=f' {0x5a000000+offset*16+size:#x}'
+                before=(ap.out/'ap.stderr').stat().st_size
+                ap.qtest(command)
+                text=(ap.out/'ap.stderr').read_bytes()[before:].decode(errors='replace')
+                need('CP_AIF_CLOCK' in text and re.search(r'result=[1-9][0-9]*',text),
+                     'AIF invalid access did not leave an actual rejection: '+command+' '+text[-1000:])
+                denials.append(dict(command=command,raw_log=text))
+    return dict(profile='aif-clock-intent-v2',native_ap_only=True,
+                window=hex(base),reject_prefix=[hex(window),7],aligned_bytes=4,
+                accepted_writes=accepted,accepted_reads=reads,
+                rejected_accesses=len(denials),readback_model='last-written-intent-test-shim',
+                read_response_known=False,readback_hardware_verified=False,
+                clock_started_verified=False,irq_generated=False,ready_or_ack=False,
+                original_ap_consumption_verified=False,physical_compatible=False)
+
+
 def dfs_transactions(cp):
     dfs=0xf1388f48
     cp.write(dfs+4,0x101)
@@ -1426,7 +1463,7 @@ def htp_reg5d4_transactions(cp):
          '0x828-family rejected write changed configuration')
     bit_table_results=[dict(name='0x828',base=hex(b828),mask=0xff,actual_value=0xff),
                        dict(name='0x82c',base=hex(b82c),mask=0x3,actual_value=3),
-                       dict(name='0x830',base=hex(b830),mask=0x1f,actual_value=0x1f),
+                       dict(name='0x830',base=hex(b830),mask=0x1f00001f,actual_value=0x1f),
                        dict(name='0x834',base=hex(b834),mask=0x1,actual_value=1)]
     bit_table_neighbors=dict(lower=bit_table_lower,upper=bit_table_upper,unaligned=bit_table_unaligned,
                              physical_reset_known=False,ready_or_ack=False)
@@ -2002,7 +2039,7 @@ def htp_reg5d4_transactions(cp):
     r104_neighbors_result=dict(values=r104_neighbors,structural_reject_readback=struct104,final_zero=final104,
                               physical_reset_known=False,ready_or_ack=False)
     indices=runpy.run_path(str(HERE/'stage-peripherals.py'))['HTP_SELECTOR_INDICES']
-    ext_slots=14+4*len(indices)
+    ext_slots=14+4*len(indices)+1
     r104_model=dict(words=['0xf54004f4','0xf5400cf4'],ext_slots=ext_slots,below_window_word_dispatch='absolute_address',
                     logged_dispatch_offset='0xf54004f4',windows_extended=False,index0_others_mapped=False,
                     index0_others=['0xf5400cf8'],mapped_successors=list(indices),
@@ -2046,7 +2083,7 @@ def htp_reg5d4_transactions(cp):
     # Re-take the log offset here: the candidate/generic/isolation transactions above are legitimate device traffic.
     before=logfile.stat().st_size
     outside=[]
-    for addr in (we00-4,we00+4,we00+1,we00+2,w600-4,w600+4,w600+1,w600+2,0xf5400df0,0xf5400e08,0xf54004fc,0xf54005f0):
+    for addr in (we00-4,we00+4,we00+1,we00+2,w600-4,w600+4,w600+1,w600+2,0xf5400df4,0xf5400e08,0xf54004fc,0xf54005f8):
         outside.append(dict(address=hex(addr),value=cp.read(addr)))
     need('CP_HTP' not in logfile.read_bytes()[before:].decode(errors='replace'),'r107 neighbour/unaligned accesses reached the device')
     r0=logfile.stat().st_size
@@ -2068,7 +2105,7 @@ def htp_reg5d4_transactions(cp):
     r107_isolation_result=dict(transactions=isolation107,independent=True,physical_reset_known=False,ready_or_ack=False)
     r107_neighbors_result=dict(values=outside,structural_reject_readback=struct107,physical_reset_known=False,ready_or_ack=False)
     r107_model=dict(words=['0xf5400e00','0xf5400600'],ext_slots=ext_slots,core_offsets=['0x840','0x40'],windows_extended=False,
-                    not_mapped=['0xf5400df0','0xf5400e04','0xf5400e08','0xf54005f0','0xf5400604'],reject_only=['0xf54004fc'],
+                    not_mapped=['0xf5400df4','0xf5400e04','0xf5400e08','0xf54005f8','0xf5400604'],reject_only=['0xf54004fc'],
                     candidate_new_lines=14,generic_new_lines=16,isolation_new_lines=5,final_new_lines=2,
                     physical_reset_known=False,ready_or_ack=False,irq=False,clock=False,reset=False,dmmcfg_side_effect=False,physical_compatible=False)
     # Only 4f8 was the r107 fault; cf0/4f0 are unconsumed static successors, not status words.
@@ -2123,12 +2160,1094 @@ def htp_reg5d4_transactions(cp):
     digest=hashlib.sha256(b''.join(prefix)).hexdigest()
     need(len(prefix)==1970 and digest=='7d5d5fbacee3980042d28de2d64eadda56b0323ea18375e166ae24f81d297ac3',
          'HTP r108 transaction prefix differs: '+digest)
+    # r128: five JPEG_IEC_MTG syncsel words at 0xf5410bc0..0xf5410bd0 (core 0x10600..0x10610)
+    # and 0x830 bits24..28. The original 0x5378bc setter RMWs low6=7 and bits16..17=1;
+    # the 0x5384a0 setter then sets bit 24+index on 0x830. No ready/ack/IRQ claim.
+    r128_base=0xf5410bc0
+    r128_words=[r128_base+4*i for i in range(5)]
+    r128_before=logfile.stat().st_size
+    r128_initial=[]
+    for addr in r128_words:
+        current=cp.read(addr)
+        r128_initial.append(current)
+        need(current==0,'r128 syncsel initial value differs at '+hex(addr))
+        want=(current & ~0x0003003f)|0x00010007
+        cp.write(addr,want)
+        need(cp.read(addr)==want,'r128 syncsel RMW readback differs at '+hex(addr))
+    r128_seq=htp_lines(r128_before)
+    r128_bad_start=logfile.stat().st_size
+    r128_bad_writes=[rejected_write(cp,r128_words[0],0x40,'CP_HTP'),
+                     rejected_write(cp,r128_words[0],0x00040000,'CP_HTP'),
+                     rejected_write(cp,r128_words[0],0x80000000,'CP_HTP')]
+    need(cp.read(r128_words[0])==0x00010007,'r128 rejected write changed word0')
+    cp.write(r128_words[0],0x0003003f)
+    need(cp.read(r128_words[0])==0x0003003f,'r128 max mask value differs')
+    for addr in r128_words[1:]:
+        need(cp.read(addr)==0x00010007,'r128 syncsel isolation differs at '+hex(addr))
+    r128_after_bad=htp_lines(r128_bad_start)
+    r128_neighbor_start=logfile.stat().st_size
+    # r136 maps 0xf5410aa8..0xf5410bbc, so the lower neighbour r128_base-4 = 0xf5410bbc is now a
+    # legitimate r136 word; only the upper neighbour beyond the JPEG_IEC window is still unmapped.
+    r128_neighbors=[cp.read(r128_base+0x14)]
+    r128_lower=cp.read(r128_base-4)
+    need(r128_lower==0,'r136 neighbour before the JPEG_IEC window is not zero')
+    r128_lower_lines=htp_lines(r128_neighbor_start)
+    need(r128_lower_lines==['op=read offset=0xf5410bbc value=0x0 result=0'],
+         'r136 lower neighbour readback differs: '+repr(r128_lower_lines))
+    r128_upper_start=logfile.stat().st_size
+    need(b'CP_HTP ' not in logfile.read_bytes()[r128_upper_start:],
+         'r128 syncsel window leaked onto a neighbour')
+    r128_830_start=logfile.stat().st_size
+    need(cp.read(b830)==0x1f,'r128 0x830 initial value differs')
+    r128_b830=[0x1f]
+    want=0x1f
+    for bit in range(24,29):
+        want|=1<<bit
+        cp.write(b830,want)
+        need(cp.read(b830)==want,'r128 0x830 cumulative value differs')
+        r128_b830.append(want)
+    r128_b830_bad=[rejected_write(cp,b830,0x20000000,'CP_HTP'),
+                   rejected_write(cp,b830,0x20,'CP_HTP'),
+                   rejected_write(cp,b830,0x80000000,'CP_HTP')]
+    need(cp.read(b830)==0x1f00001f,'r128 0x830 rejected write changed value')
+    cp.write(b830,0x1f)
+    need(cp.read(b830)==0x1f,'r128 0x830 restore differs')
+    r128_b830_lines=htp_lines(r128_830_start)
+    r128_result=dict(device='a7c2-cp-htp-ext',words=[hex(x) for x in r128_words],
+                     window_base=hex(r128_base),window_bytes=0x14,
+                     core_offsets=['0x10600','0x10604','0x10608','0x1060c','0x10610'],
+                     mask=0x0003003f,initial=r128_initial,original_rmw=r128_seq,
+                     bad_writes=r128_bad_writes,after_bad=r128_after_bad,
+                     neighbors=dict(lower=hex(r128_base-4),upper=hex(r128_base+0x14)),
+                     bit_table_0x830=dict(start='0x1f',sequence=r128_b830,
+                                          bad_writes=r128_b830_bad,lines=r128_b830_lines,
+                                          final='0x1f'),
+                     fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                     ready_or_ack=False,irq=False)
+    # r130: selector-19 opaque words 0xf54008d0 and 0xf54000d0 on the second
+    # a7c2-cp-htp-ext instance (`r130-words`). Original 0x52cc9c TBH case r0=19
+    # (0x52d000) writes 1,4 to 0xf54008d0 and 1,4 to 0xf54000d0 through b71662/b7162e.
+    # Plain full-width storage only; no mask, fixed readback, ready/ack or IRQ claim.
+    w8d0=0xf54008d0;wd0=0xf54000d0
+    r130_groups=[]
+    r130_specs=((w8d0,0x310,'core_offset','0x310',1,[4]),
+                (wd0,wd0,'absolute_address','-0x4f0',None,[1,4]))
+    for addr,key,dispatch,core,dv,sv in r130_specs:
+        start=logfile.stat().st_size
+        need(cp.read(addr)==0,'r130 reset differs at '+hex(addr))
+        expected=['op=read offset=%#x value=0x0 result=0'%key]
+        vals=([dv] if dv is not None else [])+list(sv)
+        for v in vals:
+            cp.write(addr,v);need(cp.read(addr)==v,'r130 sequence differs at '+hex(addr))
+            expected.extend('op=%s offset=%#x value=%#x result=0'%(op,key,v) for op in ('write','read'))
+        lines=htp_lines(start)
+        need(lines==expected,'r130 dispatch differs: '+repr(lines))
+        r130_groups.append(dict(name='WORD_%04X'%(addr&0xffff),group='selector19',
+            device='a7c2-cp-htp-ext',secondary_instance=True,base=hex(addr),bytes=4,
+            dispatch=dispatch,key=hex(key),core_offset=core,
+            kind='candidate' if dv is not None else 'static_candidate',candidate_value=dv,
+            static_values=sv,fresh_actual=False,transactions=lines,
+            authoritative_name_known=False,physical_reset_known=False,ready_or_ack=False))
+    start=logfile.stat().st_size
+    for addr in (w8d0,wd0):
+        for v in (0xffffffff,0xa5a55a5a,0x80000000,0):
+            cp.write(addr,v);need(cp.read(addr)==v,'r130 full-width storage differs at '+hex(addr))
+    generic130=htp_lines(start)
+    need(len(generic130)==16,'r130 generic transaction count differs')
+    start=logfile.stat().st_size
+    sentinels130=((w8d0,0x12345678),(wd0,0x9abcdef0))
+    for addr,v in sentinels130:
+        cp.write(addr,v)
+    for addr,v in sentinels130:
+        need(cp.read(addr)==v,'r130 isolation differs at '+hex(addr))
+    need(cp.read(0xf54004f8)==0x80123456,'r130 isolation changed r108 sentinel 0x04f8')
+    isolation130=htp_lines(start)
+    need(isolation130==[
+        'op=write offset=0x310 value=0x12345678 result=0',
+        'op=write offset=0xf54000d0 value=0x9abcdef0 result=0',
+        'op=read offset=0x310 value=0x12345678 result=0',
+        'op=read offset=0xf54000d0 value=0x9abcdef0 result=0',
+        'op=read offset=0xf54004f8 value=0x80123456 result=0'],
+        'r130 isolation transactions differ: '+repr(isolation130))
+    start=logfile.stat().st_size
+    for addr in (w8d0-4,w8d0+4,wd0-4,wd0+4):
+        cp.read(addr);cp.write(addr,0xdeadbeef)
+    for addr in (w8d0,wd0):
+        for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
+            cp.qtest('read%s %#x'%(width,addr+delta))
+            cp.qtest('write%s %#x 0xff'%(width,addr+delta))
+    need('CP_HTP' not in logfile.read_bytes()[start:].decode(errors='replace'),'r130 invalid access reached HTP')
+    start=logfile.stat().st_size
+    for addr,v in sentinels130:
+        need(cp.read(addr)==v,'r130 rejected write changed '+hex(addr))
+    final130=htp_lines(start)
+    need(len(final130)==2,'r130 final readback differs')
+    r130_result=dict(device='a7c2-cp-htp-ext',secondary_instance=True,property='r130-words',
+                     windows=[[hex(w8d0),4],[hex(wd0),4]],words=[hex(w8d0),hex(wd0)],
+                     core_offsets=['0x310','-0x4f0'],groups=r130_groups,
+                     generic=generic130,isolation=isolation130,final=final130,
+                     neighbors=dict(not_mapped=list(map(hex,(w8d0-4,w8d0+4,wd0-4,wd0+4))),
+                                    subword_unaligned_rejected=True,
+                                    structural_reject_readback=final130),
+                     fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                     ready_or_ack=False,irq=False,clock=False,reset=False,
+                     dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
+    # r131: selector-93 opaque words 0xf5400810 and 0xf5400010 on the third
+    # a7c2-cp-htp-ext instance (`r131-words`). Original 0x52cc9c TBH case r0=0x5d (93)
+    # (0x52d9da) writes 1,0x10 to 0xf5400810 and 1,0x10,0x100,0x400 to 0xf5400010.
+    # Plain full-width storage only; no mask, fixed readback, ready/ack or IRQ claim.
+    w810=0xf5400810;w010=0xf5400010
+    r131_groups=[]
+    r131_specs=((w810,0x250,'core_offset','0x250',1,[0x10]),
+                (w010,w010,'absolute_address','-0x5b0',None,[1,0x10,0x100,0x400]))
+    for addr,key,dispatch,core,dv,sv in r131_specs:
+        start=logfile.stat().st_size
+        need(cp.read(addr)==0,'r131 reset differs at '+hex(addr))
+        expected=['op=read offset=%#x value=0x0 result=0'%key]
+        vals=([dv] if dv is not None else [])+list(sv)
+        for v in vals:
+            cp.write(addr,v);need(cp.read(addr)==v,'r131 sequence differs at '+hex(addr))
+            expected.extend('op=%s offset=%#x value=%#x result=0'%(op,key,v) for op in ('write','read'))
+        lines=htp_lines(start)
+        need(lines==expected,'r131 dispatch differs: '+repr(lines))
+        r131_groups.append(dict(name='WORD_%04X'%(addr&0xffff),group='selector93',
+            device='a7c2-cp-htp-ext',third_instance=True,base=hex(addr),bytes=4,
+            dispatch=dispatch,key=hex(key),core_offset=core,
+            kind='candidate' if dv is not None else 'static_candidate',candidate_value=dv,
+            static_values=sv,fresh_actual=False,transactions=lines,
+            authoritative_name_known=False,physical_reset_known=False,ready_or_ack=False))
+    start=logfile.stat().st_size
+    for addr in (w810,w010):
+        for v in (0xffffffff,0xa5a55a5a,0x80000000,0):
+            cp.write(addr,v);need(cp.read(addr)==v,'r131 full-width storage differs at '+hex(addr))
+    generic131=htp_lines(start)
+    need(len(generic131)==16,'r131 generic transaction count differs')
+    start=logfile.stat().st_size
+    sentinels131=((w810,0x12345678),(w010,0x9abcdef0))
+    for addr,v in sentinels131:
+        cp.write(addr,v)
+    for addr,v in sentinels131:
+        need(cp.read(addr)==v,'r131 isolation differs at '+hex(addr))
+    need(cp.read(0xf54004f8)==0x80123456,'r131 isolation changed r108 sentinel 0x04f8')
+    isolation131=htp_lines(start)
+    need(isolation131==[
+        'op=write offset=0x250 value=0x12345678 result=0',
+        'op=write offset=0xf5400010 value=0x9abcdef0 result=0',
+        'op=read offset=0x250 value=0x12345678 result=0',
+        'op=read offset=0xf5400010 value=0x9abcdef0 result=0',
+        'op=read offset=0xf54004f8 value=0x80123456 result=0'],
+        'r131 isolation transactions differ: '+repr(isolation131))
+    start=logfile.stat().st_size
+    for addr in (w810-4,w810+4,w010-4,w010+4):
+        cp.read(addr);cp.write(addr,0xdeadbeef)
+    for addr in (w810,w010):
+        for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
+            cp.qtest('read%s %#x'%(width,addr+delta))
+            cp.qtest('write%s %#x 0xff'%(width,addr+delta))
+    need('CP_HTP' not in logfile.read_bytes()[start:].decode(errors='replace'),'r131 invalid access reached HTP')
+    start=logfile.stat().st_size
+    for addr,v in sentinels131:
+        need(cp.read(addr)==v,'r131 rejected write changed '+hex(addr))
+    final131=htp_lines(start)
+    need(len(final131)==2,'r131 final readback differs')
+    r131_result=dict(device='a7c2-cp-htp-ext',third_instance=True,property='r131-words',
+                     windows=[[hex(w810),4],[hex(w010),4]],words=[hex(w810),hex(w010)],
+                     core_offsets=['0x250','-0x5b0'],groups=r131_groups,
+                     generic=generic131,isolation=isolation131,final=final131,
+                     neighbors=dict(not_mapped=list(map(hex,(w810-4,w810+4,w010-4,w010+4))),
+                                    subword_unaligned_rejected=True,
+                                    structural_reject_readback=final131),
+                     fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                     ready_or_ack=False,irq=False,clock=False,reset=False,
+                     dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
+    # r132: selector-21 opaque words 0xf5400840 and 0xf5400040 on the fourth
+    # a7c2-cp-htp-ext instance (`r132-words`). Original 0x52cc9c TBH case r0=0x15 (21)
+    # (0x52d022) writes 1,4,0x10 to 0xf5400840 and 1,4,0x10 to 0xf5400040.
+    # Plain full-width storage only; no mask, fixed readback, ready/ack or IRQ claim.
+    w840=0xf5400840;w040=0xf5400040
+    r132_groups=[]
+    r132_specs=((w840,0x280,'core_offset','0x280',1,[4,0x10]),
+                (w040,w040,'absolute_address','-0x580',None,[1,4,0x10]))
+    for addr,key,dispatch,core,dv,sv in r132_specs:
+        start=logfile.stat().st_size
+        need(cp.read(addr)==0,'r132 reset differs at '+hex(addr))
+        expected=['op=read offset=%#x value=0x0 result=0'%key]
+        vals=([dv] if dv is not None else [])+list(sv)
+        for v in vals:
+            cp.write(addr,v);need(cp.read(addr)==v,'r132 sequence differs at '+hex(addr))
+            expected.extend('op=%s offset=%#x value=%#x result=0'%(op,key,v) for op in ('write','read'))
+        lines=htp_lines(start)
+        need(lines==expected,'r132 dispatch differs: '+repr(lines))
+        r132_groups.append(dict(name='WORD_%04X'%(addr&0xffff),group='selector21',
+            device='a7c2-cp-htp-ext',fourth_instance=True,base=hex(addr),bytes=4,
+            dispatch=dispatch,key=hex(key),core_offset=core,
+            kind='candidate' if dv is not None else 'static_candidate',candidate_value=dv,
+            static_values=sv,fresh_actual=False,transactions=lines,
+            authoritative_name_known=False,physical_reset_known=False,ready_or_ack=False))
+    start=logfile.stat().st_size
+    for addr in (w840,w040):
+        for v in (0xffffffff,0xa5a55a5a,0x80000000,0):
+            cp.write(addr,v);need(cp.read(addr)==v,'r132 full-width storage differs at '+hex(addr))
+    generic132=htp_lines(start)
+    need(len(generic132)==16,'r132 generic transaction count differs')
+    start=logfile.stat().st_size
+    sentinels132=((w840,0x12345678),(w040,0x9abcdef0))
+    for addr,v in sentinels132:
+        cp.write(addr,v)
+    for addr,v in sentinels132:
+        need(cp.read(addr)==v,'r132 isolation differs at '+hex(addr))
+    need(cp.read(0xf54004f8)==0x80123456,'r132 isolation changed r108 sentinel 0x04f8')
+    isolation132=htp_lines(start)
+    need(isolation132==[
+        'op=write offset=0x280 value=0x12345678 result=0',
+        'op=write offset=0xf5400040 value=0x9abcdef0 result=0',
+        'op=read offset=0x280 value=0x12345678 result=0',
+        'op=read offset=0xf5400040 value=0x9abcdef0 result=0',
+        'op=read offset=0xf54004f8 value=0x80123456 result=0'],
+        'r132 isolation transactions differ: '+repr(isolation132))
+    start=logfile.stat().st_size
+    for addr in (w840-4,w840+4,w040-4,w040+4):
+        cp.read(addr);cp.write(addr,0xdeadbeef)
+    for addr in (w840,w040):
+        for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
+            cp.qtest('read%s %#x'%(width,addr+delta))
+            cp.qtest('write%s %#x 0xff'%(width,addr+delta))
+    need('CP_HTP' not in logfile.read_bytes()[start:].decode(errors='replace'),'r132 invalid access reached HTP')
+    start=logfile.stat().st_size
+    for addr,v in sentinels132:
+        need(cp.read(addr)==v,'r132 rejected write changed '+hex(addr))
+    final132=htp_lines(start)
+    need(len(final132)==2,'r132 final readback differs')
+    r132_result=dict(device='a7c2-cp-htp-ext',fourth_instance=True,property='r132-words',
+                     windows=[[hex(w840),4],[hex(w040),4]],words=[hex(w840),hex(w040)],
+                     core_offsets=['0x280','-0x580'],groups=r132_groups,
+                     generic=generic132,isolation=isolation132,final=final132,
+                     neighbors=dict(not_mapped=list(map(hex,(w840-4,w840+4,w040-4,w040+4))),
+                                    subword_unaligned_rejected=True,
+                                    structural_reject_readback=final132),
+                     fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                     ready_or_ack=False,irq=False,clock=False,reset=False,
+                     dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
+    # r133: selector-22 opaque words 0xf5400850 and 0xf5400050 on the fifth
+    # a7c2-cp-htp-ext instance (`r133-words`). Original 0x52cc9c TBH case r0=0x16 (22)
+    # (0x52d056) writes 1,4,0x10 to 0xf5400850 and 1,4,0x10 to 0xf5400050.
+    # Plain full-width storage only; no mask, fixed readback, ready/ack or IRQ claim.
+    w850=0xf5400850;w050=0xf5400050
+    r133_groups=[]
+    r133_specs=((w850,0x290,'core_offset','0x290',1,[4,0x10]),
+                (w050,w050,'absolute_address','-0x570',None,[1,4,0x10]))
+    for addr,key,dispatch,core,dv,sv in r133_specs:
+        start=logfile.stat().st_size
+        need(cp.read(addr)==0,'r133 reset differs at '+hex(addr))
+        expected=['op=read offset=%#x value=0x0 result=0'%key]
+        vals=([dv] if dv is not None else [])+list(sv)
+        for v in vals:
+            cp.write(addr,v);need(cp.read(addr)==v,'r133 sequence differs at '+hex(addr))
+            expected.extend('op=%s offset=%#x value=%#x result=0'%(op,key,v) for op in ('write','read'))
+        lines=htp_lines(start)
+        need(lines==expected,'r133 dispatch differs: '+repr(lines))
+        r133_groups.append(dict(name='WORD_%04X'%(addr&0xffff),group='selector22',
+            device='a7c2-cp-htp-ext',fifth_instance=True,base=hex(addr),bytes=4,
+            dispatch=dispatch,key=hex(key),core_offset=core,
+            kind='candidate' if dv is not None else 'static_candidate',candidate_value=dv,
+            static_values=sv,fresh_actual=False,transactions=lines,
+            authoritative_name_known=False,physical_reset_known=False,ready_or_ack=False))
+    start=logfile.stat().st_size
+    for addr in (w850,w050):
+        for v in (0xffffffff,0xa5a55a5a,0x80000000,0):
+            cp.write(addr,v);need(cp.read(addr)==v,'r133 full-width storage differs at '+hex(addr))
+    generic133=htp_lines(start)
+    need(len(generic133)==16,'r133 generic transaction count differs')
+    start=logfile.stat().st_size
+    sentinels133=((w850,0x12345678),(w050,0x9abcdef0))
+    for addr,v in sentinels133:
+        cp.write(addr,v)
+    for addr,v in sentinels133:
+        need(cp.read(addr)==v,'r133 isolation differs at '+hex(addr))
+    need(cp.read(0xf54004f8)==0x80123456,'r133 isolation changed r108 sentinel 0x04f8')
+    isolation133=htp_lines(start)
+    need(isolation133==[
+        'op=write offset=0x290 value=0x12345678 result=0',
+        'op=write offset=0xf5400050 value=0x9abcdef0 result=0',
+        'op=read offset=0x290 value=0x12345678 result=0',
+        'op=read offset=0xf5400050 value=0x9abcdef0 result=0',
+        'op=read offset=0xf54004f8 value=0x80123456 result=0'],
+        'r133 isolation transactions differ: '+repr(isolation133))
+    start=logfile.stat().st_size
+    for addr in (w850-4,w850+4,w050-4,w050+4):
+        cp.read(addr);cp.write(addr,0xdeadbeef)
+    for addr in (w850,w050):
+        for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
+            cp.qtest('read%s %#x'%(width,addr+delta))
+            cp.qtest('write%s %#x 0xff'%(width,addr+delta))
+    need('CP_HTP' not in logfile.read_bytes()[start:].decode(errors='replace'),'r133 invalid access reached HTP')
+    start=logfile.stat().st_size
+    for addr,v in sentinels133:
+        need(cp.read(addr)==v,'r133 rejected write changed '+hex(addr))
+    final133=htp_lines(start)
+    need(len(final133)==2,'r133 final readback differs')
+    r133_result=dict(device='a7c2-cp-htp-ext',fifth_instance=True,property='r133-words',
+                     windows=[[hex(w850),4],[hex(w050),4]],words=[hex(w850),hex(w050)],
+                     core_offsets=['0x290','-0x570'],groups=r133_groups,
+                     generic=generic133,isolation=isolation133,final=final133,
+                     neighbors=dict(not_mapped=list(map(hex,(w850-4,w850+4,w050-4,w050+4))),
+                                    subword_unaligned_rejected=True,
+                                    structural_reject_readback=final133),
+                     fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                     ready_or_ack=False,irq=False,clock=False,reset=False,
+                     dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
+    # r134/r135: every remaining 0x52cc9c TBH word mapped in bulk: one sorted core key table plus seven
+    # companion banks (r134-bank 0..6; 31x6 + 2 windows). r135 uses the tail-jump-corrected v2 table: 190
+    # words (absolute 0xf5400120/0xf5400130 and core key 0x30 -> 0xf54005f0 added, 79 value lists
+    # corrected). Two words already lie inside existing windows (0xf54005c0 main, 0xf5400dc0 DD4) and
+    # only need core acceptance. Replay the exact static write values of each word (store + readback).
+    stage134=runpy.run_path(str(HERE/'stage-peripherals.py'))
+    table134=stage134['HTP_R134_TABLE']; banks134=stage134['HTP_EXT_R134_BANKS']; counts134=stage134['HTP_R134_BANK_COUNTS']
+    need(len(table134)==stage134['HTP_R134_WORD_COUNT']==190 and len(banks134)==stage134['HTP_R134_BANK_COUNT']==7
+         and counts134==[31,31,31,31,31,31,2] and [len(b) for b in banks134]==counts134
+         and sum(counts134)==stage134['HTP_R134_WINDOW_COUNT']==188,'r134 table shape differs')
+    need([x[2] for x in table134]==sorted({x[2] for x in table134}) and table134[0][2]==0,'r134 keys not sorted/unique or key 0 missing')
+    need(all((x[1]=='core_offset')==(x[0]>=0x5c0) and
+             x[2]==((x[0]-0x5c0) if x[0]>=0x5c0 else 0xf5400000+x[0]) and list(x[3])==sorted(set(x[3])) and x[3] for x in table134),
+         'r134 dispatch/key derivation differs')
+    need(sum(1 for x in table134 if not x[5])==2 and [hex(x[0]) for x in table134 if not x[5]]==['0x5c0','0xdc0'],'r134 core-only words differ')
+    windowed134=[x for x in table134 if x[5]]
+    need([[b for b,s in bank] for bank in banks134]==[[0xf5400000+x[0] for x in windowed134[sum(counts134[:i]):sum(counts134[:i])+counts134[i]]] for i in range(7)],
+         'r134 bank bases differ from the table')
+    start=logfile.stat().st_size
+    expected134=[]
+    for r0,dispatch,key,values,selectors,windowed in table134:
+        addr=0xf5400000+r0
+        need(cp.read(addr)==0,'r134 reset differs at '+hex(addr))
+        expected134.append('op=read offset=%#x value=0x0 result=0'%key)
+        for v in values:
+            cp.write(addr,v);need(cp.read(addr)==v,'r134 sequence differs at '+hex(addr))
+            expected134.extend('op=%s offset=%#x value=%#x result=0'%(op,key,v) for op in ('write','read'))
+    replay134=htp_lines(start)
+    need(replay134==expected134,'r134 replay differs: '+repr(replay134[:4])+' ... '+repr(replay134[-4:]))
+    need(len(replay134)==1284,'r134 replay line count differs')
+    start=logfile.stat().st_size
+    a134=[0xf5400000+table134[i][0] for i in (0,94,189)]
+    for addr,v in zip(a134,(0x11111111,0x22222222,0x33333333)):
+        cp.write(addr,v)
+    isolation134=[cp.read(a) for a in a134]
+    need(isolation134==[0x11111111,0x22222222,0x33333333],'r134 isolation differs')
+    isolation134_lines=htp_lines(start)
+    need(len(isolation134_lines)==6,'r134 isolation line count differs')
+    start=logfile.stat().st_size
+    # Neighbours (+/-4) are probed only for windowed words whose +/-4 neighbour is not another mapped
+    # word or inside an existing window: core-only 0xf54005c0 has its +4 neighbour inside the main window,
+    # and the r135 word 0xf54005f0 has its -4 neighbour 0xf54005ec inside the main window; both would be
+    # logged by the core with result=-1. a134[1] (0xf54007c0) is skipped because its +4 neighbour is the
+    # adjacent table word 0xf54007c4. The main window spans 0xf54005c0..0xf54005f0 (0x30 bytes), so
+    # 0xf5400594/0xf54007c4-adjacent holes are genuinely unmapped. 0xf54005f4 is probed as the free
+    # neighbour of the newly added 0xf54005f0.
+    table134_addrs={0xf5400000+x[0] for x in table134}
+    for addr in (a134[0],a134[2],0xf5400000+table134[1][0],0xf54005f4):
+        for d in (-4,4):
+            if addr+d in table134_addrs or 0xf54005c0 <= addr+d < 0xf54005f0:
+                continue
+            cp.read(addr+d);cp.write(addr+d,0xdeadbeef)
+    for addr in (0xf54005f4,):
+        cp.read(addr);cp.write(addr,0xdeadbeef)
+    for addr in (a134[0],a134[1],a134[2],0xf5400000+table134[1][0]):
+        for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
+            cp.qtest('read%s %#x'%(width,addr+delta))
+            cp.qtest('write%s %#x 0xff'%(width,addr+delta))
+    need('CP_HTP' not in logfile.read_bytes()[start:].decode(errors='replace'),'r134 invalid access reached HTP')
+    start=logfile.stat().st_size
+    final134=[cp.read(a) for a in a134]
+    need(final134==[0x11111111,0x22222222,0x33333333],'r134 rejected write changed sentinels')
+    final134_lines=htp_lines(start)
+    need(len(final134_lines)==3,'r134 final readback differs')
+    r134_result=dict(device='a7c2-cp-htp-ext + core',property='r134-bank',banks=len(banks134),bank_slots=stage134['HTP_R134_BANK_SLOTS'],bank_counts=counts134,
+                     windowed_words=188,core_only_words=2,core_only_addresses=['0xf54005c0','0xf5400dc0'],words=190,
+                     core_offset_words=sum(1 for x in table134 if x[1]=='core_offset'),
+                     absolute_words=sum(1 for x in table134 if x[1]=='absolute_address'),
+                     bank_bases=[[hex(b) for b,s in bank] for bank in banks134],
+                     table_version='v2-tail-jump-corrected',
+                     r135_added_words=['0x30 (core, 0xf54005f0)', '0xf5400120 (absolute)', '0xf5400130 (absolute)'],
+                     r135_corrected_value_lists=79,
+                     replay_lines=len(replay134),isolation_lines=len(isolation134_lines),final_lines=len(final134_lines),
+                     selectors_covered=sorted({s for x in table134 for s in x[4]}),
+                     fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                     ready_or_ack=False,irq=False,clock=False,reset=False,
+                     dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
+    # r136: the second TBH table (0x42f8bc, 72 entries) BFI target region 0xf5410aa8..0xf5410bbc.
+    # Plain full-width opaque storage on three r136-bank instances; replay every word's write/read
+    # values (0x1, 0x4, 0x10, 0x10000) and a BFI-style read-modify-write sequence.
+    stage136=runpy.run_path(str(HERE/'stage-peripherals.py'))
+    table136=stage136['HTP_R136_TABLE']; banks136=stage136['HTP_EXT_R136_BANKS']; counts136=stage136['HTP_R136_BANK_COUNTS']
+    need(len(table136)==stage136['HTP_R136_WORD_COUNT']==70 and len(banks136)==stage136['HTP_R136_BANK_COUNT']==3
+         and counts136==[31,31,8] and [len(b) for b in banks136]==counts136
+         and sum(counts136)==70,'r136 table shape differs')
+    need([x[0] for x in table136]==[0xf5410aa8+4*i for i in range(70)],'r136 addresses differ')
+    need(sum(1 for x in table136 if x[1])==65 and sum(1 for x in table136 if not x[1])==5,'r136 referenced count differs')
+    start=logfile.stat().st_size
+    expected136=[]
+    for addr,referenced,index in table136:
+        need(cp.read(addr)==0,'r136 reset differs at '+hex(addr))
+        expected136.append('op=read offset=%#x value=0x0 result=0'%addr)
+        for v in (1,4,0x10,0x10000):
+            cp.write(addr,v);need(cp.read(addr)==v,'r136 sequence differs at '+hex(addr))
+            expected136.extend('op=%s offset=%#x value=%#x result=0'%(op,addr,v) for op in ('write','read'))
+    replay136=htp_lines(start)
+    need(replay136==expected136,'r136 replay differs: '+repr(replay136[:4])+' ... '+repr(replay136[-4:]))
+    need(len(replay136)==630,'r136 replay line count differs')
+    start=logfile.stat().st_size
+    a136=[table136[i][0] for i in (0,34,69)]
+    for addr,v in zip(a136,(0x11111111,0x22222222,0x33333333)):
+        cp.write(addr,v)
+    isolation136=[cp.read(a) for a in a136]
+    need(isolation136==[0x11111111,0x22222222,0x33333333],'r136 isolation differs')
+    isolation136_lines=htp_lines(start)
+    need(len(isolation136_lines)==6,'r136 isolation line count differs')
+    start=logfile.stat().st_size
+    # Neighbours are probed only outside the region and outside the r128 JPEG_IEC window at 0xf5410bc0.
+    for addr in (0xf5410aa4,0xf5410bc0+0x14):
+        cp.read(addr);cp.write(addr,0xdeadbeef)
+    for addr in (a136[0],a136[1],a136[2]):
+        for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
+            cp.qtest('read%s %#x'%(width,addr+delta))
+            cp.qtest('write%s %#x 0xff'%(width,addr+delta))
+    need('CP_HTP' not in logfile.read_bytes()[start:].decode(errors='replace'),'r136 invalid access reached HTP')
+    start=logfile.stat().st_size
+    final136=[cp.read(a) for a in a136]
+    need(final136==[0x11111111,0x22222222,0x33333333],'r136 rejected write changed sentinels')
+    final136_lines=htp_lines(start)
+    need(len(final136_lines)==3,'r136 final readback differs')
+    r136_result=dict(device='a7c2-cp-htp-ext + core',property='r136-bank',banks=len(banks136),bank_slots=31,bank_counts=counts136,
+                     words=70,referenced_words=65,unreferenced_words=5,
+                     region=['0xf5410aa8','0xf5410bbc'],excluded_r128_window=['0xf5410bc0',0x14],
+                     bank_bases=[[hex(b) for b,s in bank] for bank in banks136],
+                     replay_lines=len(replay136),isolation_lines=len(isolation136_lines),final_lines=len(final136_lines),
+                     table_version='tbh2-72case-bfi',
+                     fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                     ready_or_ack=False,irq=False,clock=False,reset=False,
+                     dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
+    # r138: four first-base descriptor helper words. The CP performs nibble RMW itself;
+    # the model provides independent full-width storage and leaves every hole/second base unmapped.
+    stage138=runpy.run_path(str(HERE/'stage-peripherals.py'))
+    table138=stage138['HTP_R138_TABLE']; banks138=stage138['HTP_EXT_R138_BANKS']; counts138=stage138['HTP_R138_BANK_COUNTS']
+    need(len(table138)==stage138['HTP_R138_WORD_COUNT']==4 and len(banks138)==stage138['HTP_R138_BANK_COUNT']==1
+         and counts138==[4] and [len(b) for b in banks138]==counts138,'r138 table shape differs')
+    need([x[0] for x in table138]==[0xf3411000+8*i for i in range(4)],'r138 addresses differ')
+    need(banks138==[[[addr,4] for addr,index in table138]],'r138 bank bases differ')
+    start=logfile.stat().st_size
+    expected138=[]
+    for addr,index in table138:
+        need(cp.read(addr)==0,'r138 reset differs at '+hex(addr))
+        expected138.append('op=read offset=%#x value=0x0 result=0'%addr)
+        for v in (1,4,0x10,0x500000):
+            cp.write(addr,v);need(cp.read(addr)==v,'r138 sequence differs at '+hex(addr))
+            expected138.extend('op=%s offset=%#x value=%#x result=0'%(op,addr,v) for op in ('write','read'))
+    replay138=htp_lines(start)
+    need(replay138==expected138,'r138 replay differs: '+repr(replay138))
+    need(len(replay138)==36,'r138 replay line count differs')
+    start=logfile.stat().st_size
+    a138=[table138[i][0] for i in (0,2,3)]
+    for addr,v in zip(a138,(0x11111111,0x22222222,0x33333333)):
+        cp.write(addr,v)
+    isolation138=[cp.read(a) for a in a138]
+    need(isolation138==[0x11111111,0x22222222,0x33333333],'r138 isolation differs')
+    isolation138_lines=htp_lines(start)
+    need(len(isolation138_lines)==6,'r138 isolation line count differs')
+    start=logfile.stat().st_size
+    for addr in (0xf3410ffc,0xf3411004,0xf341100c,0xf3411014,0xf341101c,0xf3411480):
+        cp.read(addr);cp.write(addr,0xdeadbeef)
+    for addr in a138:
+        for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
+            cp.qtest('read%s %#x'%(width,addr+delta))
+            cp.qtest('write%s %#x 0xff'%(width,addr+delta))
+    need('CP_HTP' not in logfile.read_bytes()[start:].decode(errors='replace'),'r138 invalid access reached HTP')
+    start=logfile.stat().st_size
+    final138=[cp.read(a) for a in a138]
+    need(final138==[0x11111111,0x22222222,0x33333333],'r138 rejected write changed sentinels')
+    final138_lines=htp_lines(start)
+    need(len(final138_lines)==3,'r138 final readback differs')
+    r138_result=dict(device='a7c2-cp-htp-ext + core',property='r138-bank',banks=1,bank_slots=4,bank_counts=counts138,
+                     words=4,addresses=[hex(x[0]) for x in table138],bank_bases=[[[hex(b),s] for b,s in bank] for bank in banks138],
+                     replay_lines=len(replay138),isolation_lines=len(isolation138_lines),final_lines=len(final138_lines),
+                     table_version='descriptor-first-base-four-word',second_base_mapped=False,
+                     fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                     ready_or_ack=False,irq=False,clock=False,reset=False,
+                     dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
+    # r142: four first-base descriptor helper words. The CP performs nibble RMW itself;
+    # the model provides independent full-width storage and leaves every hole/second base unmapped.
+    stage138=runpy.run_path(str(HERE/'stage-peripherals.py'))
+    table138=stage138['HTP_R142_TABLE']; banks138=stage138['HTP_EXT_R142_BANKS']; counts138=stage138['HTP_R142_BANK_COUNTS']
+    need(len(table138)==stage138['HTP_R142_WORD_COUNT']==4 and len(banks138)==stage138['HTP_R142_BANK_COUNT']==1
+         and counts138==[4] and [len(b) for b in banks138]==counts138,'r142 table shape differs')
+    need([x[0] for x in table138]==[0xf3511000+8*i for i in range(4)],'r142 addresses differ')
+    need(banks138==[[[addr,4] for addr,index in table138]],'r142 bank bases differ')
+    start=logfile.stat().st_size
+    expected138=[]
+    for addr,index in table138:
+        need(cp.read(addr)==0,'r142 reset differs at '+hex(addr))
+        expected138.append('op=read offset=%#x value=0x0 result=0'%addr)
+        for v in (1,4,0x10,0x500000):
+            cp.write(addr,v);need(cp.read(addr)==v,'r142 sequence differs at '+hex(addr))
+            expected138.extend('op=%s offset=%#x value=%#x result=0'%(op,addr,v) for op in ('write','read'))
+    replay138=htp_lines(start)
+    need(replay138==expected138,'r142 replay differs: '+repr(replay138))
+    need(len(replay138)==36,'r142 replay line count differs')
+    start=logfile.stat().st_size
+    a138=[table138[i][0] for i in (0,2,3)]
+    for addr,v in zip(a138,(0x11111111,0x22222222,0x33333333)):
+        cp.write(addr,v)
+    isolation138=[cp.read(a) for a in a138]
+    need(isolation138==[0x11111111,0x22222222,0x33333333],'r142 isolation differs')
+    isolation138_lines=htp_lines(start)
+    need(len(isolation138_lines)==6,'r142 isolation line count differs')
+    start=logfile.stat().st_size
+    for addr in (0xf3510ffc,0xf3511004,0xf351100c,0xf3511014,0xf351101c,0xf3511480):
+        cp.read(addr);cp.write(addr,0xdeadbeef)
+    for addr in a138:
+        for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
+            cp.qtest('read%s %#x'%(width,addr+delta))
+            cp.qtest('write%s %#x 0xff'%(width,addr+delta))
+    need('CP_HTP' not in logfile.read_bytes()[start:].decode(errors='replace'),'r142 invalid access reached HTP')
+    start=logfile.stat().st_size
+    final138=[cp.read(a) for a in a138]
+    need(final138==[0x11111111,0x22222222,0x33333333],'r142 rejected write changed sentinels')
+    final138_lines=htp_lines(start)
+    need(len(final138_lines)==3,'r142 final readback differs')
+    r142_result=dict(device='a7c2-cp-htp-ext + core',property='r142-bank',banks=1,bank_slots=4,bank_counts=counts138,
+                     words=4,addresses=[hex(x[0]) for x in table138],bank_bases=[[[hex(b),s] for b,s in bank] for bank in banks138],
+                     replay_lines=len(replay138),isolation_lines=len(isolation138_lines),final_lines=len(final138_lines),
+                     table_version='descriptor-first-base-four-word',second_base_mapped=False,
+                     fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                     ready_or_ack=False,irq=False,clock=False,reset=False,
+                     dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
+    # r144: four first-base descriptor helper words. The CP performs nibble RMW itself;
+    # the model provides independent full-width storage and leaves every hole/second base unmapped.
+    stage138=runpy.run_path(str(HERE/'stage-peripherals.py'))
+    table138=stage138['HTP_R144_TABLE']; banks138=stage138['HTP_EXT_R144_BANKS']; counts138=stage138['HTP_R144_BANK_COUNTS']
+    need(len(table138)==stage138['HTP_R144_WORD_COUNT']==4 and len(banks138)==stage138['HTP_R144_BANK_COUNT']==1
+         and counts138==[4] and [len(b) for b in banks138]==counts138,'r144 table shape differs')
+    need([x[0] for x in table138]==[0xf3c11000+8*i for i in range(4)],'r144 addresses differ')
+    need(banks138==[[[addr,4] for addr,index in table138]],'r144 bank bases differ')
+    start=logfile.stat().st_size
+    expected138=[]
+    for addr,index in table138:
+        need(cp.read(addr)==0,'r144 reset differs at '+hex(addr))
+        expected138.append('op=read offset=%#x value=0x0 result=0'%addr)
+        for v in (1,4,0x10,0x500000):
+            cp.write(addr,v);need(cp.read(addr)==v,'r144 sequence differs at '+hex(addr))
+            expected138.extend('op=%s offset=%#x value=%#x result=0'%(op,addr,v) for op in ('write','read'))
+    replay138=htp_lines(start)
+    need(replay138==expected138,'r144 replay differs: '+repr(replay138))
+    need(len(replay138)==36,'r144 replay line count differs')
+    start=logfile.stat().st_size
+    a138=[table138[i][0] for i in (0,2,3)]
+    for addr,v in zip(a138,(0x11111111,0x22222222,0x33333333)):
+        cp.write(addr,v)
+    isolation138=[cp.read(a) for a in a138]
+    need(isolation138==[0x11111111,0x22222222,0x33333333],'r144 isolation differs')
+    isolation138_lines=htp_lines(start)
+    need(len(isolation138_lines)==6,'r144 isolation line count differs')
+    start=logfile.stat().st_size
+    for addr in (0xf3c10ffc,0xf3c11004,0xf3c1100c,0xf3c11014,0xf3c1101c,0xf3c11480):
+        cp.read(addr);cp.write(addr,0xdeadbeef)
+    for addr in a138:
+        for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
+            cp.qtest('read%s %#x'%(width,addr+delta))
+            cp.qtest('write%s %#x 0xff'%(width,addr+delta))
+    need('CP_HTP' not in logfile.read_bytes()[start:].decode(errors='replace'),'r144 invalid access reached HTP')
+    start=logfile.stat().st_size
+    final138=[cp.read(a) for a in a138]
+    need(final138==[0x11111111,0x22222222,0x33333333],'r144 rejected write changed sentinels')
+    final138_lines=htp_lines(start)
+    need(len(final138_lines)==3,'r144 final readback differs')
+    r144_result=dict(device='a7c2-cp-htp-ext + core',property='r144-bank',banks=1,bank_slots=4,bank_counts=counts138,
+                     words=4,addresses=[hex(x[0]) for x in table138],bank_bases=[[[hex(b),s] for b,s in bank] for bank in banks138],
+                     replay_lines=len(replay138),isolation_lines=len(isolation138_lines),final_lines=len(final138_lines),
+                     table_version='descriptor-first-base-four-word',second_base_mapped=False,
+                     fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                     ready_or_ack=False,irq=False,clock=False,reset=False,
+                     dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
+    # r145: four first-base descriptor helper words. The CP performs nibble RMW itself;
+    # the model provides independent full-width storage and leaves every hole/second base unmapped.
+    stage138=runpy.run_path(str(HERE/'stage-peripherals.py'))
+    table138=stage138['HTP_R145_TABLE']; banks138=stage138['HTP_EXT_R145_BANKS']; counts138=stage138['HTP_R145_BANK_COUNTS']
+    need(len(table138)==stage138['HTP_R145_WORD_COUNT']==4 and len(banks138)==stage138['HTP_R145_BANK_COUNT']==1
+         and counts138==[4] and [len(b) for b in banks138]==counts138,'r145 table shape differs')
+    need([x[0] for x in table138]==[0xf3822000+8*i for i in range(4)],'r145 addresses differ')
+    need(banks138==[[[addr,4] for addr,index in table138]],'r145 bank bases differ')
+    start=logfile.stat().st_size
+    expected138=[]
+    for addr,index in table138:
+        need(cp.read(addr)==0,'r145 reset differs at '+hex(addr))
+        expected138.append('op=read offset=%#x value=0x0 result=0'%addr)
+        for v in (1,4,0x10,0x500000):
+            cp.write(addr,v);need(cp.read(addr)==v,'r145 sequence differs at '+hex(addr))
+            expected138.extend('op=%s offset=%#x value=%#x result=0'%(op,addr,v) for op in ('write','read'))
+    replay138=htp_lines(start)
+    need(replay138==expected138,'r145 replay differs: '+repr(replay138))
+    need(len(replay138)==36,'r145 replay line count differs')
+    start=logfile.stat().st_size
+    a138=[table138[i][0] for i in (0,2,3)]
+    for addr,v in zip(a138,(0x11111111,0x22222222,0x33333333)):
+        cp.write(addr,v)
+    isolation138=[cp.read(a) for a in a138]
+    need(isolation138==[0x11111111,0x22222222,0x33333333],'r145 isolation differs')
+    isolation138_lines=htp_lines(start)
+    need(len(isolation138_lines)==6,'r145 isolation line count differs')
+    start=logfile.stat().st_size
+    for addr in (0xf3821ffc,0xf3822004,0xf382200c,0xf3822014,0xf382201c,0xf3822400):
+        cp.read(addr);cp.write(addr,0xdeadbeef)
+    for addr in a138:
+        for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
+            cp.qtest('read%s %#x'%(width,addr+delta))
+            cp.qtest('write%s %#x 0xff'%(width,addr+delta))
+    need('CP_HTP' not in logfile.read_bytes()[start:].decode(errors='replace'),'r145 invalid access reached HTP')
+    start=logfile.stat().st_size
+    final138=[cp.read(a) for a in a138]
+    need(final138==[0x11111111,0x22222222,0x33333333],'r145 rejected write changed sentinels')
+    final138_lines=htp_lines(start)
+    need(len(final138_lines)==3,'r145 final readback differs')
+    r145_result=dict(device='a7c2-cp-htp-ext + core',property='r145-bank',banks=1,bank_slots=4,bank_counts=counts138,
+                     words=4,addresses=[hex(x[0]) for x in table138],bank_bases=[[[hex(b),s] for b,s in bank] for bank in banks138],
+                     replay_lines=len(replay138),isolation_lines=len(isolation138_lines),final_lines=len(final138_lines),
+                     table_version='descriptor-first-base-four-word',second_base_mapped=False,
+                     fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                     ready_or_ack=False,irq=False,clock=False,reset=False,
+                     dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
+    # r149: four first-base descriptor helper words. The CP performs nibble RMW itself;
+    # the model provides independent full-width storage and leaves every hole/second base unmapped.
+    stage138=runpy.run_path(str(HERE/'stage-peripherals.py'))
+    table138=stage138['HTP_R149_TABLE']; banks138=stage138['HTP_EXT_R149_BANKS']; counts138=stage138['HTP_R149_BANK_COUNTS']
+    need(len(table138)==stage138['HTP_R149_WORD_COUNT']==4 and len(banks138)==stage138['HTP_R149_BANK_COUNT']==1
+         and counts138==[4] and [len(b) for b in banks138]==counts138,'r149 table shape differs')
+    need([x[0] for x in table138]==[0xf3922000+8*i for i in range(4)],'r149 addresses differ')
+    need(banks138==[[[addr,4] for addr,index in table138]],'r149 bank bases differ')
+    start=logfile.stat().st_size
+    expected138=[]
+    for addr,index in table138:
+        need(cp.read(addr)==0,'r149 reset differs at '+hex(addr))
+        expected138.append('op=read offset=%#x value=0x0 result=0'%addr)
+        for v in (1,4,0x10,0x500000):
+            cp.write(addr,v);need(cp.read(addr)==v,'r149 sequence differs at '+hex(addr))
+            expected138.extend('op=%s offset=%#x value=%#x result=0'%(op,addr,v) for op in ('write','read'))
+    replay138=htp_lines(start)
+    need(replay138==expected138,'r149 replay differs: '+repr(replay138))
+    need(len(replay138)==36,'r149 replay line count differs')
+    start=logfile.stat().st_size
+    a138=[table138[i][0] for i in (0,2,3)]
+    for addr,v in zip(a138,(0x11111111,0x22222222,0x33333333)):
+        cp.write(addr,v)
+    isolation138=[cp.read(a) for a in a138]
+    need(isolation138==[0x11111111,0x22222222,0x33333333],'r149 isolation differs')
+    isolation138_lines=htp_lines(start)
+    need(len(isolation138_lines)==6,'r149 isolation line count differs')
+    start=logfile.stat().st_size
+    for addr in (0xf3921ffc,0xf3922004,0xf392200c,0xf3922014,0xf392201c,0xf3922200,0xf3922280,0xf3922300,0xf3922380,0xf3922400):
+        cp.read(addr);cp.write(addr,0xdeadbeef)
+    for addr in a138:
+        for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
+            cp.qtest('read%s %#x'%(width,addr+delta))
+            cp.qtest('write%s %#x 0xff'%(width,addr+delta))
+    need('CP_HTP' not in logfile.read_bytes()[start:].decode(errors='replace'),'r149 invalid access reached HTP')
+    start=logfile.stat().st_size
+    final138=[cp.read(a) for a in a138]
+    need(final138==[0x11111111,0x22222222,0x33333333],'r149 rejected write changed sentinels')
+    final138_lines=htp_lines(start)
+    need(len(final138_lines)==3,'r149 final readback differs')
+    r149_result=dict(device='a7c2-cp-htp-ext + core',property='r149-bank',banks=1,bank_slots=4,bank_counts=counts138,
+                     words=4,addresses=[hex(x[0]) for x in table138],bank_bases=[[[hex(b),s] for b,s in bank] for bank in banks138],
+                     replay_lines=len(replay138),isolation_lines=len(isolation138_lines),final_lines=len(final138_lines),
+                     table_version='descriptor-first-base-four-word',second_base_mapped=False,
+                     fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                     ready_or_ack=False,irq=False,clock=False,reset=False,
+                     dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
+    # r151: four first-base descriptor helper words. The CP performs nibble RMW itself;
+    # the model provides independent full-width storage and leaves every hole/second base unmapped.
+    stage138=runpy.run_path(str(HERE/'stage-peripherals.py'))
+    table138=stage138['HTP_R151_TABLE']; banks138=stage138['HTP_EXT_R151_BANKS']; counts138=stage138['HTP_R151_BANK_COUNTS']
+    need(len(table138)==stage138['HTP_R151_WORD_COUNT']==4 and len(banks138)==stage138['HTP_R151_BANK_COUNT']==1
+         and counts138==[4] and [len(b) for b in banks138]==counts138,'r151 table shape differs')
+    need([x[0] for x in table138]==[0xf3c22000+8*i for i in range(4)],'r151 addresses differ')
+    need(banks138==[[[addr,4] for addr,index in table138]],'r151 bank bases differ')
+    start=logfile.stat().st_size
+    expected138=[]
+    for addr,index in table138:
+        need(cp.read(addr)==0,'r151 reset differs at '+hex(addr))
+        expected138.append('op=read offset=%#x value=0x0 result=0'%addr)
+        for v in (1,4,0x10,0x500000):
+            cp.write(addr,v);need(cp.read(addr)==v,'r151 sequence differs at '+hex(addr))
+            expected138.extend('op=%s offset=%#x value=%#x result=0'%(op,addr,v) for op in ('write','read'))
+    replay138=htp_lines(start)
+    need(replay138==expected138,'r151 replay differs: '+repr(replay138))
+    need(len(replay138)==36,'r151 replay line count differs')
+    start=logfile.stat().st_size
+    a138=[table138[i][0] for i in (0,2,3)]
+    for addr,v in zip(a138,(0x11111111,0x22222222,0x33333333)):
+        cp.write(addr,v)
+    isolation138=[cp.read(a) for a in a138]
+    need(isolation138==[0x11111111,0x22222222,0x33333333],'r151 isolation differs')
+    isolation138_lines=htp_lines(start)
+    need(len(isolation138_lines)==6,'r151 isolation line count differs')
+    start=logfile.stat().st_size
+    for addr in (0xf3c21ffc,0xf3c22004,0xf3c2200c,0xf3c22014,0xf3c2201c,0xf3c22200,0xf3c22400):
+        cp.read(addr);cp.write(addr,0xdeadbeef)
+    for addr in a138:
+        for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
+            cp.qtest('read%s %#x'%(width,addr+delta))
+            cp.qtest('write%s %#x 0xff'%(width,addr+delta))
+    need('CP_HTP' not in logfile.read_bytes()[start:].decode(errors='replace'),'r151 invalid access reached HTP')
+    start=logfile.stat().st_size
+    final138=[cp.read(a) for a in a138]
+    need(final138==[0x11111111,0x22222222,0x33333333],'r151 rejected write changed sentinels')
+    final138_lines=htp_lines(start)
+    need(len(final138_lines)==3,'r151 final readback differs')
+    r151_result=dict(device='a7c2-cp-htp-ext + core',property='r151-bank',banks=1,bank_slots=4,bank_counts=counts138,
+                     words=4,addresses=[hex(x[0]) for x in table138],bank_bases=[[[hex(b),s] for b,s in bank] for bank in banks138],
+                     replay_lines=len(replay138),isolation_lines=len(isolation138_lines),final_lines=len(final138_lines),
+                     table_version='descriptor-first-base-four-word',second_base_mapped=False,
+                     fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                     ready_or_ack=False,irq=False,clock=False,reset=False,
+                     dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
+    # r152: four first-base descriptor helper words. The CP performs nibble RMW itself;
+    # the model provides independent full-width storage and leaves every hole/second base unmapped.
+    stage138=runpy.run_path(str(HERE/'stage-peripherals.py'))
+    table138=stage138['HTP_R152_TABLE']; banks138=stage138['HTP_EXT_R152_BANKS']; counts138=stage138['HTP_R152_BANK_COUNTS']
+    need(len(table138)==stage138['HTP_R152_WORD_COUNT']==4 and len(banks138)==stage138['HTP_R152_BANK_COUNT']==1
+         and counts138==[4] and [len(b) for b in banks138]==counts138,'r152 table shape differs')
+    need([x[0] for x in table138]==[0xf3832000+8*i for i in range(4)],'r152 addresses differ')
+    need(banks138==[[[addr,4] for addr,index in table138]],'r152 bank bases differ')
+    start=logfile.stat().st_size
+    expected138=[]
+    for addr,index in table138:
+        need(cp.read(addr)==0,'r152 reset differs at '+hex(addr))
+        expected138.append('op=read offset=%#x value=0x0 result=0'%addr)
+        for v in (1,4,0x10,0x500000):
+            cp.write(addr,v);need(cp.read(addr)==v,'r152 sequence differs at '+hex(addr))
+            expected138.extend('op=%s offset=%#x value=%#x result=0'%(op,addr,v) for op in ('write','read'))
+    replay138=htp_lines(start)
+    need(replay138==expected138,'r152 replay differs: '+repr(replay138))
+    need(len(replay138)==36,'r152 replay line count differs')
+    start=logfile.stat().st_size
+    a138=[table138[i][0] for i in (0,2,3)]
+    for addr,v in zip(a138,(0x11111111,0x22222222,0x33333333)):
+        cp.write(addr,v)
+    isolation138=[cp.read(a) for a in a138]
+    need(isolation138==[0x11111111,0x22222222,0x33333333],'r152 isolation differs')
+    isolation138_lines=htp_lines(start)
+    need(len(isolation138_lines)==6,'r152 isolation line count differs')
+    start=logfile.stat().st_size
+    for addr in (0xf3831ffc,0xf3832004,0xf383200c,0xf3832014,0xf383201c,0xf3832200,0xf3832280,0xf3832300,0xf3832380,0xf3832480):
+        cp.read(addr);cp.write(addr,0xdeadbeef)
+    for addr in a138:
+        for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
+            cp.qtest('read%s %#x'%(width,addr+delta))
+            cp.qtest('write%s %#x 0xff'%(width,addr+delta))
+    need('CP_HTP' not in logfile.read_bytes()[start:].decode(errors='replace'),'r152 invalid access reached HTP')
+    start=logfile.stat().st_size
+    final138=[cp.read(a) for a in a138]
+    need(final138==[0x11111111,0x22222222,0x33333333],'r152 rejected write changed sentinels')
+    final138_lines=htp_lines(start)
+    need(len(final138_lines)==3,'r152 final readback differs')
+    r152_result=dict(device='a7c2-cp-htp-ext + core',property='r152-bank',banks=1,bank_slots=4,bank_counts=counts138,
+                     words=4,addresses=[hex(x[0]) for x in table138],bank_bases=[[[hex(b),s] for b,s in bank] for bank in banks138],
+                     replay_lines=len(replay138),isolation_lines=len(isolation138_lines),final_lines=len(final138_lines),
+                     table_version='descriptor-first-base-four-word',second_base_mapped=False,
+                     fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                     ready_or_ack=False,irq=False,clock=False,reset=False,
+                     dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
+    # r154: four first-base descriptor helper words. The CP performs nibble RMW itself;
+    # the model provides independent full-width storage and leaves every hole/second base unmapped.
+    stage138=runpy.run_path(str(HERE/'stage-peripherals.py'))
+    table138=stage138['HTP_R154_TABLE']; banks138=stage138['HTP_EXT_R154_BANKS']; counts138=stage138['HTP_R154_BANK_COUNTS']
+    need(len(table138)==stage138['HTP_R154_WORD_COUNT']==4 and len(banks138)==stage138['HTP_R154_BANK_COUNT']==1
+         and counts138==[4] and [len(b) for b in banks138]==counts138,'r154 table shape differs')
+    need([x[0] for x in table138]==[0xf3932000+8*i for i in range(4)],'r154 addresses differ')
+    need(banks138==[[[addr,4] for addr,index in table138]],'r154 bank bases differ')
+    start=logfile.stat().st_size
+    expected138=[]
+    for addr,index in table138:
+        need(cp.read(addr)==0,'r154 reset differs at '+hex(addr))
+        expected138.append('op=read offset=%#x value=0x0 result=0'%addr)
+        for v in (1,4,0x10,0x500000):
+            cp.write(addr,v);need(cp.read(addr)==v,'r154 sequence differs at '+hex(addr))
+            expected138.extend('op=%s offset=%#x value=%#x result=0'%(op,addr,v) for op in ('write','read'))
+    replay138=htp_lines(start)
+    need(replay138==expected138,'r154 replay differs: '+repr(replay138))
+    need(len(replay138)==36,'r154 replay line count differs')
+    start=logfile.stat().st_size
+    a138=[table138[i][0] for i in (0,2,3)]
+    for addr,v in zip(a138,(0x11111111,0x22222222,0x33333333)):
+        cp.write(addr,v)
+    isolation138=[cp.read(a) for a in a138]
+    need(isolation138==[0x11111111,0x22222222,0x33333333],'r154 isolation differs')
+    isolation138_lines=htp_lines(start)
+    need(len(isolation138_lines)==6,'r154 isolation line count differs')
+    start=logfile.stat().st_size
+    for addr in (0xf3931ffc,0xf3932004,0xf393200c,0xf3932014,0xf393201c,0xf3932200,0xf3932280,0xf3932300,0xf3932380,0xf3932480):
+        cp.read(addr);cp.write(addr,0xdeadbeef)
+    for addr in a138:
+        for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
+            cp.qtest('read%s %#x'%(width,addr+delta))
+            cp.qtest('write%s %#x 0xff'%(width,addr+delta))
+    need('CP_HTP' not in logfile.read_bytes()[start:].decode(errors='replace'),'r154 invalid access reached HTP')
+    start=logfile.stat().st_size
+    final138=[cp.read(a) for a in a138]
+    need(final138==[0x11111111,0x22222222,0x33333333],'r154 rejected write changed sentinels')
+    final138_lines=htp_lines(start)
+    need(len(final138_lines)==3,'r154 final readback differs')
+    r154_result=dict(device='a7c2-cp-htp-ext + core',property='r154-bank',banks=1,bank_slots=4,bank_counts=counts138,
+                     words=4,addresses=[hex(x[0]) for x in table138],bank_bases=[[[hex(b),s] for b,s in bank] for bank in banks138],
+                     replay_lines=len(replay138),isolation_lines=len(isolation138_lines),final_lines=len(final138_lines),
+                     table_version='descriptor-first-base-four-word',second_base_mapped=False,
+                     fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                     ready_or_ack=False,irq=False,clock=False,reset=False,
+                     dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
+    # r156: four first-base descriptor helper words. The CP performs nibble RMW itself;
+    # the model provides independent full-width storage and leaves every hole/second base unmapped.
+    stage138=runpy.run_path(str(HERE/'stage-peripherals.py'))
+    table138=stage138['HTP_R156_TABLE']; banks138=stage138['HTP_EXT_R156_BANKS']; counts138=stage138['HTP_R156_BANK_COUNTS']
+    need(len(table138)==stage138['HTP_R156_WORD_COUNT']==4 and len(banks138)==stage138['HTP_R156_BANK_COUNT']==1
+         and counts138==[4] and [len(b) for b in banks138]==counts138,'r156 table shape differs')
+    need([x[0] for x in table138]==[0xf3c32000+8*i for i in range(4)],'r156 addresses differ')
+    need(banks138==[[[addr,4] for addr,index in table138]],'r156 bank bases differ')
+    start=logfile.stat().st_size
+    expected138=[]
+    for addr,index in table138:
+        need(cp.read(addr)==0,'r156 reset differs at '+hex(addr))
+        expected138.append('op=read offset=%#x value=0x0 result=0'%addr)
+        for v in (1,4,0x10,0x500000):
+            cp.write(addr,v);need(cp.read(addr)==v,'r156 sequence differs at '+hex(addr))
+            expected138.extend('op=%s offset=%#x value=%#x result=0'%(op,addr,v) for op in ('write','read'))
+    replay138=htp_lines(start)
+    need(replay138==expected138,'r156 replay differs: '+repr(replay138))
+    need(len(replay138)==36,'r156 replay line count differs')
+    start=logfile.stat().st_size
+    a138=[table138[i][0] for i in (0,2,3)]
+    for addr,v in zip(a138,(0x11111111,0x22222222,0x33333333)):
+        cp.write(addr,v)
+    isolation138=[cp.read(a) for a in a138]
+    need(isolation138==[0x11111111,0x22222222,0x33333333],'r156 isolation differs')
+    isolation138_lines=htp_lines(start)
+    need(len(isolation138_lines)==6,'r156 isolation line count differs')
+    start=logfile.stat().st_size
+    for addr in (0xf3c31ffc,0xf3c32004,0xf3c3200c,0xf3c32014,0xf3c3201c,0xf3c32200,0xf3c32280,0xf3c32300,0xf3c32380,0xf3c32480):
+        cp.read(addr);cp.write(addr,0xdeadbeef)
+    for addr in a138:
+        for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
+            cp.qtest('read%s %#x'%(width,addr+delta))
+            cp.qtest('write%s %#x 0xff'%(width,addr+delta))
+    need('CP_HTP' not in logfile.read_bytes()[start:].decode(errors='replace'),'r156 invalid access reached HTP')
+    start=logfile.stat().st_size
+    final138=[cp.read(a) for a in a138]
+    need(final138==[0x11111111,0x22222222,0x33333333],'r156 rejected write changed sentinels')
+    final138_lines=htp_lines(start)
+    need(len(final138_lines)==3,'r156 final readback differs')
+    r156_result=dict(device='a7c2-cp-htp-ext + core',property='r156-bank',banks=1,bank_slots=4,bank_counts=counts138,
+                     words=4,addresses=[hex(x[0]) for x in table138],bank_bases=[[[hex(b),s] for b,s in bank] for bank in banks138],
+                     replay_lines=len(replay138),isolation_lines=len(isolation138_lines),final_lines=len(final138_lines),
+                     table_version='descriptor-first-base-four-word',second_base_mapped=False,
+                     fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                     ready_or_ack=False,irq=False,clock=False,reset=False,
+                     dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
+    # r160: four first-base descriptor helper words. The CP performs nibble RMW itself;
+    # the model provides independent full-width storage and leaves every hole/second base unmapped.
+    stage138=runpy.run_path(str(HERE/'stage-peripherals.py'))
+    table138=stage138['HTP_R160_TABLE']; banks138=stage138['HTP_EXT_R160_BANKS']; counts138=stage138['HTP_R160_BANK_COUNTS']
+    need(len(table138)==stage138['HTP_R160_WORD_COUNT']==4 and len(banks138)==stage138['HTP_R160_BANK_COUNT']==1
+         and counts138==[4] and [len(b) for b in banks138]==counts138,'r160 table shape differs')
+    need([x[0] for x in table138]==[0xf3582000+8*i for i in range(4)],'r160 addresses differ')
+    need(banks138==[[[addr,4] for addr,index in table138]],'r160 bank bases differ')
+    start=logfile.stat().st_size
+    expected138=[]
+    for addr,index in table138:
+        need(cp.read(addr)==0,'r160 reset differs at '+hex(addr))
+        expected138.append('op=read offset=%#x value=0x0 result=0'%addr)
+        for v in (1,4,0x10,0x500000):
+            cp.write(addr,v);need(cp.read(addr)==v,'r160 sequence differs at '+hex(addr))
+            expected138.extend('op=%s offset=%#x value=%#x result=0'%(op,addr,v) for op in ('write','read'))
+    replay138=htp_lines(start)
+    need(replay138==expected138,'r160 replay differs: '+repr(replay138))
+    need(len(replay138)==36,'r160 replay line count differs')
+    start=logfile.stat().st_size
+    a138=[table138[i][0] for i in (0,2,3)]
+    for addr,v in zip(a138,(0x11111111,0x22222222,0x33333333)):
+        cp.write(addr,v)
+    isolation138=[cp.read(a) for a in a138]
+    need(isolation138==[0x11111111,0x22222222,0x33333333],'r160 isolation differs')
+    isolation138_lines=htp_lines(start)
+    need(len(isolation138_lines)==6,'r160 isolation line count differs')
+    start=logfile.stat().st_size
+    for addr in (0xf3581ffc,0xf3582004,0xf358200c,0xf3582014,0xf358201c,0xf3582200,0xf3582280,0xf3582300,0xf3582380,0xf3582400,0xf3582480):
+        cp.read(addr);cp.write(addr,0xdeadbeef)
+    for addr in a138:
+        for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
+            cp.qtest('read%s %#x'%(width,addr+delta))
+            cp.qtest('write%s %#x 0xff'%(width,addr+delta))
+    need('CP_HTP' not in logfile.read_bytes()[start:].decode(errors='replace'),'r160 invalid access reached HTP')
+    start=logfile.stat().st_size
+    final138=[cp.read(a) for a in a138]
+    need(final138==[0x11111111,0x22222222,0x33333333],'r160 rejected write changed sentinels')
+    final138_lines=htp_lines(start)
+    need(len(final138_lines)==3,'r160 final readback differs')
+    r160_result=dict(device='a7c2-cp-htp-ext + core',property='r160-bank',banks=1,bank_slots=4,bank_counts=counts138,
+                     words=4,addresses=[hex(x[0]) for x in table138],bank_bases=[[[hex(b),s] for b,s in bank] for bank in banks138],
+                     replay_lines=len(replay138),isolation_lines=len(isolation138_lines),final_lines=len(final138_lines),
+                     table_version='descriptor-first-base-four-word',second_base_mapped=False,
+                     fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                     ready_or_ack=False,irq=False,clock=False,reset=False,
+                     dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
+    # r158: four first-base descriptor helper words. The CP performs nibble RMW itself;
+    # the model provides independent full-width storage and leaves every hole/second base unmapped.
+    stage138=runpy.run_path(str(HERE/'stage-peripherals.py'))
+    table138=stage138['HTP_R158_TABLE']; banks138=stage138['HTP_EXT_R158_BANKS']; counts138=stage138['HTP_R158_BANK_COUNTS']
+    need(len(table138)==stage138['HTP_R158_WORD_COUNT']==4 and len(banks138)==stage138['HTP_R158_BANK_COUNT']==1
+         and counts138==[4] and [len(b) for b in banks138]==counts138,'r158 table shape differs')
+    need([x[0] for x in table138]==[0xf3580000+8*i for i in range(4)],'r158 addresses differ')
+    need(banks138==[[[addr,4] for addr,index in table138]],'r158 bank bases differ')
+    start=logfile.stat().st_size
+    expected138=[]
+    for addr,index in table138:
+        need(cp.read(addr)==0,'r158 reset differs at '+hex(addr))
+        expected138.append('op=read offset=%#x value=0x0 result=0'%addr)
+        for v in (1,4,0x10,0x500000):
+            cp.write(addr,v);need(cp.read(addr)==v,'r158 sequence differs at '+hex(addr))
+            expected138.extend('op=%s offset=%#x value=%#x result=0'%(op,addr,v) for op in ('write','read'))
+    replay138=htp_lines(start)
+    need(replay138==expected138,'r158 replay differs: '+repr(replay138))
+    need(len(replay138)==36,'r158 replay line count differs')
+    start=logfile.stat().st_size
+    a138=[table138[i][0] for i in (0,2,3)]
+    for addr,v in zip(a138,(0x11111111,0x22222222,0x33333333)):
+        cp.write(addr,v)
+    isolation138=[cp.read(a) for a in a138]
+    need(isolation138==[0x11111111,0x22222222,0x33333333],'r158 isolation differs')
+    isolation138_lines=htp_lines(start)
+    need(len(isolation138_lines)==6,'r158 isolation line count differs')
+    start=logfile.stat().st_size
+    for addr in (0xf357fffc,0xf3580004,0xf358000c,0xf3580014,0xf358001c,0xf3580200,0xf3580280,0xf3580300,0xf3580380,0xf3580480):
+        cp.read(addr);cp.write(addr,0xdeadbeef)
+    for addr in a138:
+        for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
+            cp.qtest('read%s %#x'%(width,addr+delta))
+            cp.qtest('write%s %#x 0xff'%(width,addr+delta))
+    need('CP_HTP' not in logfile.read_bytes()[start:].decode(errors='replace'),'r158 invalid access reached HTP')
+    start=logfile.stat().st_size
+    final138=[cp.read(a) for a in a138]
+    need(final138==[0x11111111,0x22222222,0x33333333],'r158 rejected write changed sentinels')
+    final138_lines=htp_lines(start)
+    need(len(final138_lines)==3,'r158 final readback differs')
+    r158_result=dict(device='a7c2-cp-htp-ext + core',property='r158-bank',banks=1,bank_slots=4,bank_counts=counts138,
+                     words=4,addresses=[hex(x[0]) for x in table138],bank_bases=[[[hex(b),s] for b,s in bank] for bank in banks138],
+                     replay_lines=len(replay138),isolation_lines=len(isolation138_lines),final_lines=len(final138_lines),
+                     table_version='descriptor-first-base-four-word',second_base_mapped=False,
+                     fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                     ready_or_ack=False,irq=False,clock=False,reset=False,
+                     dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
+    # r157: three direct packed-LSB words. CP packs/unpacks the low four bits itself;
+    # independent full-width storage is provided, with holes and other helpers left unmapped.
+    stage138=runpy.run_path(str(HERE/'stage-peripherals.py'))
+    table138=stage138['HTP_R157_TABLE']; banks138=stage138['HTP_EXT_R157_BANKS']; counts138=stage138['HTP_R157_BANK_COUNTS']
+    need(len(table138)==stage138['HTP_R157_WORD_COUNT']==3 and len(banks138)==stage138['HTP_R157_BANK_COUNT']==1
+         and counts138==[3] and [len(b) for b in banks138]==counts138,'r157 table shape differs')
+    need([x[0] for x in table138]==[0xf5408040+4*i for i in range(3)],'r157 addresses differ')
+    need(banks138==[[[addr,4] for addr,index in table138]],'r157 bank bases differ')
+    start=logfile.stat().st_size
+    expected138=[]
+    for addr,index in table138:
+        need(cp.read(addr)==0,'r157 reset differs at '+hex(addr))
+        expected138.append('op=read offset=%#x value=0x0 result=0'%addr)
+        for v in (0x7,0xf,0x500000,0xa5a5a5a5):
+            cp.write(addr,v);need(cp.read(addr)==v,'r157 sequence differs at '+hex(addr))
+            expected138.extend('op=%s offset=%#x value=%#x result=0'%(op,addr,v) for op in ('write','read'))
+    replay138=htp_lines(start)
+    need(replay138==expected138,'r157 replay differs: '+repr(replay138))
+    need(len(replay138)==27,'r157 replay line count differs')
+    start=logfile.stat().st_size
+    a138=[table138[i][0] for i in (0,1,2)]
+    for addr,v in zip(a138,(0x11111111,0x22222222,0x33333333)):
+        cp.write(addr,v)
+    isolation138=[cp.read(a) for a in a138]
+    need(isolation138==[0x11111111,0x22222222,0x33333333],'r157 isolation differs')
+    isolation138_lines=htp_lines(start)
+    need(len(isolation138_lines)==6,'r157 isolation line count differs')
+    start=logfile.stat().st_size
+    for addr in (0xf540803c,0xf540804c,0xf5408050):
+        cp.read(addr);cp.write(addr,0xdeadbeef)
+    for addr in a138:
+        for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
+            cp.qtest('read%s %#x'%(width,addr+delta))
+            cp.qtest('write%s %#x 0xff'%(width,addr+delta))
+    invalid138=htp_lines(start)
+    # 0xf540803c is inside the core window and must leave exactly two rejected core records.
+    # Other holes and rejected ext subword accesses must not create successful HTP records.
+    need(invalid138==['op=read offset=0x7a7c value=0x0 result=-1',
+                      'op=write offset=0x7a7c value=0xdeadbeef result=-1'],
+         'r157 invalid access was not rejected: '+repr(invalid138))
+    start=logfile.stat().st_size
+    final138=[cp.read(a) for a in a138]
+    need(final138==[0x11111111,0x22222222,0x33333333],'r157 rejected write changed sentinels')
+    final138_lines=htp_lines(start)
+    need(len(final138_lines)==3,'r157 final readback differs')
+    r157_result=dict(device='a7c2-cp-htp-ext + core',property='r157-bank',banks=1,bank_slots=3,bank_counts=counts138,
+                     words=3,addresses=[hex(x[0]) for x in table138],bank_bases=[[[hex(b),s] for b,s in bank] for bank in banks138],
+                     replay_lines=len(replay138),isolation_lines=len(isolation138_lines),final_lines=len(final138_lines),
+                     table_version='packed-three-word',neighbors_unmapped=True,
+                     observed_write_value=7,static_values=[7],fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                     ready_or_ack=False,irq=False,clock=False,reset=False,
+                     dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
+    # r161: two independent Thumb RMW words at 0xf3480000/0xf3480010.
+    # The CP performs read/OR 1/write; full-width storage leaves holes and sub-word accesses unmapped.
+    stage138=runpy.run_path(str(HERE/'stage-peripherals.py'))
+    table138=stage138['HTP_R161_TABLE']; banks138=stage138['HTP_EXT_R161_BANKS']; counts138=stage138['HTP_R161_BANK_COUNTS']
+    need(len(table138)==stage138['HTP_R161_WORD_COUNT']==2 and len(banks138)==stage138['HTP_R161_BANK_COUNT']==1
+         and counts138==[2] and [len(b) for b in banks138]==counts138,'r161 table shape differs')
+    need([x[0] for x in table138]==[0xf3480000+0x10*i for i in range(2)],'r161 addresses differ')
+    need(banks138==[[[addr,4] for addr,index in table138]],'r161 bank bases differ')
+    start=logfile.stat().st_size
+    expected138=[]
+    for addr,index in table138:
+        need(cp.read(addr)==0,'r161 reset differs at '+hex(addr))
+        expected138.append('op=read offset=%#x value=0x0 result=0'%addr)
+        for v in (0x1,0xf,0x500000,0xa5a5a5a5):
+            cp.write(addr,v);need(cp.read(addr)==v,'r161 sequence differs at '+hex(addr))
+            expected138.extend('op=%s offset=%#x value=%#x result=0'%(op,addr,v) for op in ('write','read'))
+    replay138=htp_lines(start)
+    need(replay138==expected138,'r161 replay differs: '+repr(replay138))
+    need(len(replay138)==18,'r161 replay line count differs')
+    start=logfile.stat().st_size
+    a138=[table138[i][0] for i in (0,1)]
+    for addr,v in zip(a138,(0x11111111,0x22222222)):
+        cp.write(addr,v)
+    isolation138=[cp.read(a) for a in a138]
+    need(isolation138==[0x11111111,0x22222222],'r161 isolation differs')
+    isolation138_lines=htp_lines(start)
+    need(len(isolation138_lines)==4,'r161 isolation line count differs')
+    start=logfile.stat().st_size
+    for addr in (0xf347fffc,0xf3480004,0xf3480008,0xf348000c,0xf3480014,0xf3480018):
+        cp.read(addr);cp.write(addr,0xdeadbeef)
+    for addr in a138:
+        for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
+            cp.qtest('read%s %#x'%(width,addr+delta))
+            cp.qtest('write%s %#x 0xff'%(width,addr+delta))
+    need('CP_HTP' not in logfile.read_bytes()[start:].decode(errors='replace'),'r161 invalid access reached HTP')
+    start=logfile.stat().st_size
+    final138=[cp.read(a) for a in a138]
+    need(final138==[0x11111111,0x22222222],'r161 rejected write changed sentinels')
+    final138_lines=htp_lines(start)
+    need(len(final138_lines)==2,'r161 final readback differs')
+    r161_result=dict(device='a7c2-cp-htp-ext + core',property='r161-bank',banks=1,bank_slots=2,bank_counts=counts138,
+                     words=2,addresses=[hex(x[0]) for x in table138],bank_bases=[[[hex(b),s] for b,s in bank] for bank in banks138],
+                     replay_lines=len(replay138),isolation_lines=len(isolation138_lines),final_lines=len(final138_lines),
+                     table_version='thumb-two-word-rmw',neighbors_unmapped=True,
+                     rmw_or_immediate=1,static_values=[1],fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                     ready_or_ack=False,irq=False,clock=False,reset=False,
+                     dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
     words=[];invalid=[];prefixes=[]
     for i in range(1,6):
         lo=0xf54004f0+16*i;hi=lo+0x800
         row=(lo+4,hi+4,lo+8,hi,lo)
         if i not in indices:
-            invalid.extend(('l',a) for a in row)
+            # r134 maps 0xf5400540 and 0xf5400d40 (TBH selector 142); the other row-5 words stay rejected.
+            invalid.extend(('l',a) for a in row if a not in (0xf5400540, 0xf5400d40))
             continue
         words.extend(row)
         prefixes.extend(((lo-4,4),(hi-7,7)))
@@ -2164,7 +3283,7 @@ def htp_reg5d4_transactions(cp):
     for command in commands:cp.qtest(command)
     need(b'CP_HTP ' not in logfile.read_bytes()[start:],'HTP invalid selector access reached core')
     after_reject=checked_ops(isolation)
-    count=1970+46*len(indices)+10
+    count=1970+42+33+37+37+37+1293+639+45+45+45+45+45+45+45+45+45+36+45+45+24+2+46*len(indices)+11
     need(before_reject==after_reject and logfile.read_bytes().count(b'CP_HTP ')==count,
          'HTP isolation or log budget differs')
     successor_check=dict(indices=list(indices),reject_only=prefixes,old_lines=len(prefix),
@@ -2525,6 +3644,46 @@ def htp_reg5d4_transactions(cp):
                 bit_table=bit_table_results,
                 bit_table_bad_writes=bit_table_bad_writes,
                 bit_table_neighbors=bit_table_neighbors,
+                r128_jpeg_iec_syncsel=r128_result,
+                r130_selector19_words=r130_result,
+                r130_model=dict(property='r130-words',secondary_instance=True,secondary_ext_slots=2,
+                                main_ext_slots=ext_slots,secondary_windows=[[hex(w8d0),4],[hex(wd0),4]],
+                                fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                                ready_or_ack=False,irq=False,clock=False,reset=False,
+                                dmmcfg_side_effect=False,side_effects=False,physical_compatible=False),
+                r131_selector93_words=r131_result,
+                r131_model=dict(property='r131-words',third_instance=True,third_ext_slots=2,
+                                main_ext_slots=ext_slots,third_windows=[[hex(w810),4],[hex(w010),4]],
+                                fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                                ready_or_ack=False,irq=False,clock=False,reset=False,
+                                dmmcfg_side_effect=False,side_effects=False,physical_compatible=False),
+                r132_selector21_words=r132_result,
+                r132_model=dict(property='r132-words',fourth_instance=True,fourth_ext_slots=2,
+                                main_ext_slots=ext_slots,fourth_windows=[[hex(w840),4],[hex(w040),4]],
+                                fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                                ready_or_ack=False,irq=False,clock=False,reset=False,
+                                dmmcfg_side_effect=False,side_effects=False,physical_compatible=False),
+                r133_selector22_words=r133_result,
+                r133_model=dict(property='r133-words',fifth_instance=True,fifth_ext_slots=2,
+                                main_ext_slots=ext_slots,fifth_windows=[[hex(w850),4],[hex(w050),4]],
+                                fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                                ready_or_ack=False,irq=False,clock=False,reset=False,
+                                dmmcfg_side_effect=False,side_effects=False,physical_compatible=False),
+                r134_tbh_words=r134_result,
+                r136_bfi_words=r136_result,
+                r138_descriptor_words=r138_result,
+                r142_descriptor_words=r142_result,
+                r144_descriptor_words=r144_result,
+                r145_descriptor_words=r145_result,
+                r149_descriptor_words=r149_result,
+                r151_descriptor_words=r151_result,
+                r152_descriptor_words=r152_result,
+                r154_descriptor_words=r154_result,
+                r156_descriptor_words=r156_result,
+                r160_descriptor_words=r160_result,
+                r158_descriptor_words=r158_result,
+                r157_packed_words=r157_result,
+                r161_thumb_rmw_words=r161_result,
                 r67_groups=r67_groups,
                 r68_groups=r68_groups,r68_bad_writes=r68_bad_writes,
                 r68_generic=r68_generic_result,r68_neighbors=r68_neighbors_result,
@@ -3329,16 +4488,23 @@ def f493_config(cp):
     # The qtest wire exposes data, not MemTxResult. Verify callbacks and reject read leakage separately.
     r115_a3=dict(words={},write_only=True,aligned_w32_only=True,prefix_bytes=7,mmio_readback_used=False,
                  memtx_status_observed=False,irq=False,status=False,ready_or_ack=False,fresh_actual=False,physical_compatible=False)
+    shared_peers=dict(bank0_a3_select=('bank0_054',8),bank0_054=('bank0_a3_select',-8))
     def probe(word,base,op,delta,value=None):
         command=f'{op} {base+delta:#x}'+('' if value is None else f' {value:#x}')
         start=logfile.stat().st_size
         reply=cp.qtest(command)
         events=[line for line in logfile.read_bytes()[start:].decode(errors='replace').splitlines()
                 if 'CP_F493_CONFIG' in line]
-        accepted=op=='writel' and delta==0
-        expected=[f'CP_F493_CONFIG profile=virtual-cp-f493-config-v1 word={word} op=write offset=0x0 '
-                  f'value={value:#x} result=0 physical_reset_known=0 side_effects=0 physical_compatible=0'] if accepted else []
-        tx=dict(command=command,delta=delta,reply=reply,events=events,accepted=bool(events))
+        current_accepted=op=='writel' and delta==0
+        peer_word,peer_delta=shared_peers.get(word,(None,None))
+        peer_accepted=op=='writel' and delta==peer_delta
+        def expected_event(event_word):
+            return (f'CP_F493_CONFIG profile=virtual-cp-f493-config-v1 word={event_word} op=write offset=0x0 '
+                    f'value={value:#x} result=0 physical_reset_known=0 side_effects=0 physical_compatible=0')
+        expected=([expected_event(word)] if current_accepted else [])+([expected_event(peer_word)] if peer_accepted else [])
+        tx=dict(command=command,delta=delta,reply=reply,events=events,accepted=current_accepted)
+        if peer_accepted:
+            tx['shared_peer_word']=peer_word
         r115_a3['words'][word]['transactions'].append(tx)
         need(events==expected,'Unexpected or partial F493 callback: '+repr(tx))
         if op.startswith('read'):
@@ -3346,7 +4512,10 @@ def f493_config(cp):
     for word,base,actual,sentinel in (('bank2_a3_select',0xf485004c,0x14,0xa55a31c7),
                                      ('bank2_input20_config',0xf48500b0,1,0x5aa5ce38),
                                      ('bank0_a3_select',0xf483004c,0x15,0x1234abce),
-                                     ('bank0_input21_config',0xf48300b4,1,0x7ee755aa)):
+                                     ('bank0_input21_config',0xf48300b4,1,0x7ee755aa),
+                                     ('bank1_058',0xf4840058,0x1e,0x6a140058),
+                                     ('bank1_0d8',0xf48400d8,1,0x6a1500d8),
+                                     ('bank0_054',0xf4830054,0x1d,0x6a150054)):
         r115_a3['words'][word]=dict(address=hex(base),actual=hex(actual),sentinel=hex(sentinel),transactions=[])
         probe(word,base,'writel',0,actual)
         # One qtest command per whole access, including every overlapping start and both neighbours.
@@ -3354,6 +4523,43 @@ def f493_config(cp):
             for kind,value in (('b',0x96),('w',0x5eed),('l',sentinel),('q',0x123456788badf00d)):
                 probe(word,base,'read'+kind,delta)
                 probe(word,base,'write'+kind,delta,value)
+    # r140: bank1 i=6 single write-only word; keep it separate from the r115 four-word evidence.
+    r140_a6=r115_a3['words'].pop('bank1_058')
+    # r150: second-family bank1 i=30 single write-only word; other TBH entries stay unmapped.
+    r150_d8=r115_a3['words'].pop('bank1_0d8')
+    # r155: first-family bank0 i=5 single write-only word; other TBH entries stay unmapped.
+    r155_054=r115_a3['words'].pop('bank0_054')
+    # r122: per-bank control/status last-written-intent test shim at +0x04/+0x08/+0x0c/+0x10/+0xf4/+0xfc.
+    bank_events_start=logfile.stat().st_size
+    bankctl_banks=(0xf4830000,0xf4840000,0xf4850000)
+    bankctl_offsets=(0x04,0x08,0x0c,0x10,0xf4,0xfc)
+    bank_rows=[]
+    for bank,base in enumerate(bankctl_banks):
+        for word,off in enumerate(bankctl_offsets):
+            addr=base+off
+            need(cp.read(addr)==0,'F493 bankctl reset is not zero at '+hex(addr))
+            for v in (0x1,0xdeadbeef,0):
+                cp.write(addr,v);need(cp.read(addr)==v,'F493 bankctl read-back differs at '+hex(addr))
+            bank_rows.append(dict(bank=bank,offset=hex(off),address=hex(addr)))
+    for base in bankctl_banks:
+        cp.qtest('readb %#x'%(base+0x0c))
+        cp.qtest('writeb %#x 0xff'%(base+0x0c))
+    for base in bankctl_banks:
+        need(cp.read(base+0x0c)==0,'F493 bankctl rejected shape changed state at '+hex(base+0x0c))
+    bankctl_events=[line for line in logfile.read_bytes()[bank_events_start:].decode(errors='replace').splitlines()
+                    if line.startswith('CP_F493_BANKCTL ')]
+    need(len(bank_rows)==18 and len(bankctl_events)==135,'F493 bankctl callback count differs: '+str(len(bankctl_events)))
+    need(sum(' op=reject-shape ' in line for line in bankctl_events)==6,'F493 bankctl rejection count differs')
+    need(all('profile=virtual-cp-f493-bankctl-intent-v1' in line and 'readback_model=last-written-intent-test-shim' in line and
+             'read_response_known=0' in line and 'physical_reset_known=0' in line and
+             'irq_generated=0' in line and 'physical_compatible=0' in line for line in bankctl_events),
+         'F493 bankctl evidence flags differ')
+    bankctl_evidence=dict(profile='virtual-cp-f493-bankctl-intent-v1',addresses=[row['address'] for row in bank_rows],
+                          windows=[[hex(addr),4] for addr in (base+off for base in bankctl_banks for off in bankctl_offsets)],
+                          readback_model='last-written-intent-test-shim',read_response_known=False,
+                          physical_reset_known=False,irq_generated=False,physical_compatible=False,
+                          accepted_transactions=129,rejected_accesses=6,total_callbacks=135,
+                          model_reset=0,rows=bank_rows)
     return dict(profile='virtual-cp-f493-config-v1',address=hex(ec),bytes=4,model_reset=0,physical_reset_known=False,
                 candidate=dict(path='7a7262 write 0 completes',fresh_actual=False,transactions=candidate),
                 candidate_e4=dict(path='7a7240 write 0 completes',fresh_actual=False,transactions=candidate_e4),
@@ -3375,7 +4581,7 @@ def f493_config(cp):
                 generic_bank2_100=dict(claims_original_values=False,transactions=generic_bank2_100),
                 generic_bank2_f8=dict(claims_original_values=False,transactions=generic_bank2_f8),
                 three_bank_isolation=three_bank_isolation,
-                r106_bch7_pair=r106_pair,r115_a3=r115_a3,
+                r106_bch7_pair=r106_pair,r115_a3=r115_a3,r140_a6=r140_a6,r150_d8=r150_d8,r155_054=r155_054,
                 descriptor_layout=dict(bytes_per_record=0x20,records_per_bank=10,bank_stride=0x140,
                                        bank0_first_ram=0x17a8868,bank1_first_ram=0x17a89a8,bank2_first_ram=0x17a8ae8,
                                        descriptor36_bytes=0x24,descriptor36_records_per_bank=8,descriptor36_bank_stride=0x120,
@@ -3384,7 +4590,8 @@ def f493_config(cp):
                                        note='static layout metadata only; ordinary CP RAM descriptors are not a device model'),
                 outside_window=dict(values=outside,rejected_without_device_log=True,other_offsets_remain_rejected=True,bank3_rejected=True,bank1_mapped=True,bank2_mapped=True,bank3_mapped=False),
                 subword_unaligned_rejected=True,side_effects=False,ready_or_ack=False,irq=False,clock=False,reset=False,
-                dmmcfg_side_effect=False,physical_compatible=False,bank1_mapped=True,bank2_mapped=True,bank3_mapped=False)
+                dmmcfg_side_effect=False,physical_compatible=False,bank1_mapped=True,bank2_mapped=True,bank3_mapped=False,
+                f493_bankctl=bankctl_evidence)
 
 
 def gpio1_func(cp):
@@ -3838,7 +5045,7 @@ def record_check(result,name,operation):
 
 
 def run(binary,output,only=None):
-    need(only in (None,'scu_i2c','htp','peer_low_alias','f493_config','f493_counter','gpio1_func','srst_misc_clr','adc_clkctl','f55a_word','p2s_config'),'Unknown component selection')
+    need(only in (None,'scu_i2c','htp','peer_low_alias','f493_config','f493_counter','gpio1_func','srst_misc_clr','adc_clkctl','f55a_word','p2s_config','aif_clock'),'Unknown component selection')
     output=Path(output).absolute();binary=Path(binary).resolve(strict=True)
     need(not str(output).startswith('/tmp/') and not output.exists(),'Use a new project output directory')
     output.mkdir(mode=0o700);pair=output/'pair';devices=output/'devices';devices.mkdir(mode=0o700)
@@ -3872,7 +5079,7 @@ def run(binary,output,only=None):
             result['executed_checks'].append(only)
             record_check(result,only,lambda:p2s_config(cp,result))
         for name,operation in (('gpio',lambda:gpio(ap,cp)),('keyboard',lambda:keyboard(cp)),
-                               ('p1_spi_component',lambda:p1_spi_component(ap,cp)),('scu_i2c',lambda:scu_i2c(cp)),
+                               ('p1_spi_component',lambda:p1_spi_component(ap,cp)),('aif_clock',lambda:aif_clock(ap,cp)),('scu_i2c',lambda:scu_i2c(cp)),
                                ('htp',lambda:htp_reg5d4_transactions(cp)),('f493_config',lambda:f493_config(cp)),('f493_counter',lambda:f493_counter(cp)),('gpio1_func',lambda:gpio1_func(cp)),('srst_misc_clr',lambda:srst_misc_clr(cp)),('adc_clkctl',lambda:adc_clkctl(cp)),
                                ('tpu_watchdog',lambda:tpu_watchdog(cp)),('dma',lambda:dma(ap,cp)),
                                ('pl080',lambda:pl080(cp)),('pl330',lambda:pl330(cp)),('peer_low_alias',lambda:peer_low_alias(ap,cp)),('uart',lambda:uart(cp,devices)),
@@ -3909,7 +5116,7 @@ def run(binary,output,only=None):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--binary',required=True,type=Path);parser.add_argument('--output',required=True,type=Path)
-    parser.add_argument('--only',choices=('scu_i2c','htp','peer_low_alias','f493_config','f493_counter','gpio1_func','srst_misc_clr','adc_clkctl','f55a_word','p2s_config'),help='Run only the specified component group; not full-batch acceptance')
+    parser.add_argument('--only',choices=('scu_i2c','htp','peer_low_alias','f493_config','f493_counter','gpio1_func','srst_misc_clr','adc_clkctl','f55a_word','p2s_config','aif_clock'),help='Run only the specified component group; not full-batch acceptance')
     args=parser.parse_args();result=run(args.binary,args.output,args.only)
     print(json.dumps(dict(verified=result['verified'],selected_checks_verified=result['selected_checks_verified'],output=str(args.output),error=result.get('error'))))
     raise SystemExit(0 if result['selected_checks_verified'] else 1)

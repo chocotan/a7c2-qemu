@@ -69,7 +69,7 @@ HTP_SPECIAL_GROUPS=[
 HTP_BIT_TABLE=[
  dict(name='0x828',base=0xf5410828,mask=0xff,actual_value=0xff),
  dict(name='0x82c',base=0xf541082c,mask=0x3,actual_value=3),
- dict(name='0x830',base=0xf5410830,mask=0x1f,actual_value=0x1f),
+ dict(name='0x830',base=0xf5410830,mask=0x1f00001f,actual_value=0x1f),
  dict(name='0x834',base=0xf5410834,mask=0x1,actual_value=1),
 ]
 # r67: VPH_PNL, DMYVBB1 and FCS. Only the observed fields are opened.
@@ -120,6 +120,545 @@ for _i in HTP_SELECTOR_INDICES:
     _lo=0xf54004f0+16*_i
     # Last two windows only reject. The previous low word ends at L-5.
     HTP_EXT_WINDOWS.extend([[_lo,12],[_lo+0x800,8],[_lo-4,4],[_lo+0x800-7,7]])
+# r128: five contiguous JPEG_IEC_MTG syncsel words at 0xf5410bc0..0xf5410bd0.
+HTP_MTG_JPEG_IEC_SYNCSEL=dict(name='JPEG_IEC_SYNCSEL',device=HTP_EXT_DEVICE,base=0xf5410bc0,bytes=0x14,
+    core_offset=0x10600,words=5,mask=0x0003003f,low6_mask=0x3f,bit16_17_mask=0x30000,
+    functional_reset=0,physical_reset_known=False,ready_or_ack=False)
+HTP_EXT_WINDOWS.append([HTP_MTG_JPEG_IEC_SYNCSEL['base'],HTP_MTG_JPEG_IEC_SYNCSEL['bytes']])
+# r130: selector-19 opaque words at 0xf54008d0 and 0xf54000d0. The 0x52cc9c TBH case r0=19
+# (0x52d000) writes 1 then 4 to 0xf54008d0 and 1 then 4 to 0xf54000d0 through
+# 0xb71662/0xb7162e (store, readback to shadow 0x1a764f4, dsb). Plain full-width opaque
+# storage only; the second a7c2-cp-htp-ext instance uses property r130-words because
+# the primary companion already holds 31/32 QDEV_MAX_MMIO regions.
+HTP_EXT_R130_PROPERTY='r130-words'
+HTP_EXT_R130_WINDOWS=[[0xf54008d0,4],[0xf54000d0,4]]
+HTP_R130_GROUPS=[
+ dict(name='WORD_08D0',group='selector19',device=HTP_EXT_DEVICE,secondary_instance=True,base=0xf54008d0,core_offset=0x310,dispatch='core_offset',bytes=4,kind='candidate',fresh_actual=False,
+      candidate_value=1,static_values=[4],candidate_source='r129 hit551 b71668 aborted store at 0xf54008d0 value=1; static 0x52d006/0x52d010 writes 1,4',mask=None,ready_or_ack=False,physical_reset_known=False),
+ dict(name='WORD_00D0',group='selector19',device=HTP_EXT_DEVICE,secondary_instance=True,base=0xf54000d0,core_offset=-0x4f0,dispatch='absolute_address',bytes=4,kind='static_candidate',fresh_actual=False,
+      candidate_value=None,static_values=[1,4],candidate_source='static 0x52d014/0x52d01e order after 0xf54008d0: 0xf54000d0 <- 1,4',mask=None,ready_or_ack=False,physical_reset_known=False)]
+# r131: selector-93 opaque words at 0xf5400810 and 0xf5400010. The 0x52cc9c TBH case r0=0x5d (93)
+# at 0x52d9da writes 1 then 0x10 to 0xf5400810 and 1,0x10,0x100,0x400 to 0xf5400010 through
+# 0xb71662/0xb7162e (store, readback to shadow 0x1a764f4, dsb). Plain full-width opaque
+# storage only; the third a7c2-cp-htp-ext instance uses property r131-words while the primary
+# companion uses 31/32 slots and the r130 companion remains pinned at its two words.
+HTP_EXT_R131_PROPERTY='r131-words'
+HTP_EXT_R131_WINDOWS=[[0xf5400810,4],[0xf5400010,4]]
+HTP_R131_GROUPS=[
+ dict(name='WORD_0810',group='selector93',device=HTP_EXT_DEVICE,third_instance=True,base=0xf5400810,core_offset=0x250,dispatch='core_offset',bytes=4,kind='candidate',fresh_actual=False,
+      candidate_value=1,static_values=[0x10],candidate_source='r130 sample34 b71668 aborted store at 0xf5400810 value=1; static 0x52d9da/0x52d9e4 writes 1,0x10',mask=None,ready_or_ack=False,physical_reset_known=False),
+ dict(name='WORD_0010',group='selector93',device=HTP_EXT_DEVICE,third_instance=True,base=0xf5400010,core_offset=-0x5b0,dispatch='absolute_address',bytes=4,kind='static_candidate',fresh_actual=False,
+      candidate_value=None,static_values=[1,0x10,0x100,0x400],candidate_source='static 0x52d9ee..0x52e042 order after 0xf5400810: 0xf5400010 <- 1,0x10,0x100,0x400',mask=None,ready_or_ack=False,physical_reset_known=False)]
+# r132: selector-21 opaque words at 0xf5400840 and 0xf5400040. The 0x52cc9c TBH case r0=0x15 (21)
+# at 0x52d022 writes 1,4,0x10 to 0xf5400840 and 1,4,0x10 to 0xf5400040 through
+# 0xb71662/0xb7162e (store, readback to shadow 0x1a764f4, dsb). Plain full-width opaque
+# storage only; the fourth a7c2-cp-htp-ext instance uses property r132-words while the primary
+# companion uses 31/32 slots and the r130/r131 companions remain pinned at two words each.
+HTP_EXT_R132_PROPERTY='r132-words'
+HTP_EXT_R132_WINDOWS=[[0xf5400840,4],[0xf5400040,4]]
+HTP_R132_GROUPS=[
+ dict(name='WORD_0840',group='selector21',device=HTP_EXT_DEVICE,fourth_instance=True,base=0xf5400840,core_offset=0x280,dispatch='core_offset',bytes=4,kind='candidate',fresh_actual=False,
+      candidate_value=1,static_values=[4,0x10],candidate_source='r131 hit616 b71668 aborted store at 0xf5400840 value=1; static 0x52d022/0x52d02c/0x52d036 writes 1,4,0x10',mask=None,ready_or_ack=False,physical_reset_known=False),
+ dict(name='WORD_0040',group='selector21',device=HTP_EXT_DEVICE,fourth_instance=True,base=0xf5400040,core_offset=-0x580,dispatch='absolute_address',bytes=4,kind='static_candidate',fresh_actual=False,
+      candidate_value=None,static_values=[1,4,0x10],candidate_source='static 0x52d040..0x52e042 order after 0xf5400840: 0xf5400040 <- 1,4,0x10',mask=None,ready_or_ack=False,physical_reset_known=False)]
+# r133: selector-22 opaque words at 0xf5400850 and 0xf5400050. The 0x52cc9c TBH case r0=0x16 (22)
+# at 0x52d056 writes 1,4,0x10 to 0xf5400850 and 1,4,0x10 to 0xf5400050 through
+# 0xb71662/0xb7162e (store, readback to shadow 0x1a764f4, dsb). Plain full-width opaque
+# storage only; the fifth a7c2-cp-htp-ext instance uses property r133-words while the primary
+# companion uses 31/32 slots and the r130/r131/r132 companions remain pinned at two words each.
+HTP_EXT_R133_PROPERTY='r133-words'
+HTP_EXT_R133_WINDOWS=[[0xf5400850,4],[0xf5400050,4]]
+HTP_R133_GROUPS=[
+ dict(name='WORD_0850',group='selector22',device=HTP_EXT_DEVICE,fifth_instance=True,base=0xf5400850,core_offset=0x290,dispatch='core_offset',bytes=4,kind='candidate',fresh_actual=False,
+      candidate_value=1,static_values=[4,0x10],candidate_source='r132 hit584 b71668 aborted store at 0xf5400850 value=1; static 0x52d056/0x52d060/0x52d06a writes 1,4,0x10',mask=None,ready_or_ack=False,physical_reset_known=False),
+ dict(name='WORD_0050',group='selector22',device=HTP_EXT_DEVICE,fifth_instance=True,base=0xf5400050,core_offset=-0x570,dispatch='absolute_address',bytes=4,kind='static_candidate',fresh_actual=False,
+      candidate_value=None,static_values=[1,4,0x10],candidate_source='static 0x52d074..0x52e042 order after 0xf5400850: 0xf5400050 <- 1,4,0x10',mask=None,ready_or_ack=False,physical_reset_known=False)]
+# r134/r135: every remaining word of the 0x52cc9c TBH configuration table (152 cases; each non-empty case
+# writes one word via 0xb71662 and one via 0xb7162e, both computing 0xf5400000 + r0). Extracted from
+# cpapp-b.bin by capstone (tbh_extract.py). r135 uses the tail-jump-corrected v2 scan: 190 words
+# (absolute 0xf5400120/0xf5400130 and core key 0x30 -> 0xf54005f0 added; 79 value lists corrected).
+# Words already accepted by the core before r134 are excluded. Two words lie inside existing MMIO
+# windows (0xf54005c0 main, 0xf5400dc0 DD4) and only need core acceptance; the other 188 are carried
+# by seven a7c2-cp-htp-ext instances (r134-bank 0..6; 31x6 + 2 windows). Plain full-width opaque storage only.
+HTP_EXT_R134_PROPERTY='r134-bank'
+HTP_R134_BANK_COUNT=7
+HTP_R134_BANK_SLOTS=31
+HTP_R134_WORD_COUNT=190
+HTP_R134_WINDOW_COUNT=188
+HTP_R134_BANK_COUNTS=[31,31,31,31,31,31,2]
+# (r0, dispatch, key, values written by the firmware, selector numbers, windowed) sorted by key
+HTP_R134_TABLE=[
+ (0x5c0,'core_offset',0x0,(1, 4, 256),(146,),False),
+ (0x5f0,'core_offset',0x30,(1,),(105,),True),
+ (0x640,'core_offset',0x80,(21845,),(149,),True),
+ (0x650,'core_offset',0x90,(21845,),(149,),True),
+ (0x660,'core_offset',0xa0,(1, 21761),(148, 149),True),
+ (0x670,'core_offset',0xb0,(1, 4, 16, 64, 256, 1024, 4096, 16384),(150,),True),
+ (0x680,'core_offset',0xc0,(1, 256, 1024, 4096, 16384),(150,),True),
+ (0x690,'core_offset',0xd0,(1, 4, 16, 64, 256, 1024, 4096, 16384),(151,),True),
+ (0x6a0,'core_offset',0xe0,(1, 4, 16, 256, 1024, 4096),(151,),True),
+ (0x6b0,'core_offset',0xf0,(1, 4, 16, 64, 256, 1024, 4096, 16384),(152,),True),
+ (0x6c0,'core_offset',0x100,(1, 4, 16, 256, 1024, 4096),(152,),True),
+ (0x720,'core_offset',0x160,(1, 4),(8,),True),
+ (0x730,'core_offset',0x170,(1, 4),(9,),True),
+ (0x740,'core_offset',0x180,(1, 4),(10,),True),
+ (0x750,'core_offset',0x190,(1, 4),(11,),True),
+ (0x760,'core_offset',0x1a0,(1, 4),(12,),True),
+ (0x770,'core_offset',0x1b0,(1, 4),(13,),True),
+ (0x780,'core_offset',0x1c0,(1, 4),(14,),True),
+ (0x790,'core_offset',0x1d0,(1, 4),(15,),True),
+ (0x7a0,'core_offset',0x1e0,(1, 4),(16,),True),
+ (0x7b0,'core_offset',0x1f0,(1, 4),(17,),True),
+ (0x7c0,'core_offset',0x200,(1, 4),(18,),True),
+ (0x7d0,'core_offset',0x210,(1, 4, 16, 256, 1024),(18,),True),
+ (0x820,'core_offset',0x260,(1, 16, 256, 4096),(117,),True),
+ (0x830,'core_offset',0x270,(1, 16),(124,),True),
+ (0x860,'core_offset',0x2a0,(1, 4, 16),(23,),True),
+ (0x870,'core_offset',0x2b0,(1, 4, 16),(24,),True),
+ (0x880,'core_offset',0x2c0,(1, 4, 16),(25,),True),
+ (0x890,'core_offset',0x2d0,(1, 4, 16),(26,),True),
+ (0x8a0,'core_offset',0x2e0,(1,),(27,),True),
+ (0x8b0,'core_offset',0x2f0,(1, 4, 16),(28,),True),
+ (0x8c0,'core_offset',0x300,(1, 4, 16),(29,),True),
+ (0x8e0,'core_offset',0x320,(1, 4, 16),(125,),True),
+ (0x8f0,'core_offset',0x330,(1, 4, 16),(126,),True),
+ (0x900,'core_offset',0x340,(1, 4, 16),(127,),True),
+ (0x910,'core_offset',0x350,(1,),(128,),True),
+ (0x920,'core_offset',0x360,(1,),(129,),True),
+ (0x930,'core_offset',0x370,(1,),(130,),True),
+ (0x940,'core_offset',0x380,(1, 4),(131,),True),
+ (0x950,'core_offset',0x390,(1, 4, 16),(107,),True),
+ (0x960,'core_offset',0x3a0,(1, 4, 16),(108,),True),
+ (0x970,'core_offset',0x3b0,(1, 4, 16),(109,),True),
+ (0x980,'core_offset',0x3c0,(1, 4, 16),(110,),True),
+ (0x990,'core_offset',0x3d0,(1, 4, 16),(111,),True),
+ (0x9a0,'core_offset',0x3e0,(1, 4, 16),(112,),True),
+ (0x9b0,'core_offset',0x3f0,(1, 4, 16),(113,),True),
+ (0x9c0,'core_offset',0x400,(1, 4, 16),(132,),True),
+ (0x9d0,'core_offset',0x410,(1, 4, 16),(133,),True),
+ (0x9e0,'core_offset',0x420,(1, 4, 16),(138,),True),
+ (0x9f0,'core_offset',0x430,(1, 4, 16),(97,),True),
+ (0xa00,'core_offset',0x440,(1, 4, 16),(65,),True),
+ (0xa10,'core_offset',0x450,(1, 16),(134,),True),
+ (0xa20,'core_offset',0x460,(1, 4, 16),(39,),True),
+ (0xa30,'core_offset',0x470,(1, 4, 16),(40,),True),
+ (0xa40,'core_offset',0x480,(1, 4, 16),(41,),True),
+ (0xa50,'core_offset',0x490,(1, 4, 16),(42,),True),
+ (0xa60,'core_offset',0x4a0,(1, 4, 16),(139,),True),
+ (0xa70,'core_offset',0x4b0,(1, 4, 16),(98,),True),
+ (0xa80,'core_offset',0x4c0,(1, 4, 16),(66,),True),
+ (0xa90,'core_offset',0x4d0,(1, 16),(135,),True),
+ (0xaa0,'core_offset',0x4e0,(1, 4, 16),(43,),True),
+ (0xab0,'core_offset',0x4f0,(1, 4, 16),(44,),True),
+ (0xac0,'core_offset',0x500,(1, 4, 16),(45,),True),
+ (0xad0,'core_offset',0x510,(1, 4, 16),(46,),True),
+ (0xae0,'core_offset',0x520,(1, 4, 16),(140,),True),
+ (0xaf0,'core_offset',0x530,(1, 4, 16),(99,),True),
+ (0xb00,'core_offset',0x540,(1, 4, 16),(67,),True),
+ (0xb10,'core_offset',0x550,(1, 16),(136,),True),
+ (0xb20,'core_offset',0x560,(1, 4, 16),(47,),True),
+ (0xb30,'core_offset',0x570,(1, 4, 16),(48,),True),
+ (0xb40,'core_offset',0x580,(1, 4, 16),(49,),True),
+ (0xb50,'core_offset',0x590,(1, 4, 16),(50,),True),
+ (0xb60,'core_offset',0x5a0,(1, 4, 16),(141,),True),
+ (0xb70,'core_offset',0x5b0,(1, 4, 16),(100,),True),
+ (0xb80,'core_offset',0x5c0,(1, 4, 16),(68,),True),
+ (0xb90,'core_offset',0x5d0,(1, 16),(137,),True),
+ (0xba0,'core_offset',0x5e0,(1, 4, 16),(51,),True),
+ (0xbb0,'core_offset',0x5f0,(1, 4, 16),(52,),True),
+ (0xbc0,'core_offset',0x600,(1, 4, 16),(53,),True),
+ (0xbd0,'core_offset',0x610,(1, 4, 16),(54,),True),
+ (0xbe0,'core_offset',0x620,(1, 4, 16),(80,),True),
+ (0xbf0,'core_offset',0x630,(1, 16),(79,),True),
+ (0xc00,'core_offset',0x640,(1, 4, 16),(55,),True),
+ (0xc10,'core_offset',0x650,(1, 4, 16, 256),(84,),True),
+ (0xc20,'core_offset',0x660,(1, 4, 16),(81,),True),
+ (0xc30,'core_offset',0x670,(1, 4, 16),(69,),True),
+ (0xc40,'core_offset',0x680,(1, 4, 16),(70,),True),
+ (0xc50,'core_offset',0x690,(1, 4, 16),(71,),True),
+ (0xc60,'core_offset',0x6a0,(1, 4, 16),(72,),True),
+ (0xc70,'core_offset',0x6b0,(1, 4, 16),(73,),True),
+ (0xce0,'core_offset',0x720,(1, 16),(91,),True),
+ (0xd40,'core_offset',0x780,(1, 4, 16),(142,),True),
+ (0xd50,'core_offset',0x790,(1, 4, 16),(74,),True),
+ (0xd70,'core_offset',0x7b0,(1, 4, 16),(143,),True),
+ (0xd80,'core_offset',0x7c0,(1, 4, 16),(144,),True),
+ (0xd90,'core_offset',0x7d0,(1, 4, 16),(56,),True),
+ (0xda0,'core_offset',0x7e0,(1, 4, 16),(145,),True),
+ (0xdb0,'core_offset',0x7f0,(1, 4, 16, 256, 1024),(92,),True),
+ (0xdc0,'core_offset',0x800,(1, 4, 16),(146,),False),
+ (0xdf0,'core_offset',0x830,(1,),(105,),True),
+ (0xe40,'core_offset',0x880,(1, 16, 1280),(148, 149),True),
+ (0xe70,'core_offset',0x8b0,(1, 16),(150,),True),
+ (0xe90,'core_offset',0x8d0,(1, 16),(151,),True),
+ (0xeb0,'core_offset',0x8f0,(1, 16),(152,),True),
+ (0xf20,'core_offset',0x960,(1, 4),(8,),True),
+ (0xf30,'core_offset',0x970,(1, 4),(9,),True),
+ (0xf40,'core_offset',0x980,(1, 4),(10,),True),
+ (0xf50,'core_offset',0x990,(1, 4),(11,),True),
+ (0xf60,'core_offset',0x9a0,(1, 4),(12,),True),
+ (0xf70,'core_offset',0x9b0,(1, 4),(13,),True),
+ (0xf80,'core_offset',0x9c0,(1, 4),(14,),True),
+ (0xf90,'core_offset',0x9d0,(1, 4),(15,),True),
+ (0xfa0,'core_offset',0x9e0,(1, 4),(16,),True),
+ (0xfb0,'core_offset',0x9f0,(1, 4),(17,),True),
+ (0xfc0,'core_offset',0xa00,(1, 4),(18,),True),
+ (0x20,'absolute_address',0xf5400020,(1, 16, 256),(117,),True),
+ (0x30,'absolute_address',0xf5400030,(1, 16),(124,),True),
+ (0x60,'absolute_address',0xf5400060,(1, 4, 16),(23,),True),
+ (0x70,'absolute_address',0xf5400070,(1, 4, 16),(24,),True),
+ (0x80,'absolute_address',0xf5400080,(1, 4, 16),(25,),True),
+ (0x90,'absolute_address',0xf5400090,(1, 4, 16),(26,),True),
+ (0xa0,'absolute_address',0xf54000a0,(1, 4),(27,),True),
+ (0xb0,'absolute_address',0xf54000b0,(1, 4, 16),(28,),True),
+ (0xc0,'absolute_address',0xf54000c0,(1, 4, 16),(29,),True),
+ (0xe0,'absolute_address',0xf54000e0,(1, 4, 16),(125,),True),
+ (0xf0,'absolute_address',0xf54000f0,(1, 4, 16),(126,),True),
+ (0x100,'absolute_address',0xf5400100,(1, 4, 16),(127,),True),
+ (0x110,'absolute_address',0xf5400110,(1, 4),(128,),True),
+ (0x120,'absolute_address',0xf5400120,(1,),(129,),True),
+ (0x130,'absolute_address',0xf5400130,(1,),(130,),True),
+ (0x140,'absolute_address',0xf5400140,(1, 4, 16),(131,),True),
+ (0x150,'absolute_address',0xf5400150,(1, 4, 16),(107,),True),
+ (0x160,'absolute_address',0xf5400160,(1, 4, 16),(108,),True),
+ (0x170,'absolute_address',0xf5400170,(1, 4, 16),(109,),True),
+ (0x180,'absolute_address',0xf5400180,(1, 4, 16),(110,),True),
+ (0x190,'absolute_address',0xf5400190,(1, 4, 16),(111,),True),
+ (0x1a0,'absolute_address',0xf54001a0,(1, 4, 16),(112,),True),
+ (0x1b0,'absolute_address',0xf54001b0,(1, 4, 16),(113,),True),
+ (0x1c0,'absolute_address',0xf54001c0,(1, 4, 16),(132,),True),
+ (0x1d0,'absolute_address',0xf54001d0,(1, 4, 16),(133,),True),
+ (0x1e0,'absolute_address',0xf54001e0,(1, 4, 16),(138,),True),
+ (0x1f0,'absolute_address',0xf54001f0,(1, 4, 16),(97,),True),
+ (0x200,'absolute_address',0xf5400200,(1, 4, 16),(65,),True),
+ (0x210,'absolute_address',0xf5400210,(1, 16),(134,),True),
+ (0x220,'absolute_address',0xf5400220,(1, 4, 16),(39,),True),
+ (0x230,'absolute_address',0xf5400230,(1, 4, 16),(40,),True),
+ (0x240,'absolute_address',0xf5400240,(1, 4, 16),(41,),True),
+ (0x250,'absolute_address',0xf5400250,(1, 4, 16),(42,),True),
+ (0x260,'absolute_address',0xf5400260,(1, 4, 16),(139,),True),
+ (0x270,'absolute_address',0xf5400270,(1, 4, 16),(98,),True),
+ (0x280,'absolute_address',0xf5400280,(1, 4, 16),(66,),True),
+ (0x290,'absolute_address',0xf5400290,(1, 16),(135,),True),
+ (0x2a0,'absolute_address',0xf54002a0,(1, 4, 16),(43,),True),
+ (0x2b0,'absolute_address',0xf54002b0,(1, 4, 16),(44,),True),
+ (0x2c0,'absolute_address',0xf54002c0,(1, 4, 16),(45,),True),
+ (0x2d0,'absolute_address',0xf54002d0,(1, 4, 16),(46,),True),
+ (0x2e0,'absolute_address',0xf54002e0,(1, 4, 16),(140,),True),
+ (0x2f0,'absolute_address',0xf54002f0,(1, 4, 16),(99,),True),
+ (0x300,'absolute_address',0xf5400300,(1, 4, 16),(67,),True),
+ (0x310,'absolute_address',0xf5400310,(1, 16),(136,),True),
+ (0x320,'absolute_address',0xf5400320,(1, 4, 16),(47,),True),
+ (0x330,'absolute_address',0xf5400330,(1, 4, 16),(48,),True),
+ (0x340,'absolute_address',0xf5400340,(1, 4, 16),(49,),True),
+ (0x350,'absolute_address',0xf5400350,(1, 4, 16),(50,),True),
+ (0x360,'absolute_address',0xf5400360,(1, 4, 16),(141,),True),
+ (0x370,'absolute_address',0xf5400370,(1, 4, 16),(100,),True),
+ (0x380,'absolute_address',0xf5400380,(1, 4, 16),(68,),True),
+ (0x390,'absolute_address',0xf5400390,(1, 16),(137,),True),
+ (0x3a0,'absolute_address',0xf54003a0,(1, 4, 16),(51,),True),
+ (0x3b0,'absolute_address',0xf54003b0,(1, 4, 16),(52,),True),
+ (0x3c0,'absolute_address',0xf54003c0,(1, 4, 16),(53,),True),
+ (0x3d0,'absolute_address',0xf54003d0,(1, 4, 16),(54,),True),
+ (0x3e0,'absolute_address',0xf54003e0,(1, 4, 16),(80,),True),
+ (0x3f0,'absolute_address',0xf54003f0,(1, 4),(79,),True),
+ (0x400,'absolute_address',0xf5400400,(1, 4, 16),(55,),True),
+ (0x410,'absolute_address',0xf5400410,(1, 4, 16),(84,),True),
+ (0x420,'absolute_address',0xf5400420,(1, 4, 16),(81,),True),
+ (0x430,'absolute_address',0xf5400430,(1, 4, 16),(69,),True),
+ (0x440,'absolute_address',0xf5400440,(1, 4, 16),(70,),True),
+ (0x450,'absolute_address',0xf5400450,(1, 4, 16),(71,),True),
+ (0x460,'absolute_address',0xf5400460,(1, 4, 16),(72,),True),
+ (0x470,'absolute_address',0xf5400470,(1, 4, 16),(73,),True),
+ (0x4e0,'absolute_address',0xf54004e0,(1, 4),(91,),True),
+ (0x540,'absolute_address',0xf5400540,(1, 4, 16),(142,),True),
+ (0x550,'absolute_address',0xf5400550,(1, 4, 16, 256, 1024, 4096),(74,),True),
+ (0x570,'absolute_address',0xf5400570,(1, 4, 16, 256, 1024, 4096),(143,),True),
+ (0x580,'absolute_address',0xf5400580,(1, 4, 16, 256, 1024, 4096),(144,),True),
+ (0x590,'absolute_address',0xf5400590,(1, 4, 16),(56,),True),
+ (0x5a0,'absolute_address',0xf54005a0,(1, 4, 16),(145,),True),
+ (0x5b0,'absolute_address',0xf54005b0,(1, 4, 16, 256, 1024),(92,),True),
+]
+HTP_R134_WINDOWED=[x for x in HTP_R134_TABLE if x[5]]
+HTP_EXT_R134_BANKS=[]
+for _b,_n in enumerate(HTP_R134_BANK_COUNTS):
+    _base=sum(HTP_R134_BANK_COUNTS[:_b])
+    HTP_EXT_R134_BANKS.append([[0xf5400000+x[0],4] for x in HTP_R134_WINDOWED[_base:_base+_n]])
+HTP_R134_GROUPS=[dict(name='WORD_%04X'%(r0&0xffff),group='tbh_table',r0=r0,dispatch=dispatch,key=key,bytes=4,kind='tbh_opaque',
+                      values=list(values),selectors=list(selectors),windowed=windowed,fresh_actual=False,mask=None,ready_or_ack=False,physical_reset_known=False)
+                 for r0,dispatch,key,values,selectors,windowed in HTP_R134_TABLE]
+
+# r136: the second TBH dispatcher at 0x42f8bc (72 entries) applies two BFI inserts to a register in
+# the 0xf5410aa8-based region. Modelled as plain full-width opaque storage; the CP does the BFI itself.
+# 70 words 0xf5410aa8..0xf5410bbc on three a7c2-cp-htp-ext instances (r136-bank 0..2; 31/31/8 windows).
+# The last two case targets 0xf5410bd8/0xf5410bdc already lie inside the r128 JPEG_IEC window.
+HTP_EXT_R136_PROPERTY='r136-bank'
+HTP_R136_BANK_COUNT=3
+HTP_R136_BANK_SLOTS=31
+HTP_R136_WORD_COUNT=70
+HTP_R136_BANK_COUNTS=[31,31,8]
+# (absolute address, referenced by a table case, index) sorted by address
+HTP_R136_TABLE=[
+ (0xf5410aa8,True,0),
+ (0xf5410aac,True,1),
+ (0xf5410ab0,True,2),
+ (0xf5410ab4,True,3),
+ (0xf5410ab8,True,4),
+ (0xf5410abc,True,5),
+ (0xf5410ac0,True,6),
+ (0xf5410ac4,True,7),
+ (0xf5410ac8,True,8),
+ (0xf5410acc,True,9),
+ (0xf5410ad0,True,10),
+ (0xf5410ad4,True,11),
+ (0xf5410ad8,True,12),
+ (0xf5410adc,True,13),
+ (0xf5410ae0,True,14),
+ (0xf5410ae4,True,15),
+ (0xf5410ae8,True,16),
+ (0xf5410aec,True,17),
+ (0xf5410af0,False,18),
+ (0xf5410af4,False,19),
+ (0xf5410af8,False,20),
+ (0xf5410afc,False,21),
+ (0xf5410b00,True,22),
+ (0xf5410b04,True,23),
+ (0xf5410b08,True,24),
+ (0xf5410b0c,True,25),
+ (0xf5410b10,True,26),
+ (0xf5410b14,True,27),
+ (0xf5410b18,True,28),
+ (0xf5410b1c,True,29),
+ (0xf5410b20,True,30),
+ (0xf5410b24,True,31),
+ (0xf5410b28,True,32),
+ (0xf5410b2c,True,33),
+ (0xf5410b30,True,34),
+ (0xf5410b34,True,35),
+ (0xf5410b38,True,36),
+ (0xf5410b3c,True,37),
+ (0xf5410b40,True,38),
+ (0xf5410b44,True,39),
+ (0xf5410b48,True,40),
+ (0xf5410b4c,True,41),
+ (0xf5410b50,True,42),
+ (0xf5410b54,True,43),
+ (0xf5410b58,True,44),
+ (0xf5410b5c,True,45),
+ (0xf5410b60,True,46),
+ (0xf5410b64,True,47),
+ (0xf5410b68,True,48),
+ (0xf5410b6c,True,49),
+ (0xf5410b70,True,50),
+ (0xf5410b74,True,51),
+ (0xf5410b78,True,52),
+ (0xf5410b7c,True,53),
+ (0xf5410b80,True,54),
+ (0xf5410b84,True,55),
+ (0xf5410b88,True,56),
+ (0xf5410b8c,True,57),
+ (0xf5410b90,True,58),
+ (0xf5410b94,False,59),
+ (0xf5410b98,True,60),
+ (0xf5410b9c,True,61),
+ (0xf5410ba0,True,62),
+ (0xf5410ba4,True,63),
+ (0xf5410ba8,True,64),
+ (0xf5410bac,True,65),
+ (0xf5410bb0,True,66),
+ (0xf5410bb4,True,67),
+ (0xf5410bb8,True,68),
+ (0xf5410bbc,True,69),
+]
+HTP_EXT_R136_BANKS=[]
+for _b,_n in enumerate(HTP_R136_BANK_COUNTS):
+    _base=sum(HTP_R136_BANK_COUNTS[:_b])
+    HTP_EXT_R136_BANKS.append([[x[0],4] for x in HTP_R136_TABLE[_base:_base+_n]])
+HTP_R136_GROUPS=[dict(name='BFI_%04X'%(addr&0xffff),group='tbh2_bfi',address=addr,key=addr,bytes=4,kind='bfi_opaque',
+                      referenced=referenced,index=index,fresh_actual=False,mask=None,ready_or_ack=False,physical_reset_known=False)
+                 for addr,referenced,index in HTP_R136_TABLE]
+
+# r138: four exact first-base words used by the 0x1113fb8 descriptor helper family.
+# The r137 fault is 0xf3411008. The second base and all unobserved holes remain unmapped.
+HTP_EXT_R138_PROPERTY='r138-bank'
+HTP_R138_BANK_COUNT=1
+HTP_R138_BANK_SLOTS=4
+HTP_R138_WORD_COUNT=4
+HTP_R138_BANK_COUNTS=[4]
+HTP_R138_TABLE=[(0xf3411000,0),(0xf3411008,1),(0xf3411010,2),(0xf3411018,3)]
+HTP_EXT_R138_BANKS=[[[addr,4] for addr,index in HTP_R138_TABLE]]
+HTP_R138_GROUPS=[dict(name='DESC_%04X'%(addr&0xffff),group='descriptor_first_base',address=addr,key=addr,
+                       bytes=4,kind='nibble_rmw_opaque',index=index,fresh_actual=False,mask=None,
+                       ready_or_ack=False,physical_reset_known=False)
+                  for addr,index in HTP_R138_TABLE]
+
+# r142: four exact first-base words used by the 0x1113fb8 descriptor helper family.
+# The r141 fault is 0xf3511008. The second base and all unobserved holes remain unmapped.
+HTP_EXT_R142_PROPERTY='r142-bank'
+HTP_R142_BANK_COUNT=1
+HTP_R142_BANK_SLOTS=4
+HTP_R142_WORD_COUNT=4
+HTP_R142_BANK_COUNTS=[4]
+HTP_R142_TABLE=[(0xf3511000,0),(0xf3511008,1),(0xf3511010,2),(0xf3511018,3)]
+HTP_EXT_R142_BANKS=[[[addr,4] for addr,index in HTP_R142_TABLE]]
+HTP_R142_GROUPS=[dict(name='DESC_%04X'%(addr&0xffff),group='descriptor_first_base',address=addr,key=addr,
+                       bytes=4,kind='nibble_rmw_opaque',index=index,fresh_actual=False,mask=None,
+                       ready_or_ack=False,physical_reset_known=False)
+                  for addr,index in HTP_R142_TABLE]
+
+# r144: four exact first-base words used by the 0x1113fb8 descriptor helper family.
+# The r143 fault is 0xf3c11008. The second base and all unobserved holes remain unmapped.
+HTP_EXT_R144_PROPERTY='r144-bank'
+HTP_R144_BANK_COUNT=1
+HTP_R144_BANK_SLOTS=4
+HTP_R144_WORD_COUNT=4
+HTP_R144_BANK_COUNTS=[4]
+HTP_R144_TABLE=[(0xf3c11000,0),(0xf3c11008,1),(0xf3c11010,2),(0xf3c11018,3)]
+HTP_EXT_R144_BANKS=[[[addr,4] for addr,index in HTP_R144_TABLE]]
+HTP_R144_GROUPS=[dict(name='DESC_%04X'%(addr&0xffff),group='descriptor_first_base',address=addr,key=addr,
+                       bytes=4,kind='nibble_rmw_opaque',index=index,fresh_actual=False,mask=None,
+                       ready_or_ack=False,physical_reset_known=False)
+                  for addr,index in HTP_R144_TABLE]
+
+# r145: four exact first-base words used by the 0x1113fb8 descriptor helper family.
+# The r144 fault is 0xf3822008. The second base and all unobserved holes remain unmapped.
+HTP_EXT_R145_PROPERTY='r145-bank'
+HTP_R145_BANK_COUNT=1
+HTP_R145_BANK_SLOTS=4
+HTP_R145_WORD_COUNT=4
+HTP_R145_BANK_COUNTS=[4]
+HTP_R145_TABLE=[(0xf3822000,0),(0xf3822008,1),(0xf3822010,2),(0xf3822018,3)]
+HTP_EXT_R145_BANKS=[[[addr,4] for addr,index in HTP_R145_TABLE]]
+HTP_R145_GROUPS=[dict(name='DESC_%04X'%(addr&0xffff),group='descriptor_first_base',address=addr,key=addr,
+                       bytes=4,kind='nibble_rmw_opaque',index=index,fresh_actual=False,mask=None,
+                       ready_or_ack=False,physical_reset_known=False)
+                  for addr,index in HTP_R145_TABLE]
+
+# r149: four exact first-base words used by the 0x1113fb8 descriptor helper family.
+# The r148 fault is 0xf3922008. The second base and all unobserved holes remain unmapped.
+HTP_EXT_R149_PROPERTY='r149-bank'
+HTP_R149_BANK_COUNT=1
+HTP_R149_BANK_SLOTS=4
+HTP_R149_WORD_COUNT=4
+HTP_R149_BANK_COUNTS=[4]
+HTP_R149_TABLE=[(0xf3922000,0),(0xf3922008,1),(0xf3922010,2),(0xf3922018,3)]
+HTP_EXT_R149_BANKS=[[[addr,4] for addr,index in HTP_R149_TABLE]]
+HTP_R149_GROUPS=[dict(name='DESC_%04X'%(addr&0xffff),group='descriptor_first_base',address=addr,key=addr,
+                       bytes=4,kind='nibble_rmw_opaque',index=index,fresh_actual=False,mask=None,
+                       ready_or_ack=False,physical_reset_known=False)
+                  for addr,index in HTP_R149_TABLE]
+
+# r151: four exact first-base words used by the 0x1113fb8 descriptor helper family.
+# The r150 fault is 0xf3c22008. The second base and all unobserved holes remain unmapped.
+HTP_EXT_R151_PROPERTY='r151-bank'
+HTP_R151_BANK_COUNT=1
+HTP_R151_BANK_SLOTS=4
+HTP_R151_WORD_COUNT=4
+HTP_R151_BANK_COUNTS=[4]
+HTP_R151_TABLE=[(0xf3c22000,0),(0xf3c22008,1),(0xf3c22010,2),(0xf3c22018,3)]
+HTP_EXT_R151_BANKS=[[[addr,4] for addr,index in HTP_R151_TABLE]]
+HTP_R151_GROUPS=[dict(name='DESC_%04X'%(addr&0xffff),group='descriptor_first_base',address=addr,key=addr,
+                       bytes=4,kind='nibble_rmw_opaque',index=index,fresh_actual=False,mask=None,
+                       ready_or_ack=False,physical_reset_known=False)
+                  for addr,index in HTP_R151_TABLE]
+
+# r152: four exact first-base words used by the 0x1113fb8 descriptor helper family.
+# The r151 fault is 0xf3832008. The second base and all unobserved holes remain unmapped.
+HTP_EXT_R152_PROPERTY='r152-bank'
+HTP_R152_BANK_COUNT=1
+HTP_R152_BANK_SLOTS=4
+HTP_R152_WORD_COUNT=4
+HTP_R152_BANK_COUNTS=[4]
+HTP_R152_TABLE=[(0xf3832000,0),(0xf3832008,1),(0xf3832010,2),(0xf3832018,3)]
+HTP_EXT_R152_BANKS=[[[addr,4] for addr,index in HTP_R152_TABLE]]
+HTP_R152_GROUPS=[dict(name='DESC_%04X'%(addr&0xffff),group='descriptor_first_base',address=addr,key=addr,
+                       bytes=4,kind='nibble_rmw_opaque',index=index,fresh_actual=False,mask=None,
+                       ready_or_ack=False,physical_reset_known=False)
+                  for addr,index in HTP_R152_TABLE]
+
+# r154: four exact first-base words used by the 0x1113fb8 descriptor helper family.
+# The r151 fault is 0xf3932008. The second base and all unobserved holes remain unmapped.
+HTP_EXT_R154_PROPERTY='r154-bank'
+HTP_R154_BANK_COUNT=1
+HTP_R154_BANK_SLOTS=4
+HTP_R154_WORD_COUNT=4
+HTP_R154_BANK_COUNTS=[4]
+HTP_R154_TABLE=[(0xf3932000,0),(0xf3932008,1),(0xf3932010,2),(0xf3932018,3)]
+HTP_EXT_R154_BANKS=[[[addr,4] for addr,index in HTP_R154_TABLE]]
+HTP_R154_GROUPS=[dict(name='DESC_%04X'%(addr&0xffff),group='descriptor_first_base',address=addr,key=addr,
+                       bytes=4,kind='nibble_rmw_opaque',index=index,fresh_actual=False,mask=None,
+                       ready_or_ack=False,physical_reset_known=False)
+                  for addr,index in HTP_R154_TABLE]
+
+# r156: four exact first-base words used by the 0x1113fb8 descriptor helper family.
+# The r155 fault is 0xf3c32008. The second base and all unobserved holes remain unmapped.
+HTP_EXT_R156_PROPERTY='r156-bank'
+HTP_R156_BANK_COUNT=1
+HTP_R156_BANK_SLOTS=4
+HTP_R156_WORD_COUNT=4
+HTP_R156_BANK_COUNTS=[4]
+HTP_R156_TABLE=[(0xf3c32000,0),(0xf3c32008,1),(0xf3c32010,2),(0xf3c32018,3)]
+HTP_EXT_R156_BANKS=[[[addr,4] for addr,index in HTP_R156_TABLE]]
+HTP_R156_GROUPS=[dict(name='DESC_%04X'%(addr&0xffff),group='descriptor_first_base',address=addr,key=addr,
+                       bytes=4,kind='nibble_rmw_opaque',index=index,fresh_actual=False,mask=None,
+                       ready_or_ack=False,physical_reset_known=False)
+                  for addr,index in HTP_R156_TABLE]
+
+# r160: four exact first-base words used by the 0x1113fb8 descriptor helper family.
+# The r159 fault is 0xf3582008. The second base and all unobserved holes remain unmapped.
+HTP_EXT_R160_PROPERTY='r160-bank'
+HTP_R160_BANK_COUNT=1
+HTP_R160_BANK_SLOTS=4
+HTP_R160_WORD_COUNT=4
+HTP_R160_BANK_COUNTS=[4]
+HTP_R160_TABLE=[(0xf3582000,0),(0xf3582008,1),(0xf3582010,2),(0xf3582018,3)]
+HTP_EXT_R160_BANKS=[[[addr,4] for addr,index in HTP_R160_TABLE]]
+HTP_R160_GROUPS=[dict(name='DESC_%04X'%(addr&0xffff),group='descriptor_first_base',address=addr,key=addr,
+                       bytes=4,kind='nibble_rmw_opaque',index=index,fresh_actual=False,mask=None,
+                       ready_or_ack=False,physical_reset_known=False)
+                  for addr,index in HTP_R160_TABLE]
+
+# r158: four exact first-base words used by the 0x1113fb8 descriptor helper family.
+# The r157 fault is 0xf3580008. The second base and all unobserved holes remain unmapped.
+HTP_EXT_R158_PROPERTY='r158-bank'
+HTP_R158_BANK_COUNT=1
+HTP_R158_BANK_SLOTS=4
+HTP_R158_WORD_COUNT=4
+HTP_R158_BANK_COUNTS=[4]
+HTP_R158_TABLE=[(0xf3580000,0),(0xf3580008,1),(0xf3580010,2),(0xf3580018,3)]
+HTP_EXT_R158_BANKS=[[[addr,4] for addr,index in HTP_R158_TABLE]]
+HTP_R158_GROUPS=[dict(name='DESC_%04X'%(addr&0xffff),group='descriptor_first_base',address=addr,key=addr,
+                       bytes=4,kind='nibble_rmw_opaque',index=index,fresh_actual=False,mask=None,
+                       ready_or_ack=False,physical_reset_known=False)
+                  for addr,index in HTP_R158_TABLE]
+
+# r157: three exact packed-LSB words used by the 0x781c78 direct call family.
+# The r156 fault is 0xf5408040. Neighbouring holes remain unmapped; there is no second base.
+HTP_EXT_R157_PROPERTY='r157-bank'
+HTP_R157_BANK_COUNT=1
+HTP_R157_BANK_SLOTS=3
+HTP_R157_WORD_COUNT=3
+HTP_R157_BANK_COUNTS=[3]
+HTP_R157_TABLE=[(0xf5408040,0),(0xf5408044,1),(0xf5408048,2)]
+HTP_EXT_R157_BANKS=[[[addr,4] for addr,index in HTP_R157_TABLE]]
+HTP_R157_GROUPS=[dict(name='PACKED_%04X'%(addr&0xffff),group='packed_direct_family',address=addr,key=addr,
+                       bytes=4,kind='packed_lsb_opaque',index=index,fresh_actual=False,mask=None,
+                       ready_or_ack=False,physical_reset_known=False)
+                  for addr,index in HTP_R157_TABLE]
+
+# r161: two exact Thumb RMW words used by the 0x786ac8 Thumb RMW family.
+# The r160 fault is 0xf3480010. Neighbouring holes remain unmapped; there is no second base.
+HTP_EXT_R161_PROPERTY='r161-bank'
+HTP_R161_BANK_COUNT=1
+HTP_R161_BANK_SLOTS=2
+HTP_R161_WORD_COUNT=2
+HTP_R161_BANK_COUNTS=[2]
+HTP_R161_TABLE=[(0xf3480000,0),(0xf3480010,1)]
+HTP_EXT_R161_BANKS=[[[addr,4] for addr,index in HTP_R161_TABLE]]
+HTP_R161_GROUPS=[dict(name='RMW_%04X'%(addr&0xffff),group='thumb_rmw_pair',address=addr,key=addr,
+                       bytes=4,kind='thumb_rmw_opaque',index=index,fresh_actual=False,mask=None,
+                       ready_or_ack=False,physical_reset_known=False)
+                  for addr,index in HTP_R161_TABLE]
 
 HTP_R69_GROUPS=[
  dict(name='VFC',device=HTP_EXT_DEVICE,control_base=0xf5411400,en_base=0xf5411404,reset_base=0xf5411408,
@@ -191,7 +730,7 @@ HTP_R108_GROUPS=[
 # e4/e8 and every neighbour remain unmapped. model_reset=0 is not a physical-reset claim.
 F493_CONFIG_DEVICE='a7c2-cp-f493-config'
 F493_CONFIG=dict(device=F493_CONFIG_DEVICE,window=[0xf49300ec,0x4],windows=[[0xf49300e4,0x4],[0xf49300e8,0x4],[0xf49300ec,0x4]],bank0=dict(windows=[[0xf4830100,0x4],[0xf48300f8,0x4]],model_reset=0,physical_reset_known=False,pending=False,irq=False,counter=False,ready=False,clock=False,reset=False,dmmcfg_side_effect=False,bank1_bank2_mapped=False),bank1=dict(windows=[[0xf4840100,0x4],[0xf48400f8,0x4]],model_reset=0,physical_reset_known=False,pending=False,irq=False,counter=False,ready=False,clock=False,reset=False,dmmcfg_side_effect=False,bank2_mapped=False),bank2=dict(windows=[[0xf4850100,0x4],[0xf48500f8,0x4]],model_reset=0,physical_reset_known=False,pending=False,irq=False,counter=False,ready=False,clock=False,reset=False,dmmcfg_side_effect=False,bank3_mapped=False),bank2_mapped=True,bank3_mapped=False,model_reset=0,physical_reset_known=False,
-                 a3=dict(windows=[[0xf485004c,4],[0xf48500b0,4],[0xf483004c,4],[0xf48300b4,4]],prefix=7,native_cp_only=True,
+                 a3=dict(windows=[[0xf485004c,4],[0xf48500b0,4],[0xf483004c,4],[0xf48300b4,4],[0xf4840058,4],[0xf48400d8,4],[0xf4830054,4]],prefix=7,native_cp_only=True,shared_windows=[[0xf4830045,0x13]],
                          write_only=True,independent=True,physical_reset_known=False,irq=False),
                  bch7=dict(high_window=[0xf483014c,0x4],low_window=[0xf4830148,0x4],
                            high_candidate=0x12647a,low_candidate=0x10,high_fresh_actual=False,low_fresh_actual=False,
@@ -271,6 +810,16 @@ F493_COUNTER=dict(device='a7c2-cp-f493-counter',windows=[[0xf48300e0,0x4],[0xf48
                  zero_is_ready=False,zero_is_ordinary_counter_value=True,monotonic_no_wrap_only=True,
                  irq=False,timer=False,pending=False,ready=False,clock=False,reset=False,
                  dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
+# r122: F493 bank control/status words used by firmware accessors 7a7278/7a72a8/7a72ca/
+# 7a7298/7a72f6/7a7308.  Six exact 4-byte windows per bank, explicit last-written
+# intent test-shim readback; physical reset/read response and IRQ remain UNKNOWN.
+F493_BANKCTL=dict(device='a7c2-cp-f493-bankctl',
+                  banks=[0xf4830000,0xf4840000,0xf4850000],
+                  offsets=[0x04,0x08,0x0c,0x10,0xf4,0xfc],
+                  windows=[[bank+off,0x4] for bank in (0xf4830000,0xf4840000,0xf4850000) for off in (0x04,0x08,0x0c,0x10,0xf4,0xfc)],
+                  readback_model='last-written-intent-test-shim',read_response_known=False,
+                  physical_reset_known=False,model_reset=0,irq_generated=False,
+                  side_effects=False,physical_compatible=False)
 # Only the first R8 at A+1 faulted. The remaining widths/order are static firmware evidence.
 F55A_MAX_ACCESS=8
 F55A_REJECT_BYTES=F55A_MAX_ACCESS-1  # Earliest start of a whole access that can overlap CONFIG.
@@ -288,9 +837,14 @@ P2S_CONFIG=dict(device='a7c2-cp-p2s-config',profile='cold-empty-irq-config-v1',n
                 window=[0xf4800904,8],reject_prefix=[0xf48008fd,7],aligned_bytes=4,enable_mask=1,
                 enable_initial=0,clear_request=1,pending=False,irq=False,transfer=False,
                 physical_reset_known=False,physical_compatible=False,ready_or_ack=False)
+AIF_CLOCK=dict(device='a7c2-cp-aif-clock',profile='aif-clock-intent-v2',native_ap_only=True,
+               window=[0xf3402020,4],reject_prefix=[0xf3402019,7],aligned_bytes=4,
+               observed_original_write=1,readback_model='last-written-intent-test-shim',
+               read_response_known=False,readback_hardware_verified=False,clock_started_verified=False,
+               physical_reset_known=False,irq=False,ready_or_ack=False,physical_compatible=False)
 # QDEV_MAX_MMIO is 32: no 33rd HTP region exists. The adjacent r67 windows are extended instead.
 HTP_R68_COVERED_BY=[[25,0xf54101b8,0x10],[26,0xf54109a0,0x10],[27,0xf5410170,0x10],[28,0xf5410910,0x20]]
-FILES=('scu.h','scu.c','scu-qemu.c','scu-state-a-qemu.c','srst-misc-clr.h','srst-misc-clr.c','srst-misc-clr-qemu.c','adc-clkctl.h','adc-clkctl.c','adc-clkctl-qemu.c','htp.h','htp.c','htp-qemu.c','f493-counter.h','f493-counter-qemu.c','f55a-word.h','f55a-word-qemu.c','p2s-config-qemu.c','f493.h','f493.c','f493-qemu.c','gpio1-func.h','gpio1-func.c','gpio1-func-qemu.c',
+FILES=('scu.h','scu.c','scu-qemu.c','scu-state-a-qemu.c','srst-misc-clr.h','srst-misc-clr.c','srst-misc-clr-qemu.c','adc-clkctl.h','adc-clkctl.c','adc-clkctl-qemu.c','htp.h','htp.c','htp-qemu.c','f493-counter.h','f493-counter-qemu.c','f55a-word.h','f55a-word-qemu.c','p2s-config-qemu.c','aif-clock-qemu.c','f493.h','f493.c','f493-qemu.c','f493-bankctl-qemu.c','gpio1-func.h','gpio1-func.c','gpio1-func-qemu.c',
        'pl080-route-qemu.c','tpu.h','tpu.c','tpu-qemu.c',
        'native-edma-qemu.c','native-peer-ram-qemu.c','native-link-board.h',
        'native-link-cp.inc','native-link-ap.inc','native-notify-qemu.c','component-gic-groups-qemu.c',
@@ -436,6 +990,459 @@ INSERT='''    const char *peripherals = g_getenv("QEMU_CP_BOOT_PERIPHERALS");
             }
             sysbus_mmio_map(htp_ext_bus, slot, base);
         }
+        /* r130: selector-19 opaque words on a second a7c2-cp-htp-ext instance;
+         * the primary devices already use 32/31 QDEV_MAX_MMIO regions. */
+        DeviceState *htp_ext_r130 = qdev_new("a7c2-cp-htp-ext");
+        qdev_prop_set_bit(htp_ext_r130, "r130-words", true);
+        object_property_set_link(OBJECT(htp_ext_r130), "htp", OBJECT(htp), &error_abort);
+        SysBusDevice *htp_ext_r130_bus = SYS_BUS_DEVICE(htp_ext_r130);
+        sysbus_realize_and_unref(htp_ext_r130_bus, &error_fatal);
+        static const struct { hwaddr base; unsigned size; } htp_ext_r130_tail[] = {
+''' + ''.join('            { %#x, %d },\n' % (base,size) for base,size in HTP_EXT_R130_WINDOWS) + '''        };
+        for (unsigned j = 0; j < ARRAY_SIZE(htp_ext_r130_tail); j++) {
+            hwaddr base = htp_ext_r130_tail[j].base;
+            if (memory_region_size(sysbus_mmio_get_region(htp_ext_r130_bus, j)) != htp_ext_r130_tail[j].size) {
+                error_report("Unexpected HTP r130 companion slot %u size", j);
+                exit(1);
+            }
+            for (unsigned b = 0; b < htp_ext_r130_tail[j].size; b++) {
+                if (memory_region_present(get_system_memory(), base + b)) {
+                    error_report("HTP r130 companion slot %u occupied at +%u", j, b);
+                    exit(1);
+                }
+            }
+            sysbus_mmio_map(htp_ext_r130_bus, j, base);
+        }
+        /* r131: selector-93 opaque words on a third a7c2-cp-htp-ext instance;
+         * the primary device and r130 companion keep their validated windows. */
+        DeviceState *htp_ext_r131 = qdev_new("a7c2-cp-htp-ext");
+        qdev_prop_set_bit(htp_ext_r131, "r131-words", true);
+        object_property_set_link(OBJECT(htp_ext_r131), "htp", OBJECT(htp), &error_abort);
+        SysBusDevice *htp_ext_r131_bus = SYS_BUS_DEVICE(htp_ext_r131);
+        sysbus_realize_and_unref(htp_ext_r131_bus, &error_fatal);
+        static const struct { hwaddr base; unsigned size; } htp_ext_r131_tail[] = {
+''' + ''.join('            { %#x, %d },\n' % (base,size) for base,size in HTP_EXT_R131_WINDOWS) + '''        };
+        for (unsigned j = 0; j < ARRAY_SIZE(htp_ext_r131_tail); j++) {
+            hwaddr base = htp_ext_r131_tail[j].base;
+            if (memory_region_size(sysbus_mmio_get_region(htp_ext_r131_bus, j)) != htp_ext_r131_tail[j].size) {
+                error_report("Unexpected HTP r131 companion slot %u size", j);
+                exit(1);
+            }
+            for (unsigned b = 0; b < htp_ext_r131_tail[j].size; b++) {
+                if (memory_region_present(get_system_memory(), base + b)) {
+                    error_report("HTP r131 companion slot %u occupied at +%u", j, b);
+                    exit(1);
+                }
+            }
+            sysbus_mmio_map(htp_ext_r131_bus, j, base);
+        }
+        /* r132: selector-21 opaque words on a fourth a7c2-cp-htp-ext instance;
+         * the primary device and earlier companions keep their validated windows. */
+        DeviceState *htp_ext_r132 = qdev_new("a7c2-cp-htp-ext");
+        qdev_prop_set_bit(htp_ext_r132, "r132-words", true);
+        object_property_set_link(OBJECT(htp_ext_r132), "htp", OBJECT(htp), &error_abort);
+        SysBusDevice *htp_ext_r132_bus = SYS_BUS_DEVICE(htp_ext_r132);
+        sysbus_realize_and_unref(htp_ext_r132_bus, &error_fatal);
+        static const struct { hwaddr base; unsigned size; } htp_ext_r132_tail[] = {
+''' + ''.join('            { %#x, %d },\n' % (base,size) for base,size in HTP_EXT_R132_WINDOWS) + '''        };
+        for (unsigned j = 0; j < ARRAY_SIZE(htp_ext_r132_tail); j++) {
+            hwaddr base = htp_ext_r132_tail[j].base;
+            if (memory_region_size(sysbus_mmio_get_region(htp_ext_r132_bus, j)) != htp_ext_r132_tail[j].size) {
+                error_report("Unexpected HTP r132 companion slot %u size", j);
+                exit(1);
+            }
+            for (unsigned b = 0; b < htp_ext_r132_tail[j].size; b++) {
+                if (memory_region_present(get_system_memory(), base + b)) {
+                    error_report("HTP r132 companion slot %u occupied at +%u", j, b);
+                    exit(1);
+                }
+            }
+            sysbus_mmio_map(htp_ext_r132_bus, j, base);
+        }
+        /* r133: selector-22 opaque words on a fifth a7c2-cp-htp-ext instance;
+         * the primary device and earlier companions keep their validated windows. */
+        DeviceState *htp_ext_r133 = qdev_new("a7c2-cp-htp-ext");
+        qdev_prop_set_bit(htp_ext_r133, "r133-words", true);
+        object_property_set_link(OBJECT(htp_ext_r133), "htp", OBJECT(htp), &error_abort);
+        SysBusDevice *htp_ext_r133_bus = SYS_BUS_DEVICE(htp_ext_r133);
+        sysbus_realize_and_unref(htp_ext_r133_bus, &error_fatal);
+        static const struct { hwaddr base; unsigned size; } htp_ext_r133_tail[] = {
+''' + ''.join('            { %#x, %d },\n' % (base,size) for base,size in HTP_EXT_R133_WINDOWS) + '''        };
+        for (unsigned j = 0; j < ARRAY_SIZE(htp_ext_r133_tail); j++) {
+            hwaddr base = htp_ext_r133_tail[j].base;
+            if (memory_region_size(sysbus_mmio_get_region(htp_ext_r133_bus, j)) != htp_ext_r133_tail[j].size) {
+                error_report("Unexpected HTP r133 companion slot %u size", j);
+                exit(1);
+            }
+            for (unsigned b = 0; b < htp_ext_r133_tail[j].size; b++) {
+                if (memory_region_present(get_system_memory(), base + b)) {
+                    error_report("HTP r133 companion slot %u occupied at +%u", j, b);
+                    exit(1);
+                }
+            }
+            sysbus_mmio_map(htp_ext_r133_bus, j, base);
+        }
+        /* r134/r135: the remaining TBH configuration words on seven more a7c2-cp-htp-ext instances
+         * (r134-bank 0..6; 31x6 + 2 exact 4-byte windows; keys and state live in the core table). */
+        static const struct { hwaddr base; unsigned size; } htp_ext_r134_banks[7][31] = {
+            { { 0xf54005f0u, 4u }, { 0xf5400640u, 4u }, { 0xf5400650u, 4u }, { 0xf5400660u, 4u }, { 0xf5400670u, 4u }, { 0xf5400680u, 4u }, { 0xf5400690u, 4u }, { 0xf54006a0u, 4u }, { 0xf54006b0u, 4u }, { 0xf54006c0u, 4u }, { 0xf5400720u, 4u }, { 0xf5400730u, 4u }, { 0xf5400740u, 4u }, { 0xf5400750u, 4u }, { 0xf5400760u, 4u }, { 0xf5400770u, 4u }, { 0xf5400780u, 4u }, { 0xf5400790u, 4u }, { 0xf54007a0u, 4u }, { 0xf54007b0u, 4u }, { 0xf54007c0u, 4u }, { 0xf54007d0u, 4u }, { 0xf5400820u, 4u }, { 0xf5400830u, 4u }, { 0xf5400860u, 4u }, { 0xf5400870u, 4u }, { 0xf5400880u, 4u }, { 0xf5400890u, 4u }, { 0xf54008a0u, 4u }, { 0xf54008b0u, 4u }, { 0xf54008c0u, 4u } },
+            { { 0xf54008e0u, 4u }, { 0xf54008f0u, 4u }, { 0xf5400900u, 4u }, { 0xf5400910u, 4u }, { 0xf5400920u, 4u }, { 0xf5400930u, 4u }, { 0xf5400940u, 4u }, { 0xf5400950u, 4u }, { 0xf5400960u, 4u }, { 0xf5400970u, 4u }, { 0xf5400980u, 4u }, { 0xf5400990u, 4u }, { 0xf54009a0u, 4u }, { 0xf54009b0u, 4u }, { 0xf54009c0u, 4u }, { 0xf54009d0u, 4u }, { 0xf54009e0u, 4u }, { 0xf54009f0u, 4u }, { 0xf5400a00u, 4u }, { 0xf5400a10u, 4u }, { 0xf5400a20u, 4u }, { 0xf5400a30u, 4u }, { 0xf5400a40u, 4u }, { 0xf5400a50u, 4u }, { 0xf5400a60u, 4u }, { 0xf5400a70u, 4u }, { 0xf5400a80u, 4u }, { 0xf5400a90u, 4u }, { 0xf5400aa0u, 4u }, { 0xf5400ab0u, 4u }, { 0xf5400ac0u, 4u } },
+            { { 0xf5400ad0u, 4u }, { 0xf5400ae0u, 4u }, { 0xf5400af0u, 4u }, { 0xf5400b00u, 4u }, { 0xf5400b10u, 4u }, { 0xf5400b20u, 4u }, { 0xf5400b30u, 4u }, { 0xf5400b40u, 4u }, { 0xf5400b50u, 4u }, { 0xf5400b60u, 4u }, { 0xf5400b70u, 4u }, { 0xf5400b80u, 4u }, { 0xf5400b90u, 4u }, { 0xf5400ba0u, 4u }, { 0xf5400bb0u, 4u }, { 0xf5400bc0u, 4u }, { 0xf5400bd0u, 4u }, { 0xf5400be0u, 4u }, { 0xf5400bf0u, 4u }, { 0xf5400c00u, 4u }, { 0xf5400c10u, 4u }, { 0xf5400c20u, 4u }, { 0xf5400c30u, 4u }, { 0xf5400c40u, 4u }, { 0xf5400c50u, 4u }, { 0xf5400c60u, 4u }, { 0xf5400c70u, 4u }, { 0xf5400ce0u, 4u }, { 0xf5400d40u, 4u }, { 0xf5400d50u, 4u }, { 0xf5400d70u, 4u } },
+            { { 0xf5400d80u, 4u }, { 0xf5400d90u, 4u }, { 0xf5400da0u, 4u }, { 0xf5400db0u, 4u }, { 0xf5400df0u, 4u }, { 0xf5400e40u, 4u }, { 0xf5400e70u, 4u }, { 0xf5400e90u, 4u }, { 0xf5400eb0u, 4u }, { 0xf5400f20u, 4u }, { 0xf5400f30u, 4u }, { 0xf5400f40u, 4u }, { 0xf5400f50u, 4u }, { 0xf5400f60u, 4u }, { 0xf5400f70u, 4u }, { 0xf5400f80u, 4u }, { 0xf5400f90u, 4u }, { 0xf5400fa0u, 4u }, { 0xf5400fb0u, 4u }, { 0xf5400fc0u, 4u }, { 0xf5400020u, 4u }, { 0xf5400030u, 4u }, { 0xf5400060u, 4u }, { 0xf5400070u, 4u }, { 0xf5400080u, 4u }, { 0xf5400090u, 4u }, { 0xf54000a0u, 4u }, { 0xf54000b0u, 4u }, { 0xf54000c0u, 4u }, { 0xf54000e0u, 4u }, { 0xf54000f0u, 4u } },
+            { { 0xf5400100u, 4u }, { 0xf5400110u, 4u }, { 0xf5400120u, 4u }, { 0xf5400130u, 4u }, { 0xf5400140u, 4u }, { 0xf5400150u, 4u }, { 0xf5400160u, 4u }, { 0xf5400170u, 4u }, { 0xf5400180u, 4u }, { 0xf5400190u, 4u }, { 0xf54001a0u, 4u }, { 0xf54001b0u, 4u }, { 0xf54001c0u, 4u }, { 0xf54001d0u, 4u }, { 0xf54001e0u, 4u }, { 0xf54001f0u, 4u }, { 0xf5400200u, 4u }, { 0xf5400210u, 4u }, { 0xf5400220u, 4u }, { 0xf5400230u, 4u }, { 0xf5400240u, 4u }, { 0xf5400250u, 4u }, { 0xf5400260u, 4u }, { 0xf5400270u, 4u }, { 0xf5400280u, 4u }, { 0xf5400290u, 4u }, { 0xf54002a0u, 4u }, { 0xf54002b0u, 4u }, { 0xf54002c0u, 4u }, { 0xf54002d0u, 4u }, { 0xf54002e0u, 4u } },
+            { { 0xf54002f0u, 4u }, { 0xf5400300u, 4u }, { 0xf5400310u, 4u }, { 0xf5400320u, 4u }, { 0xf5400330u, 4u }, { 0xf5400340u, 4u }, { 0xf5400350u, 4u }, { 0xf5400360u, 4u }, { 0xf5400370u, 4u }, { 0xf5400380u, 4u }, { 0xf5400390u, 4u }, { 0xf54003a0u, 4u }, { 0xf54003b0u, 4u }, { 0xf54003c0u, 4u }, { 0xf54003d0u, 4u }, { 0xf54003e0u, 4u }, { 0xf54003f0u, 4u }, { 0xf5400400u, 4u }, { 0xf5400410u, 4u }, { 0xf5400420u, 4u }, { 0xf5400430u, 4u }, { 0xf5400440u, 4u }, { 0xf5400450u, 4u }, { 0xf5400460u, 4u }, { 0xf5400470u, 4u }, { 0xf54004e0u, 4u }, { 0xf5400540u, 4u }, { 0xf5400550u, 4u }, { 0xf5400570u, 4u }, { 0xf5400580u, 4u }, { 0xf5400590u, 4u } },
+            { { 0xf54005a0u, 4u }, { 0xf54005b0u, 4u } },
+        };
+        static const unsigned htp_ext_r134_bank_counts[7] = { 31, 31, 31, 31, 31, 31, 2 };
+        for (unsigned bank = 0; bank < 7; bank++) {
+            DeviceState *htp_ext_r134 = qdev_new("a7c2-cp-htp-ext");
+            qdev_prop_set_int32(htp_ext_r134, "r134-bank", (int32_t)bank);
+            object_property_set_link(OBJECT(htp_ext_r134), "htp", OBJECT(htp), &error_abort);
+            SysBusDevice *htp_ext_r134_bus = SYS_BUS_DEVICE(htp_ext_r134);
+            sysbus_realize_and_unref(htp_ext_r134_bus, &error_fatal);
+            for (unsigned j = 0; j < htp_ext_r134_bank_counts[bank]; j++) {
+                hwaddr base = htp_ext_r134_banks[bank][j].base;
+                if (memory_region_size(sysbus_mmio_get_region(htp_ext_r134_bus, j)) != 4) {
+                    error_report("Unexpected HTP r134 companion slot %u size", j);
+                    exit(1);
+                }
+                for (unsigned b = 0; b < 4; b++) {
+                    if (memory_region_present(get_system_memory(), base + b)) {
+                        error_report("HTP r134 bank %u slot %u occupied at +%u", bank, j, b);
+                        exit(1);
+                    }
+                }
+                sysbus_mmio_map(htp_ext_r134_bus, j, base);
+            }
+        }
+        /* r136: the second TBH table's BFI target region on three more a7c2-cp-htp-ext instances
+         * (r136-bank 0..2; 31/31/8 exact 4-byte windows; keys and state live in the core table). */
+        static const struct { hwaddr base; unsigned size; } htp_ext_r136_banks[3][31] = {
+            { { 0xf5410aa8u, 4u }, { 0xf5410aacu, 4u }, { 0xf5410ab0u, 4u }, { 0xf5410ab4u, 4u }, { 0xf5410ab8u, 4u }, { 0xf5410abcu, 4u }, { 0xf5410ac0u, 4u }, { 0xf5410ac4u, 4u }, { 0xf5410ac8u, 4u }, { 0xf5410accu, 4u }, { 0xf5410ad0u, 4u }, { 0xf5410ad4u, 4u }, { 0xf5410ad8u, 4u }, { 0xf5410adcu, 4u }, { 0xf5410ae0u, 4u }, { 0xf5410ae4u, 4u }, { 0xf5410ae8u, 4u }, { 0xf5410aecu, 4u }, { 0xf5410af0u, 4u }, { 0xf5410af4u, 4u }, { 0xf5410af8u, 4u }, { 0xf5410afcu, 4u }, { 0xf5410b00u, 4u }, { 0xf5410b04u, 4u }, { 0xf5410b08u, 4u }, { 0xf5410b0cu, 4u }, { 0xf5410b10u, 4u }, { 0xf5410b14u, 4u }, { 0xf5410b18u, 4u }, { 0xf5410b1cu, 4u }, { 0xf5410b20u, 4u } },
+            { { 0xf5410b24u, 4u }, { 0xf5410b28u, 4u }, { 0xf5410b2cu, 4u }, { 0xf5410b30u, 4u }, { 0xf5410b34u, 4u }, { 0xf5410b38u, 4u }, { 0xf5410b3cu, 4u }, { 0xf5410b40u, 4u }, { 0xf5410b44u, 4u }, { 0xf5410b48u, 4u }, { 0xf5410b4cu, 4u }, { 0xf5410b50u, 4u }, { 0xf5410b54u, 4u }, { 0xf5410b58u, 4u }, { 0xf5410b5cu, 4u }, { 0xf5410b60u, 4u }, { 0xf5410b64u, 4u }, { 0xf5410b68u, 4u }, { 0xf5410b6cu, 4u }, { 0xf5410b70u, 4u }, { 0xf5410b74u, 4u }, { 0xf5410b78u, 4u }, { 0xf5410b7cu, 4u }, { 0xf5410b80u, 4u }, { 0xf5410b84u, 4u }, { 0xf5410b88u, 4u }, { 0xf5410b8cu, 4u }, { 0xf5410b90u, 4u }, { 0xf5410b94u, 4u }, { 0xf5410b98u, 4u }, { 0xf5410b9cu, 4u } },
+            { { 0xf5410ba0u, 4u }, { 0xf5410ba4u, 4u }, { 0xf5410ba8u, 4u }, { 0xf5410bacu, 4u }, { 0xf5410bb0u, 4u }, { 0xf5410bb4u, 4u }, { 0xf5410bb8u, 4u }, { 0xf5410bbcu, 4u } },
+        };
+        static const unsigned htp_ext_r136_bank_counts[3] = { 31, 31, 8 };
+        for (unsigned bank = 0; bank < 3; bank++) {
+            DeviceState *htp_ext_r136 = qdev_new("a7c2-cp-htp-ext");
+            qdev_prop_set_int32(htp_ext_r136, "r136-bank", (int32_t)bank);
+            object_property_set_link(OBJECT(htp_ext_r136), "htp", OBJECT(htp), &error_abort);
+            SysBusDevice *htp_ext_r136_bus = SYS_BUS_DEVICE(htp_ext_r136);
+            sysbus_realize_and_unref(htp_ext_r136_bus, &error_fatal);
+            for (unsigned j = 0; j < htp_ext_r136_bank_counts[bank]; j++) {
+                hwaddr base = htp_ext_r136_banks[bank][j].base;
+                if (memory_region_size(sysbus_mmio_get_region(htp_ext_r136_bus, j)) != 4) {
+                    error_report("Unexpected HTP r136 companion slot %u size", j);
+                    exit(1);
+                }
+                for (unsigned b = 0; b < 4; b++) {
+                    if (memory_region_present(get_system_memory(), base + b)) {
+                        error_report("HTP r136 bank %u slot %u occupied at +%u", bank, j, b);
+                        exit(1);
+                    }
+                }
+                sysbus_mmio_map(htp_ext_r136_bus, j, base);
+            }
+        }
+        /* r138: four exact first-base descriptor helper words on one a7c2-cp-htp-ext instance. */
+        static const hwaddr htp_ext_r138_bases[4] = {
+            0xf3411000u, 0xf3411008u, 0xf3411010u, 0xf3411018u
+        };
+        DeviceState *htp_ext_r138 = qdev_new("a7c2-cp-htp-ext");
+        qdev_prop_set_int32(htp_ext_r138, "r138-bank", 0);
+        object_property_set_link(OBJECT(htp_ext_r138), "htp", OBJECT(htp), &error_abort);
+        SysBusDevice *htp_ext_r138_bus = SYS_BUS_DEVICE(htp_ext_r138);
+        sysbus_realize_and_unref(htp_ext_r138_bus, &error_fatal);
+        for (unsigned j = 0; j < ARRAY_SIZE(htp_ext_r138_bases); j++) {
+            hwaddr base = htp_ext_r138_bases[j];
+            if (memory_region_size(sysbus_mmio_get_region(htp_ext_r138_bus, j)) != 4) {
+                error_report("Unexpected HTP r138 companion slot %u size", j);
+                exit(1);
+            }
+            for (unsigned b = 0; b < 4; b++) {
+                if (memory_region_present(get_system_memory(), base + b)) {
+                    error_report("HTP r138 slot %u occupied at +%u", j, b);
+                    exit(1);
+                }
+            }
+            sysbus_mmio_map(htp_ext_r138_bus, j, base);
+        }
+        /* r142: four exact first-base descriptor helper words on one a7c2-cp-htp-ext instance. */
+        static const hwaddr htp_ext_r142_bases[4] = {
+            0xf3511000u, 0xf3511008u, 0xf3511010u, 0xf3511018u
+        };
+        DeviceState *htp_ext_r142 = qdev_new("a7c2-cp-htp-ext");
+        qdev_prop_set_int32(htp_ext_r142, "r142-bank", 0);
+        object_property_set_link(OBJECT(htp_ext_r142), "htp", OBJECT(htp), &error_abort);
+        SysBusDevice *htp_ext_r142_bus = SYS_BUS_DEVICE(htp_ext_r142);
+        sysbus_realize_and_unref(htp_ext_r142_bus, &error_fatal);
+        for (unsigned j = 0; j < ARRAY_SIZE(htp_ext_r142_bases); j++) {
+            hwaddr base = htp_ext_r142_bases[j];
+            if (memory_region_size(sysbus_mmio_get_region(htp_ext_r142_bus, j)) != 4) {
+                error_report("Unexpected HTP r142 companion slot %u size", j);
+                exit(1);
+            }
+            for (unsigned b = 0; b < 4; b++) {
+                if (memory_region_present(get_system_memory(), base + b)) {
+                    error_report("HTP r142 slot %u occupied at +%u", j, b);
+                    exit(1);
+                }
+            }
+            sysbus_mmio_map(htp_ext_r142_bus, j, base);
+        }
+        /* r144: four exact first-base descriptor helper words on one a7c2-cp-htp-ext instance. */
+        static const hwaddr htp_ext_r144_bases[4] = {
+            0xf3c11000u, 0xf3c11008u, 0xf3c11010u, 0xf3c11018u
+        };
+        DeviceState *htp_ext_r144 = qdev_new("a7c2-cp-htp-ext");
+        qdev_prop_set_int32(htp_ext_r144, "r144-bank", 0);
+        object_property_set_link(OBJECT(htp_ext_r144), "htp", OBJECT(htp), &error_abort);
+        SysBusDevice *htp_ext_r144_bus = SYS_BUS_DEVICE(htp_ext_r144);
+        sysbus_realize_and_unref(htp_ext_r144_bus, &error_fatal);
+        for (unsigned j = 0; j < ARRAY_SIZE(htp_ext_r144_bases); j++) {
+            hwaddr base = htp_ext_r144_bases[j];
+            if (memory_region_size(sysbus_mmio_get_region(htp_ext_r144_bus, j)) != 4) {
+                error_report("Unexpected HTP r144 companion slot %u size", j);
+                exit(1);
+            }
+            for (unsigned b = 0; b < 4; b++) {
+                if (memory_region_present(get_system_memory(), base + b)) {
+                    error_report("HTP r144 slot %u occupied at +%u", j, b);
+                    exit(1);
+                }
+            }
+            sysbus_mmio_map(htp_ext_r144_bus, j, base);
+        }
+        /* r145: four exact first-base descriptor helper words on one a7c2-cp-htp-ext instance. */
+        static const hwaddr htp_ext_r145_bases[4] = {
+            0xf3822000u, 0xf3822008u, 0xf3822010u, 0xf3822018u
+        };
+        DeviceState *htp_ext_r145 = qdev_new("a7c2-cp-htp-ext");
+        qdev_prop_set_int32(htp_ext_r145, "r145-bank", 0);
+        object_property_set_link(OBJECT(htp_ext_r145), "htp", OBJECT(htp), &error_abort);
+        SysBusDevice *htp_ext_r145_bus = SYS_BUS_DEVICE(htp_ext_r145);
+        sysbus_realize_and_unref(htp_ext_r145_bus, &error_fatal);
+        for (unsigned j = 0; j < ARRAY_SIZE(htp_ext_r145_bases); j++) {
+            hwaddr base = htp_ext_r145_bases[j];
+            if (memory_region_size(sysbus_mmio_get_region(htp_ext_r145_bus, j)) != 4) {
+                error_report("Unexpected HTP r145 companion slot %u size", j);
+                exit(1);
+            }
+            for (unsigned b = 0; b < 4; b++) {
+                if (memory_region_present(get_system_memory(), base + b)) {
+                    error_report("HTP r145 slot %u occupied at +%u", j, b);
+                    exit(1);
+                }
+            }
+            sysbus_mmio_map(htp_ext_r145_bus, j, base);
+        }
+        /* r149: four exact first-base descriptor helper words on one a7c2-cp-htp-ext instance. */
+        static const hwaddr htp_ext_r149_bases[4] = {
+            0xf3922000u, 0xf3922008u, 0xf3922010u, 0xf3922018u
+        };
+        DeviceState *htp_ext_r149 = qdev_new("a7c2-cp-htp-ext");
+        qdev_prop_set_int32(htp_ext_r149, "r149-bank", 0);
+        object_property_set_link(OBJECT(htp_ext_r149), "htp", OBJECT(htp), &error_abort);
+        SysBusDevice *htp_ext_r149_bus = SYS_BUS_DEVICE(htp_ext_r149);
+        sysbus_realize_and_unref(htp_ext_r149_bus, &error_fatal);
+        for (unsigned j = 0; j < ARRAY_SIZE(htp_ext_r149_bases); j++) {
+            hwaddr base = htp_ext_r149_bases[j];
+            if (memory_region_size(sysbus_mmio_get_region(htp_ext_r149_bus, j)) != 4) {
+                error_report("Unexpected HTP r149 companion slot %u size", j);
+                exit(1);
+            }
+            for (unsigned b = 0; b < 4; b++) {
+                if (memory_region_present(get_system_memory(), base + b)) {
+                    error_report("HTP r149 slot %u occupied at +%u", j, b);
+                    exit(1);
+                }
+            }
+            sysbus_mmio_map(htp_ext_r149_bus, j, base);
+        }
+        /* r151: four exact first-base descriptor helper words on one a7c2-cp-htp-ext instance. */
+        static const hwaddr htp_ext_r151_bases[4] = {
+            0xf3c22000u, 0xf3c22008u, 0xf3c22010u, 0xf3c22018u
+        };
+        DeviceState *htp_ext_r151 = qdev_new("a7c2-cp-htp-ext");
+        qdev_prop_set_int32(htp_ext_r151, "r151-bank", 0);
+        object_property_set_link(OBJECT(htp_ext_r151), "htp", OBJECT(htp), &error_abort);
+        SysBusDevice *htp_ext_r151_bus = SYS_BUS_DEVICE(htp_ext_r151);
+        sysbus_realize_and_unref(htp_ext_r151_bus, &error_fatal);
+        for (unsigned j = 0; j < ARRAY_SIZE(htp_ext_r151_bases); j++) {
+            hwaddr base = htp_ext_r151_bases[j];
+            if (memory_region_size(sysbus_mmio_get_region(htp_ext_r151_bus, j)) != 4) {
+                error_report("Unexpected HTP r151 companion slot %u size", j);
+                exit(1);
+            }
+            for (unsigned b = 0; b < 4; b++) {
+                if (memory_region_present(get_system_memory(), base + b)) {
+                    error_report("HTP r151 slot %u occupied at +%u", j, b);
+                    exit(1);
+                }
+            }
+            sysbus_mmio_map(htp_ext_r151_bus, j, base);
+        }
+        /* r152: four exact first-base descriptor helper words on one a7c2-cp-htp-ext instance. */
+        static const hwaddr htp_ext_r152_bases[4] = {
+            0xf3832000u, 0xf3832008u, 0xf3832010u, 0xf3832018u
+        };
+        DeviceState *htp_ext_r152 = qdev_new("a7c2-cp-htp-ext");
+        qdev_prop_set_int32(htp_ext_r152, "r152-bank", 0);
+        object_property_set_link(OBJECT(htp_ext_r152), "htp", OBJECT(htp), &error_abort);
+        SysBusDevice *htp_ext_r152_bus = SYS_BUS_DEVICE(htp_ext_r152);
+        sysbus_realize_and_unref(htp_ext_r152_bus, &error_fatal);
+        for (unsigned j = 0; j < ARRAY_SIZE(htp_ext_r152_bases); j++) {
+            hwaddr base = htp_ext_r152_bases[j];
+            if (memory_region_size(sysbus_mmio_get_region(htp_ext_r152_bus, j)) != 4) {
+                error_report("Unexpected HTP r152 companion slot %u size", j);
+                exit(1);
+            }
+            for (unsigned b = 0; b < 4; b++) {
+                if (memory_region_present(get_system_memory(), base + b)) {
+                    error_report("HTP r152 slot %u occupied at +%u", j, b);
+                    exit(1);
+                }
+            }
+            sysbus_mmio_map(htp_ext_r152_bus, j, base);
+        }
+        /* r154: four exact first-base descriptor helper words on one a7c2-cp-htp-ext instance. */
+        static const hwaddr htp_ext_r154_bases[4] = {
+            0xf3932000u, 0xf3932008u, 0xf3932010u, 0xf3932018u
+        };
+        DeviceState *htp_ext_r154 = qdev_new("a7c2-cp-htp-ext");
+        qdev_prop_set_int32(htp_ext_r154, "r154-bank", 0);
+        object_property_set_link(OBJECT(htp_ext_r154), "htp", OBJECT(htp), &error_abort);
+        SysBusDevice *htp_ext_r154_bus = SYS_BUS_DEVICE(htp_ext_r154);
+        sysbus_realize_and_unref(htp_ext_r154_bus, &error_fatal);
+        for (unsigned j = 0; j < ARRAY_SIZE(htp_ext_r154_bases); j++) {
+            hwaddr base = htp_ext_r154_bases[j];
+            if (memory_region_size(sysbus_mmio_get_region(htp_ext_r154_bus, j)) != 4) {
+                error_report("Unexpected HTP r154 companion slot %u size", j);
+                exit(1);
+            }
+            for (unsigned b = 0; b < 4; b++) {
+                if (memory_region_present(get_system_memory(), base + b)) {
+                    error_report("HTP r154 slot %u occupied at +%u", j, b);
+                    exit(1);
+                }
+            }
+            sysbus_mmio_map(htp_ext_r154_bus, j, base);
+        }
+        /* r156: four exact first-base descriptor helper words on one a7c2-cp-htp-ext instance. */
+        static const hwaddr htp_ext_r156_bases[4] = {
+            0xf3c32000u, 0xf3c32008u, 0xf3c32010u, 0xf3c32018u
+        };
+        DeviceState *htp_ext_r156 = qdev_new("a7c2-cp-htp-ext");
+        qdev_prop_set_int32(htp_ext_r156, "r156-bank", 0);
+        object_property_set_link(OBJECT(htp_ext_r156), "htp", OBJECT(htp), &error_abort);
+        SysBusDevice *htp_ext_r156_bus = SYS_BUS_DEVICE(htp_ext_r156);
+        sysbus_realize_and_unref(htp_ext_r156_bus, &error_fatal);
+        for (unsigned j = 0; j < ARRAY_SIZE(htp_ext_r156_bases); j++) {
+            hwaddr base = htp_ext_r156_bases[j];
+            if (memory_region_size(sysbus_mmio_get_region(htp_ext_r156_bus, j)) != 4) {
+                error_report("Unexpected HTP r156 companion slot %u size", j);
+                exit(1);
+            }
+            for (unsigned b = 0; b < 4; b++) {
+                if (memory_region_present(get_system_memory(), base + b)) {
+                    error_report("HTP r156 slot %u occupied at +%u", j, b);
+                    exit(1);
+                }
+            }
+            sysbus_mmio_map(htp_ext_r156_bus, j, base);
+        }
+        /* r160: four exact first-base descriptor helper words on one a7c2-cp-htp-ext instance. */
+        static const hwaddr htp_ext_r160_bases[4] = {
+            0xf3582000u, 0xf3582008u, 0xf3582010u, 0xf3582018u
+        };
+        DeviceState *htp_ext_r160 = qdev_new("a7c2-cp-htp-ext");
+        qdev_prop_set_int32(htp_ext_r160, "r160-bank", 0);
+        object_property_set_link(OBJECT(htp_ext_r160), "htp", OBJECT(htp), &error_abort);
+        SysBusDevice *htp_ext_r160_bus = SYS_BUS_DEVICE(htp_ext_r160);
+        sysbus_realize_and_unref(htp_ext_r160_bus, &error_fatal);
+        for (unsigned j = 0; j < ARRAY_SIZE(htp_ext_r160_bases); j++) {
+            hwaddr base = htp_ext_r160_bases[j];
+            if (memory_region_size(sysbus_mmio_get_region(htp_ext_r160_bus, j)) != 4) {
+                error_report("Unexpected HTP r160 companion slot %u size", j);
+                exit(1);
+            }
+            for (unsigned b = 0; b < 4; b++) {
+                if (memory_region_present(get_system_memory(), base + b)) {
+                    error_report("HTP r160 slot %u occupied at +%u", j, b);
+                    exit(1);
+                }
+            }
+            sysbus_mmio_map(htp_ext_r160_bus, j, base);
+        }
+        /* r158: four exact first-base descriptor helper words on one a7c2-cp-htp-ext instance. */
+        static const hwaddr htp_ext_r158_bases[4] = {
+            0xf3580000u, 0xf3580008u, 0xf3580010u, 0xf3580018u
+        };
+        DeviceState *htp_ext_r158 = qdev_new("a7c2-cp-htp-ext");
+        qdev_prop_set_int32(htp_ext_r158, "r158-bank", 0);
+        object_property_set_link(OBJECT(htp_ext_r158), "htp", OBJECT(htp), &error_abort);
+        SysBusDevice *htp_ext_r158_bus = SYS_BUS_DEVICE(htp_ext_r158);
+        sysbus_realize_and_unref(htp_ext_r158_bus, &error_fatal);
+        for (unsigned j = 0; j < ARRAY_SIZE(htp_ext_r158_bases); j++) {
+            hwaddr base = htp_ext_r158_bases[j];
+            if (memory_region_size(sysbus_mmio_get_region(htp_ext_r158_bus, j)) != 4) {
+                error_report("Unexpected HTP r158 companion slot %u size", j);
+                exit(1);
+            }
+            for (unsigned b = 0; b < 4; b++) {
+                if (memory_region_present(get_system_memory(), base + b)) {
+                    error_report("HTP r158 slot %u occupied at +%u", j, b);
+                    exit(1);
+                }
+            }
+            sysbus_mmio_map(htp_ext_r158_bus, j, base);
+        }
+        /* r157: three exact packed-LSB words on one a7c2-cp-htp-ext instance. */
+        static const hwaddr htp_ext_r157_bases[3] = {
+            0xf5408040u, 0xf5408044u, 0xf5408048u
+        };
+        DeviceState *htp_ext_r157 = qdev_new("a7c2-cp-htp-ext");
+        qdev_prop_set_int32(htp_ext_r157, "r157-bank", 0);
+        object_property_set_link(OBJECT(htp_ext_r157), "htp", OBJECT(htp), &error_abort);
+        SysBusDevice *htp_ext_r157_bus = SYS_BUS_DEVICE(htp_ext_r157);
+        sysbus_realize_and_unref(htp_ext_r157_bus, &error_fatal);
+        for (unsigned j = 0; j < ARRAY_SIZE(htp_ext_r157_bases); j++) {
+            hwaddr base = htp_ext_r157_bases[j];
+            if (memory_region_size(sysbus_mmio_get_region(htp_ext_r157_bus, j)) != 4) {
+                error_report("Unexpected HTP r157 companion slot %u size", j);
+                exit(1);
+            }
+            for (unsigned b = 0; b < 4; b++) {
+                if (memory_region_present(get_system_memory(), base + b)) {
+                    error_report("HTP r157 slot %u occupied at +%u", j, b);
+                    exit(1);
+                }
+            }
+            sysbus_mmio_map(htp_ext_r157_bus, j, base);
+        }
+        /* r161: two exact Thumb RMW words on one a7c2-cp-htp-ext instance. */
+        static const hwaddr htp_ext_r161_bases[2] = {
+            0xf3480000u, 0xf3480010u
+        };
+        DeviceState *htp_ext_r161 = qdev_new("a7c2-cp-htp-ext");
+        qdev_prop_set_int32(htp_ext_r161, "r161-bank", 0);
+        object_property_set_link(OBJECT(htp_ext_r161), "htp", OBJECT(htp), &error_abort);
+        SysBusDevice *htp_ext_r161_bus = SYS_BUS_DEVICE(htp_ext_r161);
+        sysbus_realize_and_unref(htp_ext_r161_bus, &error_fatal);
+        for (unsigned j = 0; j < ARRAY_SIZE(htp_ext_r161_bases); j++) {
+            hwaddr base = htp_ext_r161_bases[j];
+            if (memory_region_size(sysbus_mmio_get_region(htp_ext_r161_bus, j)) != 4) {
+                error_report("Unexpected HTP r161 companion slot %u size", j);
+                exit(1);
+            }
+            for (unsigned b = 0; b < 4; b++) {
+                if (memory_region_present(get_system_memory(), base + b)) {
+                    error_report("HTP r161 slot %u occupied at +%u", j, b);
+                    exit(1);
+                }
+            }
+            sysbus_mmio_map(htp_ext_r161_bus, j, base);
+        }
         /* r105: independent read-only F493 counter windows; the F493 config windows are unchanged. */
         DeviceState *f493_counter = qdev_new("a7c2-cp-f493-counter");
         SysBusDevice *f493_counter_bus = SYS_BUS_DEVICE(f493_counter);
@@ -525,8 +1532,11 @@ INSERT='''    const char *peripherals = g_getenv("QEMU_CP_BOOT_PERIPHERALS");
         sysbus_mmio_map(f493_bus, 9, 0xf483014c);
         sysbus_mmio_map(f493_bus, 10, 0xf4830148);
         if (native_link_enabled("cp")) {
-            const hwaddr a3_words[] = { 0xf485004c, 0xf48500b0, 0xf483004c, 0xf48300b4 };
+            const hwaddr a3_words[] = { 0xf485004c, 0xf48500b0, 0xf483004c, 0xf48300b4, 0xf4840058, 0xf48400d8 };
             for (unsigned i = 0; i < ARRAY_SIZE(a3_words); i++) {
+                if (i == 2) {
+                    continue;  // bank0_a3_select and bank0_054 share one non-overlapping region below
+                }
                 hwaddr start = a3_words[i] - 7;
                 if (memory_region_size(sysbus_mmio_get_region(f493_bus, 11 + i)) != 11) {
                     error_report("Unexpected F493 A3 window size");
@@ -540,6 +1550,38 @@ INSERT='''    const char *peripherals = g_getenv("QEMU_CP_BOOT_PERIPHERALS");
                 }
                 sysbus_mmio_map(f493_bus, 11 + i, start);
             }
+            const hwaddr bank0_a3_start = 0xf4830045;
+            if (memory_region_size(sysbus_mmio_get_region(f493_bus, 13)) != 0x13) {
+                error_report("Unexpected shared bank0 A3 window size");
+                exit(1);
+            }
+            for (unsigned j = 0; j < 0x13; j++) {
+                if (memory_region_present(get_system_memory(), bank0_a3_start + j)) {
+                    error_report("Shared bank0 A3 region occupied at +%u", j);
+                    exit(1);
+                }
+            }
+            sysbus_mmio_map(f493_bus, 13, bank0_a3_start);
+        }
+        /* r122: F493 bank control/status last-written-intent test shim; no IRQ. */
+        DeviceState *f493_bankctl = qdev_new("a7c2-cp-f493-bankctl");
+        SysBusDevice *f493_bankctl_bus = SYS_BUS_DEVICE(f493_bankctl);
+        sysbus_realize_and_unref(f493_bankctl_bus, &error_fatal);
+        const hwaddr f493_bankctl_words[] = {
+            0xf4830004, 0xf4830008, 0xf483000c, 0xf4830010, 0xf48300f4, 0xf48300fc,
+            0xf4840004, 0xf4840008, 0xf484000c, 0xf4840010, 0xf48400f4, 0xf48400fc,
+            0xf4850004, 0xf4850008, 0xf485000c, 0xf4850010, 0xf48500f4, 0xf48500fc,
+        };
+        if (memory_region_size(sysbus_mmio_get_region(f493_bankctl_bus, 0)) != 4) {
+            error_report("Unexpected F493 bankctl window size");
+            exit(1);
+        }
+        for (unsigned i = 0; i < ARRAY_SIZE(f493_bankctl_words); i++) {
+            if (memory_region_present(get_system_memory(), f493_bankctl_words[i])) {
+                error_report("F493 bankctl window occupied at index %u", i);
+                exit(1);
+            }
+            sysbus_mmio_map(f493_bankctl_bus, i, f493_bankctl_words[i]);
         }
         DeviceState *scu = qdev_new("a7c2-cp-scu");
         for (unsigned bank = 0; bank < 5; bank++) {
@@ -1031,6 +2073,125 @@ def validate_receipt(proof,inherited):
         proof.get('htp_bit_table')!=HTP_BIT_TABLE or
         proof.get('htp_bit_table_physical_reset_known') is not False or
         proof.get('htp_bit_table_ready_or_ack') is not False or
+        proof.get('htp_mtg_jpeg_iec_syncsel')!=HTP_MTG_JPEG_IEC_SYNCSEL or
+        proof.get('htp_ext_r130_property')!=HTP_EXT_R130_PROPERTY or
+        proof.get('htp_ext_r130_windows')!=HTP_EXT_R130_WINDOWS or
+        proof.get('htp_r130_groups')!=HTP_R130_GROUPS or
+        proof.get('htp_ext_r131_property')!=HTP_EXT_R131_PROPERTY or
+        proof.get('htp_ext_r131_windows')!=HTP_EXT_R131_WINDOWS or
+        proof.get('htp_r131_groups')!=HTP_R131_GROUPS or
+        proof.get('htp_ext_r132_property')!=HTP_EXT_R132_PROPERTY or
+        proof.get('htp_ext_r132_windows')!=HTP_EXT_R132_WINDOWS or
+        proof.get('htp_r132_groups')!=HTP_R132_GROUPS or
+        proof.get('htp_ext_r133_property')!=HTP_EXT_R133_PROPERTY or
+        proof.get('htp_ext_r133_windows')!=HTP_EXT_R133_WINDOWS or
+        proof.get('htp_r133_groups')!=HTP_R133_GROUPS or
+        proof.get('htp_ext_r134_property')!=HTP_EXT_R134_PROPERTY or
+        proof.get('htp_r134_bank_count')!=HTP_R134_BANK_COUNT or
+        proof.get('htp_r134_bank_slots')!=HTP_R134_BANK_SLOTS or
+        proof.get('htp_r134_word_count')!=HTP_R134_WORD_COUNT or
+        proof.get('htp_r134_window_count')!=HTP_R134_WINDOW_COUNT or
+        proof.get('htp_r134_bank_counts')!=HTP_R134_BANK_COUNTS or
+        proof.get('htp_ext_r134_banks')!=HTP_EXT_R134_BANKS or
+        proof.get('htp_r134_groups')!=HTP_R134_GROUPS or
+        proof.get('htp_ext_r136_property')!=HTP_EXT_R136_PROPERTY or
+        proof.get('htp_r136_bank_count')!=HTP_R136_BANK_COUNT or
+        proof.get('htp_r136_bank_slots')!=HTP_R136_BANK_SLOTS or
+        proof.get('htp_r136_word_count')!=HTP_R136_WORD_COUNT or
+        proof.get('htp_r136_bank_counts')!=HTP_R136_BANK_COUNTS or
+        proof.get('htp_ext_r136_banks')!=HTP_EXT_R136_BANKS or
+        proof.get('htp_r136_groups')!=HTP_R136_GROUPS or
+        proof.get('htp_ext_r138_property')!=HTP_EXT_R138_PROPERTY or
+        proof.get('htp_r138_bank_count')!=HTP_R138_BANK_COUNT or
+        proof.get('htp_r138_bank_slots')!=HTP_R138_BANK_SLOTS or
+        proof.get('htp_r138_word_count')!=HTP_R138_WORD_COUNT or
+        proof.get('htp_r138_bank_counts')!=HTP_R138_BANK_COUNTS or
+        proof.get('htp_ext_r138_banks')!=HTP_EXT_R138_BANKS or
+        proof.get('htp_r138_groups')!=HTP_R138_GROUPS or
+        proof.get('htp_ext_r142_property')!=HTP_EXT_R142_PROPERTY or
+        proof.get('htp_r142_bank_count')!=HTP_R142_BANK_COUNT or
+        proof.get('htp_r142_bank_slots')!=HTP_R142_BANK_SLOTS or
+        proof.get('htp_r142_word_count')!=HTP_R142_WORD_COUNT or
+        proof.get('htp_r142_bank_counts')!=HTP_R142_BANK_COUNTS or
+        proof.get('htp_ext_r142_banks')!=HTP_EXT_R142_BANKS or
+        proof.get('htp_r142_groups')!=HTP_R142_GROUPS or
+        proof.get('htp_ext_r144_property')!=HTP_EXT_R144_PROPERTY or
+        proof.get('htp_r144_bank_count')!=HTP_R144_BANK_COUNT or
+        proof.get('htp_r144_bank_slots')!=HTP_R144_BANK_SLOTS or
+        proof.get('htp_r144_word_count')!=HTP_R144_WORD_COUNT or
+        proof.get('htp_r144_bank_counts')!=HTP_R144_BANK_COUNTS or
+        proof.get('htp_ext_r144_banks')!=HTP_EXT_R144_BANKS or
+        proof.get('htp_r144_groups')!=HTP_R144_GROUPS or
+        proof.get('htp_ext_r145_property')!=HTP_EXT_R145_PROPERTY or
+        proof.get('htp_r145_bank_count')!=HTP_R145_BANK_COUNT or
+        proof.get('htp_r145_bank_slots')!=HTP_R145_BANK_SLOTS or
+        proof.get('htp_r145_word_count')!=HTP_R145_WORD_COUNT or
+        proof.get('htp_r145_bank_counts')!=HTP_R145_BANK_COUNTS or
+        proof.get('htp_ext_r145_banks')!=HTP_EXT_R145_BANKS or
+        proof.get('htp_r145_groups')!=HTP_R145_GROUPS or
+        proof.get('htp_ext_r149_property')!=HTP_EXT_R149_PROPERTY or
+        proof.get('htp_r149_bank_count')!=HTP_R149_BANK_COUNT or
+        proof.get('htp_r149_bank_slots')!=HTP_R149_BANK_SLOTS or
+        proof.get('htp_r149_word_count')!=HTP_R149_WORD_COUNT or
+        proof.get('htp_r149_bank_counts')!=HTP_R149_BANK_COUNTS or
+        proof.get('htp_ext_r149_banks')!=HTP_EXT_R149_BANKS or
+        proof.get('htp_r149_groups')!=HTP_R149_GROUPS or
+        proof.get('htp_ext_r151_property')!=HTP_EXT_R151_PROPERTY or
+        proof.get('htp_r151_bank_count')!=HTP_R151_BANK_COUNT or
+        proof.get('htp_r151_bank_slots')!=HTP_R151_BANK_SLOTS or
+        proof.get('htp_r151_word_count')!=HTP_R151_WORD_COUNT or
+        proof.get('htp_r151_bank_counts')!=HTP_R151_BANK_COUNTS or
+        proof.get('htp_ext_r151_banks')!=HTP_EXT_R151_BANKS or
+        proof.get('htp_r151_groups')!=HTP_R151_GROUPS or
+        proof.get('htp_ext_r152_property')!=HTP_EXT_R152_PROPERTY or
+        proof.get('htp_r152_bank_count')!=HTP_R152_BANK_COUNT or
+        proof.get('htp_r152_bank_slots')!=HTP_R152_BANK_SLOTS or
+        proof.get('htp_r152_word_count')!=HTP_R152_WORD_COUNT or
+        proof.get('htp_r152_bank_counts')!=HTP_R152_BANK_COUNTS or
+        proof.get('htp_ext_r152_banks')!=HTP_EXT_R152_BANKS or
+        proof.get('htp_r152_groups')!=HTP_R152_GROUPS or
+        proof.get('htp_ext_r154_property')!=HTP_EXT_R154_PROPERTY or
+        proof.get('htp_r154_bank_count')!=HTP_R154_BANK_COUNT or
+        proof.get('htp_r154_bank_slots')!=HTP_R154_BANK_SLOTS or
+        proof.get('htp_r154_word_count')!=HTP_R154_WORD_COUNT or
+        proof.get('htp_r154_bank_counts')!=HTP_R154_BANK_COUNTS or
+        proof.get('htp_ext_r154_banks')!=HTP_EXT_R154_BANKS or
+        proof.get('htp_r154_groups')!=HTP_R154_GROUPS or
+        proof.get('htp_ext_r156_property')!=HTP_EXT_R156_PROPERTY or
+        proof.get('htp_r156_bank_count')!=HTP_R156_BANK_COUNT or
+        proof.get('htp_r156_bank_slots')!=HTP_R156_BANK_SLOTS or
+        proof.get('htp_r156_word_count')!=HTP_R156_WORD_COUNT or
+        proof.get('htp_r156_bank_counts')!=HTP_R156_BANK_COUNTS or
+        proof.get('htp_ext_r156_banks')!=HTP_EXT_R156_BANKS or
+        proof.get('htp_r156_groups')!=HTP_R156_GROUPS or
+        proof.get('htp_ext_r160_property')!=HTP_EXT_R160_PROPERTY or
+        proof.get('htp_r160_bank_count')!=HTP_R160_BANK_COUNT or
+        proof.get('htp_r160_bank_slots')!=HTP_R160_BANK_SLOTS or
+        proof.get('htp_r160_word_count')!=HTP_R160_WORD_COUNT or
+        proof.get('htp_r160_bank_counts')!=HTP_R160_BANK_COUNTS or
+        proof.get('htp_ext_r160_banks')!=HTP_EXT_R160_BANKS or
+        proof.get('htp_r160_groups')!=HTP_R160_GROUPS or
+        proof.get('htp_ext_r158_property')!=HTP_EXT_R158_PROPERTY or
+        proof.get('htp_r158_bank_count')!=HTP_R158_BANK_COUNT or
+        proof.get('htp_r158_bank_slots')!=HTP_R158_BANK_SLOTS or
+        proof.get('htp_r158_word_count')!=HTP_R158_WORD_COUNT or
+        proof.get('htp_r158_bank_counts')!=HTP_R158_BANK_COUNTS or
+        proof.get('htp_ext_r158_banks')!=HTP_EXT_R158_BANKS or
+        proof.get('htp_r158_groups')!=HTP_R158_GROUPS or
+        proof.get('htp_ext_r157_property')!=HTP_EXT_R157_PROPERTY or
+        proof.get('htp_r157_bank_count')!=HTP_R157_BANK_COUNT or
+        proof.get('htp_r157_bank_slots')!=HTP_R157_BANK_SLOTS or
+        proof.get('htp_r157_word_count')!=HTP_R157_WORD_COUNT or
+        proof.get('htp_r157_bank_counts')!=HTP_R157_BANK_COUNTS or
+        proof.get('htp_ext_r157_banks')!=HTP_EXT_R157_BANKS or
+        proof.get('htp_r157_groups')!=HTP_R157_GROUPS or
+        proof.get('htp_ext_r161_property')!=HTP_EXT_R161_PROPERTY or
+        proof.get('htp_r161_bank_count')!=HTP_R161_BANK_COUNT or
+        proof.get('htp_r161_bank_slots')!=HTP_R161_BANK_SLOTS or
+        proof.get('htp_r161_word_count')!=HTP_R161_WORD_COUNT or
+        proof.get('htp_r161_bank_counts')!=HTP_R161_BANK_COUNTS or
+        proof.get('htp_ext_r161_banks')!=HTP_EXT_R161_BANKS or
+        proof.get('htp_r161_groups')!=HTP_R161_GROUPS or
         proof.get('htp_r67_groups')!=HTP_R67_GROUPS or
         proof.get('htp_vph_pnl_sel_window_base')!=0xf54101b8 or proof.get('htp_vph_pnl_sel_window_bytes')!=0x10 or
         proof.get('htp_vph_pnl_period_window_base')!=0xf54109a0 or proof.get('htp_vph_pnl_period_window_bytes')!=0x10 or
@@ -1054,12 +2215,14 @@ def validate_receipt(proof,inherited):
         proof.get('htp_r104_groups')!=HTP_R104_GROUPS or
         proof.get('f493_config')!=F493_CONFIG or
         proof.get('f493_counter')!=F493_COUNTER or
+        proof.get('f493_bankctl')!=F493_BANKCTL or
         proof.get('f55a_word')!=F55A_WORD or proof.get('p2s_config')!=P2S_CONFIG or
         any(proof.get(k)!=word for k,word in JPEG_WORDS.items()) or
         proof.get('scu_clksel5')!=SCU_CLKSEL5 or proof.get('scu_state_a')!=SCU_STATE_A or proof.get('srst_misc_clr')!=SRST_MISC_CLR or proof.get('adc_clkctl')!=ADC_CLKCTL or proof.get('gpio1_func')!=GPIO1_FUNC or
         proof.get('htp_r68_physical_reset_known') is not False or
         proof.get('htp_r68_ready_or_ack') is not False or
         proof.get('p1_spi_component_profile')!='virtual-p1-pl022-component-v1' or
+        proof.get('aif_clock') != AIF_CLOCK or
         proof.get('p1_spi_component_default_off') is not True or proof.get('p1_spi_peer_verified') is not False or
         proof.get('p1_dma_max_bytes')!=24*1024*1024 or
         proof.get('ap_gpio_output_readback_profile')!='virtual-native-ap-gpio-output-readback-v1' or
@@ -1204,7 +2367,7 @@ def stage(tree):
     if config.count(config_anchor)!=1:raise ValueError('Unknown ARM_VIRT Kconfig anchor')
     planned={'hw/core/null-machine.c':board.encode(),'hw/arm/virt.c':virt.encode(),
         'hw/arm/Kconfig':config.replace(config_anchor,config_anchor+'    select DESIGNWARE_I2C\n    select PL330\n    select PL080\n    select PL011\n').encode(),
-        'hw/misc/meson.build':originals['hw/misc/meson.build']+b"system_ss.add(when: 'CONFIG_ARM_VIRT', if_true: files('a7c2-cp/scu.c', 'a7c2-cp/scu-qemu.c', 'a7c2-cp/scu-state-a-qemu.c', 'a7c2-cp/srst-misc-clr.c', 'a7c2-cp/srst-misc-clr-qemu.c', 'a7c2-cp/adc-clkctl.c', 'a7c2-cp/adc-clkctl-qemu.c', 'a7c2-cp/htp.c', 'a7c2-cp/htp-qemu.c', 'a7c2-cp/f493.c', 'a7c2-cp/f493-qemu.c', 'a7c2-cp/f493-counter-qemu.c', 'a7c2-cp/f55a-word-qemu.c', 'a7c2-cp/p2s-config-qemu.c', 'a7c2-cp/gpio1-func.c', 'a7c2-cp/gpio1-func-qemu.c', 'a7c2-cp/pl080-route-qemu.c', 'a7c2-cp/tpu.c', 'a7c2-cp/tpu-qemu.c', 'a7c2-cp/native-edma-qemu.c', 'a7c2-cp/native-peer-ram-qemu.c', 'a7c2-cp/registers.c', 'a7c2-cp/lli.c', 'a7c2-cp/sony_atu.c', 'a7c2-cp/atu_core.c', 'a7c2-cp/component-gic-groups-qemu.c', 'a7c2-cp/native-key-gpio-qemu.c'))\n"}
+        'hw/misc/meson.build':originals['hw/misc/meson.build']+b"system_ss.add(when: 'CONFIG_ARM_VIRT', if_true: files('a7c2-cp/scu.c', 'a7c2-cp/scu-qemu.c', 'a7c2-cp/scu-state-a-qemu.c', 'a7c2-cp/srst-misc-clr.c', 'a7c2-cp/srst-misc-clr-qemu.c', 'a7c2-cp/adc-clkctl.c', 'a7c2-cp/adc-clkctl-qemu.c', 'a7c2-cp/htp.c', 'a7c2-cp/htp-qemu.c', 'a7c2-cp/f493.c', 'a7c2-cp/f493-qemu.c', 'a7c2-cp/f493-bankctl-qemu.c', 'a7c2-cp/f493-counter-qemu.c', 'a7c2-cp/f55a-word-qemu.c', 'a7c2-cp/p2s-config-qemu.c', 'a7c2-cp/aif-clock-qemu.c', 'a7c2-cp/gpio1-func.c', 'a7c2-cp/gpio1-func-qemu.c', 'a7c2-cp/pl080-route-qemu.c', 'a7c2-cp/tpu.c', 'a7c2-cp/tpu-qemu.c', 'a7c2-cp/native-edma-qemu.c', 'a7c2-cp/native-peer-ram-qemu.c', 'a7c2-cp/registers.c', 'a7c2-cp/lli.c', 'a7c2-cp/sony_atu.c', 'a7c2-cp/atu_core.c', 'a7c2-cp/component-gic-groups-qemu.c', 'a7c2-cp/native-key-gpio-qemu.c'))\n"}
     sources={}
     for name in FILES:
         target='hw/gpio/notify-qemu.c' if name=='native-notify-qemu.c' else 'hw/misc/a7c2-cp/'+name
@@ -1223,7 +2386,7 @@ def stage(tree):
     for name,data in planned.items():
         path=target_path(tree,name);path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(data)
         if path.read_bytes()!=data:raise ValueError('Peripheral source readback differs')
-    proof=dict(schema=SCHEMA,profile=PROFILE,default_off=True,
+    proof=dict(schema=SCHEMA,profile=PROFILE,default_off=True,aif_clock=AIF_CLOCK,
         parent_stage_sha256=parent_digest,base_sha256=BASES,inherited_sources=inherited,sources=sources,runtime_sources=runtime_sources,
         outputs={name:sha(data) for name,data in planned.items()},upstream_sources=UPSTREAM,
         i2c_bases=[0xf1012000+i*0x1000 for i in range(5)],i2c_intids=list(range(429,434)),
@@ -1420,6 +2583,125 @@ def stage(tree):
         htp_bit_table_window_base=0xf5410828,htp_bit_table_window_bytes=0x10,
         htp_bit_table=[dict(g) for g in HTP_BIT_TABLE],
         htp_bit_table_physical_reset_known=False,htp_bit_table_ready_or_ack=False,
+        htp_mtg_jpeg_iec_syncsel=dict(HTP_MTG_JPEG_IEC_SYNCSEL),
+        htp_ext_r130_property=HTP_EXT_R130_PROPERTY,
+        htp_ext_r130_windows=[list(w) for w in HTP_EXT_R130_WINDOWS],
+        htp_r130_groups=[dict(g) for g in HTP_R130_GROUPS],
+        htp_ext_r131_property=HTP_EXT_R131_PROPERTY,
+        htp_ext_r131_windows=[list(w) for w in HTP_EXT_R131_WINDOWS],
+        htp_r131_groups=[dict(g) for g in HTP_R131_GROUPS],
+        htp_ext_r132_property=HTP_EXT_R132_PROPERTY,
+        htp_ext_r132_windows=[list(w) for w in HTP_EXT_R132_WINDOWS],
+        htp_r132_groups=[dict(g) for g in HTP_R132_GROUPS],
+        htp_ext_r133_property=HTP_EXT_R133_PROPERTY,
+        htp_ext_r133_windows=[list(w) for w in HTP_EXT_R133_WINDOWS],
+        htp_r133_groups=[dict(g) for g in HTP_R133_GROUPS],
+        htp_ext_r134_property=HTP_EXT_R134_PROPERTY,
+        htp_r134_bank_count=HTP_R134_BANK_COUNT,
+        htp_r134_bank_slots=HTP_R134_BANK_SLOTS,
+        htp_r134_word_count=HTP_R134_WORD_COUNT,
+        htp_r134_window_count=HTP_R134_WINDOW_COUNT,
+        htp_r134_bank_counts=list(HTP_R134_BANK_COUNTS),
+        htp_ext_r134_banks=[[[b,s] for b,s in bank] for bank in HTP_EXT_R134_BANKS],
+        htp_r134_groups=[dict(g) for g in HTP_R134_GROUPS],
+        htp_ext_r136_property=HTP_EXT_R136_PROPERTY,
+        htp_r136_bank_count=HTP_R136_BANK_COUNT,
+        htp_r136_bank_slots=HTP_R136_BANK_SLOTS,
+        htp_r136_word_count=HTP_R136_WORD_COUNT,
+        htp_r136_bank_counts=list(HTP_R136_BANK_COUNTS),
+        htp_ext_r136_banks=[[[b,s] for b,s in bank] for bank in HTP_EXT_R136_BANKS],
+        htp_r136_groups=[dict(g) for g in HTP_R136_GROUPS],
+        htp_ext_r138_property=HTP_EXT_R138_PROPERTY,
+        htp_r138_bank_count=HTP_R138_BANK_COUNT,
+        htp_r138_bank_slots=HTP_R138_BANK_SLOTS,
+        htp_r138_word_count=HTP_R138_WORD_COUNT,
+        htp_r138_bank_counts=list(HTP_R138_BANK_COUNTS),
+        htp_ext_r138_banks=[[[b,s] for b,s in bank] for bank in HTP_EXT_R138_BANKS],
+        htp_r138_groups=[dict(g) for g in HTP_R138_GROUPS],
+        htp_ext_r142_property=HTP_EXT_R142_PROPERTY,
+        htp_r142_bank_count=HTP_R142_BANK_COUNT,
+        htp_r142_bank_slots=HTP_R142_BANK_SLOTS,
+        htp_r142_word_count=HTP_R142_WORD_COUNT,
+        htp_r142_bank_counts=list(HTP_R142_BANK_COUNTS),
+        htp_ext_r142_banks=[[[b,s] for b,s in bank] for bank in HTP_EXT_R142_BANKS],
+        htp_r142_groups=[dict(g) for g in HTP_R142_GROUPS],
+        htp_ext_r144_property=HTP_EXT_R144_PROPERTY,
+        htp_r144_bank_count=HTP_R144_BANK_COUNT,
+        htp_r144_bank_slots=HTP_R144_BANK_SLOTS,
+        htp_r144_word_count=HTP_R144_WORD_COUNT,
+        htp_r144_bank_counts=list(HTP_R144_BANK_COUNTS),
+        htp_ext_r144_banks=[[[b,s] for b,s in bank] for bank in HTP_EXT_R144_BANKS],
+        htp_r144_groups=[dict(g) for g in HTP_R144_GROUPS],
+        htp_ext_r145_property=HTP_EXT_R145_PROPERTY,
+        htp_r145_bank_count=HTP_R145_BANK_COUNT,
+        htp_r145_bank_slots=HTP_R145_BANK_SLOTS,
+        htp_r145_word_count=HTP_R145_WORD_COUNT,
+        htp_r145_bank_counts=list(HTP_R145_BANK_COUNTS),
+        htp_ext_r145_banks=[[[b,s] for b,s in bank] for bank in HTP_EXT_R145_BANKS],
+        htp_r145_groups=[dict(g) for g in HTP_R145_GROUPS],
+        htp_ext_r149_property=HTP_EXT_R149_PROPERTY,
+        htp_r149_bank_count=HTP_R149_BANK_COUNT,
+        htp_r149_bank_slots=HTP_R149_BANK_SLOTS,
+        htp_r149_word_count=HTP_R149_WORD_COUNT,
+        htp_r149_bank_counts=list(HTP_R149_BANK_COUNTS),
+        htp_ext_r149_banks=[[[b,s] for b,s in bank] for bank in HTP_EXT_R149_BANKS],
+        htp_r149_groups=[dict(g) for g in HTP_R149_GROUPS],
+        htp_ext_r151_property=HTP_EXT_R151_PROPERTY,
+        htp_r151_bank_count=HTP_R151_BANK_COUNT,
+        htp_r151_bank_slots=HTP_R151_BANK_SLOTS,
+        htp_r151_word_count=HTP_R151_WORD_COUNT,
+        htp_r151_bank_counts=list(HTP_R151_BANK_COUNTS),
+        htp_ext_r151_banks=[[[b,s] for b,s in bank] for bank in HTP_EXT_R151_BANKS],
+        htp_r151_groups=[dict(g) for g in HTP_R151_GROUPS],
+        htp_ext_r152_property=HTP_EXT_R152_PROPERTY,
+        htp_r152_bank_count=HTP_R152_BANK_COUNT,
+        htp_r152_bank_slots=HTP_R152_BANK_SLOTS,
+        htp_r152_word_count=HTP_R152_WORD_COUNT,
+        htp_r152_bank_counts=list(HTP_R152_BANK_COUNTS),
+        htp_ext_r152_banks=[[[b,s] for b,s in bank] for bank in HTP_EXT_R152_BANKS],
+        htp_r152_groups=[dict(g) for g in HTP_R152_GROUPS],
+        htp_ext_r154_property=HTP_EXT_R154_PROPERTY,
+        htp_r154_bank_count=HTP_R154_BANK_COUNT,
+        htp_r154_bank_slots=HTP_R154_BANK_SLOTS,
+        htp_r154_word_count=HTP_R154_WORD_COUNT,
+        htp_r154_bank_counts=list(HTP_R154_BANK_COUNTS),
+        htp_ext_r154_banks=[[[b,s] for b,s in bank] for bank in HTP_EXT_R154_BANKS],
+        htp_r154_groups=[dict(g) for g in HTP_R154_GROUPS],
+        htp_ext_r156_property=HTP_EXT_R156_PROPERTY,
+        htp_r156_bank_count=HTP_R156_BANK_COUNT,
+        htp_r156_bank_slots=HTP_R156_BANK_SLOTS,
+        htp_r156_word_count=HTP_R156_WORD_COUNT,
+        htp_r156_bank_counts=list(HTP_R156_BANK_COUNTS),
+        htp_ext_r156_banks=[[[b,s] for b,s in bank] for bank in HTP_EXT_R156_BANKS],
+        htp_r156_groups=[dict(g) for g in HTP_R156_GROUPS],
+        htp_ext_r160_property=HTP_EXT_R160_PROPERTY,
+        htp_r160_bank_count=HTP_R160_BANK_COUNT,
+        htp_r160_bank_slots=HTP_R160_BANK_SLOTS,
+        htp_r160_word_count=HTP_R160_WORD_COUNT,
+        htp_r160_bank_counts=list(HTP_R160_BANK_COUNTS),
+        htp_ext_r160_banks=[[[b,s] for b,s in bank] for bank in HTP_EXT_R160_BANKS],
+        htp_r160_groups=[dict(g) for g in HTP_R160_GROUPS],
+        htp_ext_r158_property=HTP_EXT_R158_PROPERTY,
+        htp_r158_bank_count=HTP_R158_BANK_COUNT,
+        htp_r158_bank_slots=HTP_R158_BANK_SLOTS,
+        htp_r158_word_count=HTP_R158_WORD_COUNT,
+        htp_r158_bank_counts=list(HTP_R158_BANK_COUNTS),
+        htp_ext_r158_banks=[[[b,s] for b,s in bank] for bank in HTP_EXT_R158_BANKS],
+        htp_r158_groups=[dict(g) for g in HTP_R158_GROUPS],
+        htp_ext_r157_property=HTP_EXT_R157_PROPERTY,
+        htp_r157_bank_count=HTP_R157_BANK_COUNT,
+        htp_r157_bank_slots=HTP_R157_BANK_SLOTS,
+        htp_r157_word_count=HTP_R157_WORD_COUNT,
+        htp_r157_bank_counts=list(HTP_R157_BANK_COUNTS),
+        htp_ext_r157_banks=[[[b,s] for b,s in bank] for bank in HTP_EXT_R157_BANKS],
+        htp_r157_groups=[dict(g) for g in HTP_R157_GROUPS],
+        htp_ext_r161_property=HTP_EXT_R161_PROPERTY,
+        htp_r161_bank_count=HTP_R161_BANK_COUNT,
+        htp_r161_bank_slots=HTP_R161_BANK_SLOTS,
+        htp_r161_word_count=HTP_R161_WORD_COUNT,
+        htp_r161_bank_counts=list(HTP_R161_BANK_COUNTS),
+        htp_ext_r161_banks=[[[b,s] for b,s in bank] for bank in HTP_EXT_R161_BANKS],
+        htp_r161_groups=[dict(g) for g in HTP_R161_GROUPS],
         htp_r67_groups=[dict(g) for g in HTP_R67_GROUPS],
         htp_vph_pnl_sel_window_base=0xf54101b8,htp_vph_pnl_sel_window_bytes=0x10,
         htp_vph_pnl_period_window_base=0xf54109a0,htp_vph_pnl_period_window_bytes=0x10,
@@ -1441,6 +2723,7 @@ def stage(tree):
         htp_r104_groups=[dict(g) for g in HTP_R104_GROUPS],
         f493_config=dict(F493_CONFIG),
         f493_counter=dict(F493_COUNTER),
+        f493_bankctl=dict(F493_BANKCTL),
         f55a_word=dict(F55A_WORD),p2s_config=dict(P2S_CONFIG),
         **JPEG_WORDS,
         scu_clksel5=dict(SCU_CLKSEL5),

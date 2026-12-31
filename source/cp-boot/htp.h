@@ -296,8 +296,309 @@
 #define CP_HTP_MTG_ZPD_HSMODE_MASK 0x003f003fu
 #define CP_HTP_MTG_ZPD_HSPERIOD_MASK 0x03ffffffu
 
+/* r128: JPEG_IEC_MTG syncsel words. Original 0x5378bc setter base 0xf5410aa8
+ * offsets 0x118..0x128 (indices 0x41..0x45 of the ddls_jpeg_set_syncsel loop)
+ * RMW low 6 bits=7 and bits16..17=1, then read back and dsb. Five aligned
+ * 4-byte words; configuration storage only, no ready/ack/irq/reset claim. */
+#define CP_HTP_MTG_JPEG_IEC_SYNCSEL_OFFSET 0x10600u
+#define CP_HTP_MTG_JPEG_IEC_SYNCSEL_WINDOW_BASE (CP_HTP_WINDOW_BASE + CP_HTP_MTG_JPEG_IEC_SYNCSEL_OFFSET)
+#define CP_HTP_MTG_JPEG_IEC_SYNCSEL_WINDOW_SIZE 0x14u
+#define CP_HTP_MTG_JPEG_IEC_SYNCSEL_WORDS 5u
+#define CP_HTP_MTG_JPEG_IEC_SYNCSEL_MASK 0x0003003fu
+/* r130: selector-19 opaque words at 0xf54008d0 (core offset 0x310) and 0xf54000d0
+ * (below CP_HTP_WINDOW_BASE, absolute-address dispatch). The original 0x52cc9c TBH
+ * case r0=0x13 (19) at 0x52d000 writes 1 then 4 to 0xf54008d0 and 1 then 4 to
+ * 0xf54000d0 via 0xb71662/0xb7162e (store, readback to shadow 0x1a764f4, dsb).
+ * Plain full-width storage only: no mask/RMW/set_bit, fixed readback, auto-clear,
+ * ready/ack, IRQ, clock or reset side effect. Model reset 0 is not the physical reset.
+ * A second a7c2-cp-htp-ext instance (`r130-words`) carries these two exact 4-byte
+ * windows because the main device uses 32/32 and the first companion uses 31/32
+ * QDEV_MAX_MMIO regions. */
+#define CP_HTP_WORD_08D0_OFFSET 0x310u
+#define CP_HTP_WORD_08D0_ADDRESS (CP_HTP_WINDOW_BASE + CP_HTP_WORD_08D0_OFFSET) /* 0xf54008d0 */
+#define CP_HTP_WORD_08D0_WINDOW_SIZE 0x4u
+#define CP_HTP_WORD_00D0_ADDRESS 0xf54000d0u
+#define CP_HTP_WORD_00D0_WINDOW_SIZE 0x4u
+/* r131: selector-93 opaque words at 0xf5400810 (core offset 0x250) and 0xf5400010
+ * (below CP_HTP_WINDOW_BASE, absolute-address dispatch). The original 0x52cc9c TBH
+ * case r0=0x5d (93) at 0x52d9da writes 1 then 0x10 to 0xf5400810 and
+ * 1, 0x10, 0x100, 0x400 to 0xf5400010 via 0xb71662/0xb7162e (store, readback to
+ * shadow 0x1a764f4, dsb). Plain full-width storage only: no mask/RMW/set_bit, fixed
+ * readback, auto-clear, ready/ack, IRQ, clock or reset side effect. Model reset 0 is
+ * not the physical reset. A third a7c2-cp-htp-ext instance (`r131-words`) carries
+ * these two exact 4-byte windows because the main device uses 32/32, the first
+ * companion uses 31/32 and the r130 companion stays at its validated two words. */
+#define CP_HTP_WORD_0810_OFFSET 0x250u
+#define CP_HTP_WORD_0810_ADDRESS (CP_HTP_WINDOW_BASE + CP_HTP_WORD_0810_OFFSET) /* 0xf5400810 */
+#define CP_HTP_WORD_0810_WINDOW_SIZE 0x4u
+#define CP_HTP_WORD_0010_ADDRESS 0xf5400010u
+#define CP_HTP_WORD_0010_WINDOW_SIZE 0x4u
+/* r132: selector-21 opaque words at 0xf5400840 (core offset 0x280) and 0xf5400040
+ * (below CP_HTP_WINDOW_BASE, absolute-address dispatch). The original 0x52cc9c TBH
+ * case r0=0x15 (21) at 0x52d022 writes 1, 4, 0x10 to 0xf5400840 and 1, 4, 0x10 to
+ * 0xf5400040 via 0xb71662/0xb7162e (store, readback to shadow 0x1a764f4, dsb).
+ * Plain full-width storage only: no mask/RMW/set_bit, fixed readback, auto-clear,
+ * ready/ack, IRQ, clock or reset side effect. Model reset 0 is not the physical reset.
+ * A fourth a7c2-cp-htp-ext instance (`r132-words`) carries these two exact 4-byte
+ * windows because the main device uses 32/32, the first companion uses 31/32, and
+ * the r130/r131 companions stay at their validated two words each. */
+#define CP_HTP_WORD_0840_OFFSET 0x280u
+#define CP_HTP_WORD_0840_ADDRESS (CP_HTP_WINDOW_BASE + CP_HTP_WORD_0840_OFFSET) /* 0xf5400840 */
+#define CP_HTP_WORD_0840_WINDOW_SIZE 0x4u
+#define CP_HTP_WORD_0040_ADDRESS 0xf5400040u
+#define CP_HTP_WORD_0040_WINDOW_SIZE 0x4u
+/* r133: selector-22 opaque words at 0xf5400850 (core offset 0x290) and 0xf5400050
+ * (below CP_HTP_WINDOW_BASE, absolute-address dispatch). The original 0x52cc9c TBH
+ * case r0=0x16 (22) at 0x52d056 writes 1, 4, 0x10 to 0xf5400850 and 1, 4, 0x10 to
+ * 0xf5400050 via 0xb71662/0xb7162e (store, readback to shadow 0x1a764f4, dsb).
+ * Plain full-width storage only: no mask/RMW/set_bit, fixed readback, auto-clear,
+ * ready/ack, IRQ, clock or reset side effect. Model reset 0 is not the physical reset.
+ * A fifth a7c2-cp-htp-ext instance (`r133-words`) carries these two exact 4-byte
+ * windows because the main device uses 32/32, the first companion uses 31/32, and
+ * the r130/r131/r132 companions stay at their validated two words each. */
+#define CP_HTP_WORD_0850_OFFSET 0x290u
+#define CP_HTP_WORD_0850_ADDRESS (CP_HTP_WINDOW_BASE + CP_HTP_WORD_0850_OFFSET) /* 0xf5400850 */
+#define CP_HTP_WORD_0850_WINDOW_SIZE 0x4u
+#define CP_HTP_WORD_0050_ADDRESS 0xf5400050u
+#define CP_HTP_WORD_0050_WINDOW_SIZE 0x4u
+/* r134/r135: every remaining word of the 0x52cc9c TBH configuration table. The CP walks all 152
+ * selector cases; each non-empty case writes one word through 0xb71662 (core-offset dispatch)
+ * and one through 0xb7162e (absolute-address dispatch); both helpers compute 0xf5400000 + r0
+ * (store, readback to shadow 0x1a764f4, dsb). Words already accepted by the core before r134 are
+ * excluded. The remaining words are plain full-width opaque storage (no mask/RMW/set_bit, fixed
+ * readback, auto-clear, ready/ack, IRQ, clock or reset effect; model reset 0 is not the physical
+ * reset). The sorted key table is shared by the core and the companion banks. Two words already lie
+ * inside existing MMIO windows (0xf54005c0 in the main window, 0xf5400dc0 in the DD4 window) and
+ * only need core acceptance; the others are carried by a7c2-cp-htp-ext instances (`r134-bank`).
+ * r135 moves this table to the tail-jump-corrected v2 scan: 190 words (was 187), adding absolute
+ * 0xf5400120/0xf5400130 and core key 0x30 (0xf54005f0, r0 0x5f0) and correcting 79 value lists;
+ * the r134-bank property now has 7 banks (31x6 + 2 exact windows). */
+#define CP_HTP_R134_WORD_COUNT 190u
+#define CP_HTP_R134_WINDOW_COUNT 188u
+#define CP_HTP_R134_BANK_SLOTS 31u
+#define CP_HTP_R134_BANK_COUNT 7u
+/* r136: the second TBH dispatcher at 0x42f8bc (72 entries) reads a descriptor pair and applies
+ * two BFI inserts (bits 0..5 and 16..17) to a register in the 0xf5410aa8-based region, then dsb.
+ * The CP performs the read-modify-write itself, so the model only needs plain full-width opaque
+ * storage with fixed readback (no mask/RMW/set_bit, no auto-clear, ready/ack, IRQ, clock or reset
+ * effect; model reset 0 is not the physical reset). 70 words 0xf5410aa8..0xf5410bbc are mapped;
+ * the last two case targets 0xf5410bd8/0xf5410bdc already lie inside the r128 JPEG_IEC window.
+ * Keys are absolute addresses, shared by the core and three r136-bank companion instances
+ * (31/31/8 exact windows). */
+#define CP_HTP_R136_WORD_COUNT 70u
+#define CP_HTP_R136_BANK_SLOTS 31u
+#define CP_HTP_R136_BANK_COUNT 3u
+#define CP_HTP_R136_BASE_ADDRESS 0xf5410aa8u
+struct cp_htp_r136_word {
+    uint32_t key;
+};
+extern const struct cp_htp_r136_word cp_htp_r136_words[CP_HTP_R136_WORD_COUNT];
+int cp_htp_r136_index(uint32_t key); /* -1 when the key is not an r136 word */
+/* r138: the 0x1113fb8 descriptor helper family accesses four words at the first base
+ * 0xf3411000 (+0/+8/+0x10/+0x18). Entry 6 supplies this base and byte 9 = 5 selects the
+ * nibble used by the r137 faulting helper. The CP performs all nibble RMW itself, so the
+ * model is plain full-width storage with fixed readback and no hardware side effects.
+ * The second base 0xf3411480 is not mapped until a real access proves that boundary. */
+#define CP_HTP_R138_WORD_COUNT 4u
+#define CP_HTP_R138_BANK_SLOTS 4u
+#define CP_HTP_R138_BANK_COUNT 1u
+#define CP_HTP_R138_BASE_ADDRESS 0xf3411000u
+struct cp_htp_r138_word {
+    uint32_t key;
+};
+extern const struct cp_htp_r138_word cp_htp_r138_words[CP_HTP_R138_WORD_COUNT];
+int cp_htp_r138_index(uint32_t key); /* -1 when the key is not an r138 word */
+
+/* r142: the 0x1113fb8 descriptor helper family accesses four words at the first base
+ * 0xf3511000 (+0/+8/+0x10/+0x18). Entry 7 supplies this base and byte 9 = 5 selects the
+ * nibble used by the r141 faulting helper. The CP performs all nibble RMW itself, so the
+ * model is plain full-width storage with fixed readback and no hardware side effects.
+ * The second base 0xf3511480 is not mapped until a real access proves that boundary. */
+#define CP_HTP_R142_WORD_COUNT 4u
+#define CP_HTP_R142_BANK_SLOTS 4u
+#define CP_HTP_R142_BANK_COUNT 1u
+#define CP_HTP_R142_BASE_ADDRESS 0xf3511000u
+struct cp_htp_r142_word {
+    uint32_t key;
+};
+extern const struct cp_htp_r142_word cp_htp_r142_words[CP_HTP_R142_WORD_COUNT];
+int cp_htp_r142_index(uint32_t key); /* -1 when the key is not an r142 word */
+
+/* r144: the 0x1113fb8 descriptor helper family accesses four words at the first base
+ * 0xf3c11000 (+0/+8/+0x10/+0x18). Entry 47 supplies this base and byte 9 = 5 selects the
+ * nibble used by the r143 faulting helper. The CP performs all nibble RMW itself, so the
+ * model is plain full-width storage with fixed readback and no hardware side effects.
+ * The second base 0xf3c11480 is not mapped until a real access proves that boundary. */
+#define CP_HTP_R144_WORD_COUNT 4u
+#define CP_HTP_R144_BANK_SLOTS 4u
+#define CP_HTP_R144_BANK_COUNT 1u
+#define CP_HTP_R144_BASE_ADDRESS 0xf3c11000u
+struct cp_htp_r144_word {
+    uint32_t key;
+};
+extern const struct cp_htp_r144_word cp_htp_r144_words[CP_HTP_R144_WORD_COUNT];
+int cp_htp_r144_index(uint32_t key); /* -1 when the key is not an r144 word */
+
+/* r145: the 0x1113fb8 descriptor helper family accesses four words at the first base
+ * 0xf3822000 (+0/+8/+0x10/+0x18). Entry 8 supplies this base and byte 9 = 4 selects the
+ * nibble used by the r144 faulting helper. The CP performs all nibble RMW itself, so the
+ * model is plain full-width storage with fixed readback and no hardware side effects.
+ * The second base 0xf3822400 is not mapped until a real access proves that boundary. */
+#define CP_HTP_R145_WORD_COUNT 4u
+#define CP_HTP_R145_BANK_SLOTS 4u
+#define CP_HTP_R145_BANK_COUNT 1u
+#define CP_HTP_R145_BASE_ADDRESS 0xf3822000u
+struct cp_htp_r145_word {
+    uint32_t key;
+};
+extern const struct cp_htp_r145_word cp_htp_r145_words[CP_HTP_R145_WORD_COUNT];
+int cp_htp_r145_index(uint32_t key); /* -1 when the key is not an r145 word */
+
+/* r149: the 0x1113fb8 descriptor helper family accesses four words at the first base
+ * 0xf3922000 (+0/+8/+0x10/+0x18). Entry 1 supplies this base and byte 9 = 0 selects the
+ * nibble used by the r148 faulting helper. The CP performs all nibble RMW itself, so the
+ * model is plain full-width storage with fixed readback and no hardware side effects.
+ * Second bases 0xf3922200/2280/2300/2380/2400 remain unmapped. */
+#define CP_HTP_R149_WORD_COUNT 4u
+#define CP_HTP_R149_BANK_SLOTS 4u
+#define CP_HTP_R149_BANK_COUNT 1u
+#define CP_HTP_R149_BASE_ADDRESS 0xf3922000u
+struct cp_htp_r149_word {
+    uint32_t key;
+};
+extern const struct cp_htp_r149_word cp_htp_r149_words[CP_HTP_R149_WORD_COUNT];
+int cp_htp_r149_index(uint32_t key); /* -1 when the key is not an r149 word */
+
+/* r151: the 0x1113fb8 descriptor helper family accesses four words at the first base
+ * 0xf3c22000 (+0/+8/+0x10/+0x18). Entry 41 supplies this base and byte 9 = 0 selects the
+ * nibble used by the r150 faulting helper. The CP performs all nibble RMW itself, so the
+ * model is plain full-width storage with fixed readback and no hardware side effects.
+ * Second bases 0xf3c22200 and 0xf3c22400 remain unmapped. */
+#define CP_HTP_R151_WORD_COUNT 4u
+#define CP_HTP_R151_BANK_SLOTS 4u
+#define CP_HTP_R151_BANK_COUNT 1u
+#define CP_HTP_R151_BASE_ADDRESS 0xf3c22000u
+struct cp_htp_r151_word {
+    uint32_t key;
+};
+extern const struct cp_htp_r151_word cp_htp_r151_words[CP_HTP_R151_WORD_COUNT];
+int cp_htp_r151_index(uint32_t key); /* -1 when the key is not an r151 word */
+
+/* r152: the 0x1113fb8 descriptor helper family accesses four words at the first base
+ * 0xf3832000 (+0/+8/+0x10/+0x18). Entry 4 supplies this base and byte 9 = 0 selects the
+ * nibble used by the r151 faulting helper. The CP performs all nibble RMW itself, so the
+ * model is plain full-width storage with fixed readback and no hardware side effects.
+ * Second bases 0xf3832200/2280/2300/2380/2480 remain unmapped. */
+#define CP_HTP_R152_WORD_COUNT 4u
+#define CP_HTP_R152_BANK_SLOTS 4u
+#define CP_HTP_R152_BANK_COUNT 1u
+#define CP_HTP_R152_BASE_ADDRESS 0xf3832000u
+struct cp_htp_r152_word {
+    uint32_t key;
+};
+extern const struct cp_htp_r152_word cp_htp_r152_words[CP_HTP_R152_WORD_COUNT];
+int cp_htp_r152_index(uint32_t key); /* -1 when the key is not an r152 word */
+
+/* r154: the 0x1113fb8 descriptor helper family accesses four words at the first base
+ * 0xf3932000 (+0/+8/+0x10/+0x18). Entry 5 supplies this base and byte 9 = 0 selects the
+ * nibble used by the r151 faulting helper. The CP performs all nibble RMW itself, so the
+ * model is plain full-width storage with fixed readback and no hardware side effects.
+ * Second bases 0xf3932200/2280/2300/2380/2480 remain unmapped. */
+#define CP_HTP_R154_WORD_COUNT 4u
+#define CP_HTP_R154_BANK_SLOTS 4u
+#define CP_HTP_R154_BANK_COUNT 1u
+#define CP_HTP_R154_BASE_ADDRESS 0xf3932000u
+struct cp_htp_r154_word {
+    uint32_t key;
+};
+extern const struct cp_htp_r154_word cp_htp_r154_words[CP_HTP_R154_WORD_COUNT];
+int cp_htp_r154_index(uint32_t key); /* -1 when the key is not an r154 word */
+
+/* r156: the 0x1113fb8 descriptor helper family accesses four words at the first base
+ * 0xf3c32000 (+0/+8/+0x10/+0x18). Entry 42 supplies this base and byte 9 = 0 selects the
+ * nibble used by the r155 faulting helper. The CP performs all nibble RMW itself, so the
+ * model is plain full-width storage with fixed readback and no hardware side effects.
+ * Second bases 0xf3c32200/2280/2300/2380/2480 remain unmapped. */
+#define CP_HTP_R156_WORD_COUNT 4u
+#define CP_HTP_R156_BANK_SLOTS 4u
+#define CP_HTP_R156_BANK_COUNT 1u
+#define CP_HTP_R156_BASE_ADDRESS 0xf3c32000u
+struct cp_htp_r156_word {
+    uint32_t key;
+};
+extern const struct cp_htp_r156_word cp_htp_r156_words[CP_HTP_R156_WORD_COUNT];
+int cp_htp_r156_index(uint32_t key); /* -1 when the key is not an r156 word */
+
+/* r160: the 0x1113fb8 descriptor helper family accesses four words at the first base
+ * 0xf3582000 (+0/+8/+0x10/+0x18). Entry 168 supplies this base and byte 9 = 0 selects the
+ * nibble used by the r159 faulting helper. The CP performs all nibble RMW itself, so the
+ * model is plain full-width storage with fixed readback and no hardware side effects.
+ * Second bases 0xf3582200/0280/0300/0380/0400 remain unmapped. */
+#define CP_HTP_R160_WORD_COUNT 4u
+#define CP_HTP_R160_BANK_SLOTS 4u
+#define CP_HTP_R160_BANK_COUNT 1u
+#define CP_HTP_R160_BASE_ADDRESS 0xf3582000u
+struct cp_htp_r160_word {
+    uint32_t key;
+};
+extern const struct cp_htp_r160_word cp_htp_r160_words[CP_HTP_R160_WORD_COUNT];
+int cp_htp_r160_index(uint32_t key); /* -1 when the key is not an r160 word */
+
+/* r158: the 0x1113fb8 descriptor helper family accesses four words at the first base
+ * 0xf3580000 (+0/+8/+0x10/+0x18). Entry 164 supplies this base and byte 9 = 0 selects the
+ * nibble used by the r157 faulting helper. The CP performs all nibble RMW itself, so the
+ * model is plain full-width storage with fixed readback and no hardware side effects.
+ * Second bases 0xf3580200/0280/0300/0380 remain unmapped. */
+#define CP_HTP_R158_WORD_COUNT 4u
+#define CP_HTP_R158_BANK_SLOTS 4u
+#define CP_HTP_R158_BANK_COUNT 1u
+#define CP_HTP_R158_BASE_ADDRESS 0xf3580000u
+struct cp_htp_r158_word {
+    uint32_t key;
+};
+extern const struct cp_htp_r158_word cp_htp_r158_words[CP_HTP_R158_WORD_COUNT];
+int cp_htp_r158_index(uint32_t key); /* -1 when the key is not an r158 word */
+
+/* r157: the 0x781c78 direct family uses three packed words at 0xf5408040/44/48.
+ * The observed first write is 7; the next two are static candidates with the same value.
+ * CP performs all LSB pack/unpack, so the model is plain full-width read/write storage.
+ * Neighbours including 0xf540803c/804c/8050 remain unmapped. */
+#define CP_HTP_R157_WORD_COUNT 3u
+#define CP_HTP_R157_BANK_SLOTS 3u
+#define CP_HTP_R157_BANK_COUNT 1u
+#define CP_HTP_R157_BASE_ADDRESS 0xf5408040u
+struct cp_htp_r157_word {
+    uint32_t key;
+};
+extern const struct cp_htp_r157_word cp_htp_r157_words[CP_HTP_R157_WORD_COUNT];
+int cp_htp_r157_index(uint32_t key); /* -1 when the key is not an r157 word */
+
+/* r161: the 0x786ac8 Thumb RMW family first updates 0xf3480010 then 0xf3480000.
+ * The decoded/static operation is read/OR 1/write; only the first read at +0x10 has original evidence.
+ * The model is plain full-width read/write storage.
+ * The second word is a static successor until original consumption is observed.
+ * Neighbours and all sub-word/unaligned accesses remain unmapped. */
+#define CP_HTP_R161_WORD_COUNT 2u
+#define CP_HTP_R161_BANK_SLOTS 2u
+#define CP_HTP_R161_BANK_COUNT 1u
+#define CP_HTP_R161_BASE_ADDRESS 0xf3480000u
+struct cp_htp_r161_word {
+    uint32_t key;
+};
+extern const struct cp_htp_r161_word cp_htp_r161_words[CP_HTP_R161_WORD_COUNT];
+int cp_htp_r161_index(uint32_t key); /* -1 when the key is not an r161 word */
+
+struct cp_htp_r134_word {
+    uint32_t key;
+};
+extern const struct cp_htp_r134_word cp_htp_r134_words[CP_HTP_R134_WORD_COUNT];
+/* Indices into cp_htp_r134_words of the words that need their own companion window, in table order. */
+extern const uint8_t cp_htp_r134_windowed[CP_HTP_R134_WINDOW_COUNT];
+int cp_htp_r134_index(uint32_t key); /* -1 when the key is not an r134 word */
+
 /* r65: the unnamed 0x5384a0 bit-table words. Only the bits used by the observed
- * init sequence are accepted; these are configuration RMW words, not ready/status. */
+ * init sequence are accepted; these are configuration RMW words, not ready/status.
+ * r128: 0x830 additionally accepts bits 24..28 set by the five syncsel entries. */
 #define CP_HTP_BIT_TABLE_WINDOW_BASE (CP_HTP_WINDOW_BASE + 0x10268u)
 #define CP_HTP_BIT_TABLE_WINDOW_SIZE 0x10u
 #define CP_HTP_BIT_TABLE_828_OFFSET 0x10268u
@@ -306,7 +607,7 @@
 #define CP_HTP_BIT_TABLE_834_OFFSET 0x10274u
 #define CP_HTP_BIT_TABLE_828_MASK 0x000000ffu
 #define CP_HTP_BIT_TABLE_82C_MASK 0x00000003u
-#define CP_HTP_BIT_TABLE_830_MASK 0x0000001fu
+#define CP_HTP_BIT_TABLE_830_MASK 0x1f00001fu
 #define CP_HTP_BIT_TABLE_834_MASK 0x00000001u
 
 /* r67: VPH_PNL, DMYVBB1 and FCS. All are plain configuration words; no case-3
@@ -545,6 +846,8 @@ struct cp_htp {
     uint32_t mtg_group[CP_HTP_MTG_GROUPS][6];
     /* [0] = MTG_LNZCV, [1] = ZPD; the same six word slots where present. */
     uint32_t mtg_special[CP_HTP_MTG_SPECIAL_GROUPS][6];
+    /* r128: five JPEG_IEC_MTG syncsel words at 0xf5410bc0..0xf5410bd0. */
+    uint32_t mtg_jpeg_iec_syncsel[CP_HTP_MTG_JPEG_IEC_SYNCSEL_WORDS];
     uint32_t bit_table[4]; /* 0x828, 0x82c, 0x830, 0x834 */
     /* [0..15] = VPH_PNL(4), DMYVBB1(6), FCS(5 incl. 0x5000) and the zero-only 0x818 word.
      * [16..25] = r68 VPH_LINE(4) and DMYVBB2(6). */
@@ -569,6 +872,48 @@ struct cp_htp {
     /* r107: selector-1 opaque storage at 0xf5400600/0xf5400e00; names and effects are UNKNOWN. */
     uint32_t word_0600;
     uint32_t word_0e00;
+    /* r130: selector-19 opaque storage at 0xf54008d0/0xf54000d0; names and effects are UNKNOWN. */
+    uint32_t word_08d0;
+    uint32_t word_00d0;
+    /* r131: selector-93 opaque storage at 0xf5400810/0xf5400010; names and effects are UNKNOWN. */
+    uint32_t word_0810;
+    uint32_t word_0010;
+    /* r132: selector-21 opaque storage at 0xf5400840/0xf5400040; names and effects are UNKNOWN. */
+    uint32_t word_0840;
+    uint32_t word_0040;
+    /* r133: selector-22 opaque storage at 0xf5400850/0xf5400050; names and effects are UNKNOWN. */
+    uint32_t word_0850;
+    uint32_t word_0050;
+    /* r134: remaining TBH table words, indexed by cp_htp_r134_words (sorted by key). */
+    uint32_t r134[CP_HTP_R134_WORD_COUNT];
+    /* r136: second TBH table BFI target words, indexed by cp_htp_r136_words (sorted absolute address). */
+    uint32_t r136[CP_HTP_R136_WORD_COUNT];
+    /* r138: four first-base descriptor helper words, indexed by cp_htp_r138_words. */
+    uint32_t r138[CP_HTP_R138_WORD_COUNT];
+    /* r142: four first-base descriptor helper words, indexed by cp_htp_r142_words. */
+    uint32_t r142[CP_HTP_R142_WORD_COUNT];
+    /* r144: four first-base descriptor helper words, indexed by cp_htp_r144_words. */
+    uint32_t r144[CP_HTP_R144_WORD_COUNT];
+    /* r145: four first-base descriptor helper words, indexed by cp_htp_r145_words. */
+    uint32_t r145[CP_HTP_R145_WORD_COUNT];
+    /* r149: four first-base descriptor helper words, indexed by cp_htp_r149_words. */
+    uint32_t r149[CP_HTP_R149_WORD_COUNT];
+    /* r151: four first-base descriptor helper words, indexed by cp_htp_r151_words. */
+    uint32_t r151[CP_HTP_R151_WORD_COUNT];
+    /* r152: four first-base descriptor helper words, indexed by cp_htp_r152_words. */
+    uint32_t r152[CP_HTP_R152_WORD_COUNT];
+    /* r154: four first-base descriptor helper words, indexed by cp_htp_r154_words. */
+    uint32_t r154[CP_HTP_R154_WORD_COUNT];
+    /* r156: four first-base descriptor helper words, indexed by cp_htp_r156_words. */
+    uint32_t r156[CP_HTP_R156_WORD_COUNT];
+    /* r160: four first-base descriptor helper words, indexed by cp_htp_r160_words. */
+    uint32_t r160[CP_HTP_R160_WORD_COUNT];
+    /* r158: four first-base descriptor helper words, indexed by cp_htp_r158_words. */
+    uint32_t r158[CP_HTP_R158_WORD_COUNT];
+    /* r157: three packed-LSB words, indexed by cp_htp_r157_words. */
+    uint32_t r157[CP_HTP_R157_WORD_COUNT];
+    /* r161: two Thumb RMW words, indexed by cp_htp_r161_words. */
+    uint32_t r161[CP_HTP_R161_WORD_COUNT];
     uint32_t selector[CP_HTP_SELECTOR_COUNT][5]; /* L, L+4, L+8, H, H+4 */
 };
 
@@ -590,6 +935,7 @@ int cp_htp_write(struct cp_htp *s, uint32_t offset, uint32_t value);
  * 0xf5410900/0xf5410904/0xf5410908/0xf541090c,
  * 0xf5410168/0xf541016c, 0xf5410208/0xf541020c, 0xf5410250/0xf5410254,
  * 0xf5410a98/0xf5410a9c, the ten MTG groups at 0xf5410118..0xf5410164 and
- * 0xf5410858..0xf54108f4, and the group bits of 0xf5410808/0xf5410810 are
+ * 0xf5410858..0xf54108f4, the r128 JPEG_IEC_MTG syncsel words at
+ * 0xf5410bc0..0xf5410bd0, and the group bits of 0xf5410808/0xf5410810 are
  * configuration words, not ready/status constants. */
 #endif

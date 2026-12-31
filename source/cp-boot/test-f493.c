@@ -160,8 +160,20 @@ int main(void)
     CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK2_INPUT20_CONFIG, 0, 1) == F493_CONFIG_OK);
     CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK0_A3_SELECT, 0, 0x15) == F493_CONFIG_OK);
     CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK0_INPUT21_CONFIG, 0, 1) == F493_CONFIG_OK);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK1_058, 0, 0x1e) == F493_CONFIG_OK);
+    CHECK(s.bank1_058 == 0x1e);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK1_058, 0, 0x6a140058) == F493_CONFIG_OK);
+    CHECK(s.bank1_058 == 0x6a140058 && s.bank0_input21_config == 1);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK1_0D8, 0, 1) == F493_CONFIG_OK);
+    CHECK(s.bank1_0d8 == 1 && s.bank1_058 == 0x6a140058);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK1_0D8, 0, 0x6a1500d8) == F493_CONFIG_OK);
+    CHECK(s.bank1_0d8 == 0x6a1500d8 && s.bank1_058 == 0x6a140058 && s.bank0_input21_config == 1);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK0_054, 0, 0x1d) == F493_CONFIG_OK);
+    CHECK(s.bank0_054 == 0x1d && s.bank1_0d8 == 0x6a1500d8);
+    CHECK(f493_config_write_word(&s, F493_CONFIG_WORD_BANK0_054, 0, 0x6a150054) == F493_CONFIG_OK);
+    CHECK(s.bank0_054 == 0x6a150054 && s.bank1_0d8 == 0x6a1500d8 && s.bank1_058 == 0x6a140058);
     value = 0xabcdefu;
-    for (unsigned i = F493_CONFIG_WORD_BANK2_A3_SELECT; i <= F493_CONFIG_WORD_BANK0_INPUT21_CONFIG; i++) {
+    for (unsigned i = F493_CONFIG_WORD_BANK2_A3_SELECT; i <= F493_CONFIG_WORD_BANK0_054; i++) {
         CHECK(f493_config_read_word(&s, i, 0, &value) == F493_CONFIG_ERR_ACCESS && value == 0xabcdefu);
         CHECK(f493_config_write_word(&s, i, 1, 0) == F493_CONFIG_ERR_ACCESS);
     }
@@ -172,7 +184,7 @@ int main(void)
     CHECK(s.bank0_a3_select == 0x15 && s.bank0_input21_config == 0x5aa55aa5);
     CHECK(f493_config_init(&s) == F493_CONFIG_OK);
     CHECK(s.bank0_a3_select == 0 && s.bank0_input21_config == 0);
-    CHECK(s.bank2_a3_select == 0 && s.bank2_input20_config == 0);
+    CHECK(s.bank2_a3_select == 0 && s.bank2_input20_config == 0 && s.bank1_058 == 0 && s.bank1_0d8 == 0 && s.bank0_054 == 0);
     CHECK(s.ec_last_write == 0u && s.e4_last_write == 0u && s.e8_last_write == 0u &&
           s.bank0_100_last_write == 0u && s.bank0_f8_last_write == 0u &&
           s.bank1_100_last_write == 0u && s.bank1_f8_last_write == 0u &&

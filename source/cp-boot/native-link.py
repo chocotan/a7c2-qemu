@@ -11,6 +11,7 @@ from pathlib import Path
 import runpy
 import stat
 import sys
+import threading
 import time
 
 PROFILE = 'virtual-native-ap-cp-link-v1'
@@ -383,13 +384,102 @@ def _stage_contract(binary, binary_sha256):
     return checked
 
 
-def _binary_contract(binary):
+_ADMIT_CACHE = {}
+_ADMIT_CACHE_LOCK = threading.Lock()
+_ADMIT_CACHE_STATS = dict(full_calls=0, hits=0, invalidations=0)
+
+
+def _binary_generation(info):
+    return (_identity(info), info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _drop_binary_cache(binary):
+    cached = _ADMIT_CACHE.pop(str(binary), None)
+    if cached is not None:
+        os.close(cached['fd'])
+        _ADMIT_CACHE_STATS['invalidations'] += 1
+
+
+def _binary_named(binary):
+    with _directory(binary.parent) as parent:
+        return os.stat(binary.name, dir_fd=parent, follow_symlinks=False)
+
+
+def _stage_generation(binary):
+    tree = binary.parent.parent
+    paths = {binary.parent/'cp-notify-build.json', tree/'cp-notify-stage.json',
+             tree/'cp-peripherals-stage.json', HERE/'check-notify-qemu.py', HERE/'stage-peripherals.py', HERE/'htp.h'}
+    with _directory(binary.parent) as parent:
+        _read_json(parent, 'cp-notify-build.json')
+    with _directory(tree) as parent:
+        documents = {name: _read_json(parent, name)[0] for name in ('cp-notify-stage.json', 'cp-peripherals-stage.json')}
+    for name, document in documents.items():
+        for field in ('inherited_sources', 'outputs'):
+            paths.update(tree/_relative(name) for name in document.get(field, {}))
+        if name == 'cp-peripherals-stage.json':
+            paths.update(HERE/_relative(name) for name in document.get('sources', {}))
+            paths.update(PRODUCT/_relative(name) for name in document.get('runtime_sources', {}))
+    result = []
+    for path in sorted(paths, key=str):
+        with _directory(path.parent) as parent, _file(parent, path.name) as fd:
+            result.append((str(path), _binary_generation(os.fstat(fd))))
+    return tuple(result)
+
+
+def _full_binary_contract(binary):
+    fd = os.open(binary, READ_FLAGS)
+    try:
+        stage_before = _stage_generation(binary)
+        generation_before = _binary_generation(os.fstat(fd))
+        before = _digest(binary)
+        stage = _stage_contract(binary, before['sha256'])
+        _require(_digest(binary) == before, 'Binary identity changed during admission')
+        stage_after = _stage_generation(binary)
+        _require(stage_after == stage_before, 'Stage source changed during admission')
+        pinned = os.fstat(fd)
+        _require(_binary_generation(pinned) == generation_before, 'Binary identity changed during admission')
+        named = _binary_named(binary)
+        _require(os.path.samestat(pinned, named) and _identity(pinned) == {k: before[k] for k in _identity(pinned)},
+                 'Binary identity changed while pinning')
+        if len(_ADMIT_CACHE) >= 4:
+            _drop_binary_cache(next(iter(_ADMIT_CACHE)))
+        _ADMIT_CACHE[str(binary)] = dict(fd=fd, generation=_binary_generation(pinned),
+                                         stage_generation=stage_after, result=(before, stage))
+        _ADMIT_CACHE_STATS['full_calls'] += 1
+        return before, stage
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _admit_cached_binary(binary):
     binary = _canonical(binary)
     _require(binary.name not in FILE_SIZES, 'A dynamic RAM file cannot be the QEMU binary')
-    before = _digest(binary)
-    stage = _stage_contract(binary, before['sha256'])
-    _require(_digest(binary) == before, 'Binary identity changed during admission')
-    return before, stage
+    cached = _ADMIT_CACHE.get(str(binary))
+    if cached is not None:
+        try:
+            named = _binary_named(binary)
+            _regular(named)
+            valid = (_binary_generation(os.fstat(cached['fd'])) == cached['generation'] and
+                     (named.st_dev, named.st_ino) == (cached['generation'][0]['dev'], cached['generation'][0]['ino']) and
+                     _stage_generation(binary) == cached['stage_generation'])
+            if valid:
+                named = _binary_named(binary)
+                _regular(named)
+                valid = (_binary_generation(os.fstat(cached['fd'])) == cached['generation'] and
+                         os.path.samestat(os.fstat(cached['fd']), named))
+        except (OSError, ValueError):
+            valid = False
+        if valid:
+            _ADMIT_CACHE_STATS['hits'] += 1
+            return cached['result']
+        _drop_binary_cache(binary)
+    return _full_binary_contract(binary)
+
+
+def _binary_contract(binary):
+    with _ADMIT_CACHE_LOCK:
+        return _admit_cached_binary(binary)
 
 
 def _space(parent_fd):
