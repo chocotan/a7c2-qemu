@@ -763,6 +763,21 @@ HTP_R170_GROUPS=[dict(name='BIC_RMW_%04X'%(addr&0xffff),group='thumb_bic_rmw',ad
                        ready_or_ack=False,physical_reset_known=False)
                   for addr,index in HTP_R170_TABLE]
 
+# r171: single exact Thumb ORR/RMW word used by the 0x786bca family.
+# The r170 fault is 0xf348108c. Static successor: set bits 0x1000000,
+# then store. The runtime write value is not predicted; holes and 0xf3481090 stay unmapped.
+HTP_EXT_R171_PROPERTY='r171-bank'
+HTP_R171_BANK_COUNT=1
+HTP_R171_BANK_SLOTS=1
+HTP_R171_WORD_COUNT=1
+HTP_R171_BANK_COUNTS=[1]
+HTP_R171_TABLE=[(0xf348108c,0)]
+HTP_EXT_R171_BANKS=[[[addr,4] for addr,index in HTP_R171_TABLE]]
+HTP_R171_GROUPS=[dict(name='ORR_RMW_%04X'%(addr&0xffff),group='thumb_orr_rmw',address=addr,key=addr,
+                       bytes=4,kind='thumb_orr_rmw_opaque',index=index,fresh_actual=False,mask=None,
+                       ready_or_ack=False,physical_reset_known=False)
+                  for addr,index in HTP_R171_TABLE]
+
 HTP_R69_GROUPS=[
  dict(name='VFC',device=HTP_EXT_DEVICE,control_base=0xf5411400,en_base=0xf5411404,reset_base=0xf5411408,
       control_mask=0x03ff0701,en_mask=0x28d,reset_mask=0x3ff,en_physical_reset_known=False,ready_or_ack=False),
@@ -1707,6 +1722,29 @@ INSERT='''    const char *peripherals = g_getenv("QEMU_CP_BOOT_PERIPHERALS");
             }
             sysbus_mmio_map(htp_ext_r170_bus, j, base);
         }
+        /* r171: single exact Thumb ORR RMW word on one a7c2-cp-htp-ext instance. */
+        static const hwaddr htp_ext_r171_bases[1] = {
+            0xf348108cu
+        };
+        DeviceState *htp_ext_r171 = qdev_new("a7c2-cp-htp-ext");
+        qdev_prop_set_int32(htp_ext_r171, "r171-bank", 0);
+        object_property_set_link(OBJECT(htp_ext_r171), "htp", OBJECT(htp), &error_abort);
+        SysBusDevice *htp_ext_r171_bus = SYS_BUS_DEVICE(htp_ext_r171);
+        sysbus_realize_and_unref(htp_ext_r171_bus, &error_fatal);
+        for (unsigned j = 0; j < ARRAY_SIZE(htp_ext_r171_bases); j++) {
+            hwaddr base = htp_ext_r171_bases[j];
+            if (memory_region_size(sysbus_mmio_get_region(htp_ext_r171_bus, j)) != 4) {
+                error_report("Unexpected HTP r171 companion slot %u size", j);
+                exit(1);
+            }
+            for (unsigned b = 0; b < 4; b++) {
+                if (memory_region_present(get_system_memory(), base + b)) {
+                    error_report("HTP r171 slot %u occupied at +%u", j, b);
+                    exit(1);
+                }
+            }
+            sysbus_mmio_map(htp_ext_r171_bus, j, base);
+        }
         /* r105: independent read-only F493 counter windows; the F493 config windows are unchanged. */
         DeviceState *f493_counter = qdev_new("a7c2-cp-f493-counter");
         SysBusDevice *f493_counter_bus = SYS_BUS_DEVICE(f493_counter);
@@ -2505,6 +2543,13 @@ def validate_receipt(proof,inherited):
         proof.get('htp_r170_bank_counts')!=HTP_R170_BANK_COUNTS or
         proof.get('htp_ext_r170_banks')!=HTP_EXT_R170_BANKS or
         proof.get('htp_r170_groups')!=HTP_R170_GROUPS or
+        proof.get('htp_ext_r171_property')!=HTP_EXT_R171_PROPERTY or
+        proof.get('htp_r171_bank_count')!=HTP_R171_BANK_COUNT or
+        proof.get('htp_r171_bank_slots')!=HTP_R171_BANK_SLOTS or
+        proof.get('htp_r171_word_count')!=HTP_R171_WORD_COUNT or
+        proof.get('htp_r171_bank_counts')!=HTP_R171_BANK_COUNTS or
+        proof.get('htp_ext_r171_banks')!=HTP_EXT_R171_BANKS or
+        proof.get('htp_r171_groups')!=HTP_R171_GROUPS or
         proof.get('htp_r67_groups')!=HTP_R67_GROUPS or
         proof.get('htp_vph_pnl_sel_window_base')!=0xf54101b8 or proof.get('htp_vph_pnl_sel_window_bytes')!=0x10 or
         proof.get('htp_vph_pnl_period_window_base')!=0xf54109a0 or proof.get('htp_vph_pnl_period_window_bytes')!=0x10 or
@@ -3064,6 +3109,13 @@ def stage(tree):
         htp_r170_bank_counts=list(HTP_R170_BANK_COUNTS),
         htp_ext_r170_banks=[[[b,s] for b,s in bank] for bank in HTP_EXT_R170_BANKS],
         htp_r170_groups=[dict(g) for g in HTP_R170_GROUPS],
+        htp_ext_r171_property=HTP_EXT_R171_PROPERTY,
+        htp_r171_bank_count=HTP_R171_BANK_COUNT,
+        htp_r171_bank_slots=HTP_R171_BANK_SLOTS,
+        htp_r171_word_count=HTP_R171_WORD_COUNT,
+        htp_r171_bank_counts=list(HTP_R171_BANK_COUNTS),
+        htp_ext_r171_banks=[[[b,s] for b,s in bank] for bank in HTP_EXT_R171_BANKS],
+        htp_r171_groups=[dict(g) for g in HTP_R171_GROUPS],
         htp_r67_groups=[dict(g) for g in HTP_R67_GROUPS],
         htp_vph_pnl_sel_window_base=0xf54101b8,htp_vph_pnl_sel_window_bytes=0x10,
         htp_vph_pnl_period_window_base=0xf54109a0,htp_vph_pnl_period_window_bytes=0x10,

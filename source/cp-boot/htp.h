@@ -622,7 +622,7 @@ int cp_htp_r164_index(uint32_t key); /* -1 when the key is not an r164 word */
  * 0xf3481044 is only a static read candidate; its later write is branch-dependent.
  * Independent full-width words are plain read/write storage, reset 0.
  * Execution and table order are 0xf3481040 then 0xf3481044.
- * Neighbours and sub-word/unaligned accesses remain unmapped; r170 maps +0x1038, r169 maps +0x103c, r166 maps +0x1048 and r168 maps +0x1050/+0x1054. */
+ * Neighbours and sub-word/unaligned accesses remain unmapped; r171 maps +0x108c, r170 maps +0x1038, r169 maps +0x103c, r166 maps +0x1048 and r168 maps +0x1050/+0x1054. */
 #define CP_HTP_R165_WORD_COUNT 2u
 #define CP_HTP_R165_BANK_SLOTS 2u
 #define CP_HTP_R165_BANK_COUNT 1u
@@ -651,7 +651,7 @@ int cp_htp_r168_index(uint32_t key); /* -1 when the key is not an r168 word */
 /* r166: the 0x786b6c Thumb load faults at 0xf3481048.
  * The successor adds 2, shifts the old value right 14, BFIs bits 14..31 and stores.
  * One independent full-width word is plain read/write storage, reset 0; the final
- * runtime value is not predicted. Neighbours stay unmapped; r170 maps +0x1038, r169 maps +0x103c and r168 maps +0x1050/+0x1054. */
+ * runtime value is not predicted. Neighbours stay unmapped; r171 maps +0x108c, r170 maps +0x1038, r169 maps +0x103c and r168 maps +0x1050/+0x1054. */
 #define CP_HTP_R166_WORD_COUNT 1u
 #define CP_HTP_R166_BANK_SLOTS 1u
 #define CP_HTP_R166_BANK_COUNT 1u
@@ -689,6 +689,20 @@ struct cp_htp_r170_word {
 };
 extern const struct cp_htp_r170_word cp_htp_r170_words[CP_HTP_R170_WORD_COUNT];
 int cp_htp_r170_index(uint32_t key); /* -1 when the key is not an r170 word */
+
+/* r171: the 0x786bca Thumb load faults at 0xf348108c.
+ * The successor sets bits 0x1000000 and stores.
+ * One independent full-width word is plain read/write storage, reset 0; the final
+ * runtime value is not predicted. Neighbours and 0xf3481090 stay unmapped; r166, r168, r169 and r170 map +0x1048/+0x1050/+0x1054/+0x103c/+0x1038. */
+#define CP_HTP_R171_WORD_COUNT 1u
+#define CP_HTP_R171_BANK_SLOTS 1u
+#define CP_HTP_R171_BANK_COUNT 1u
+#define CP_HTP_R171_BASE_ADDRESS 0xf348108cu
+struct cp_htp_r171_word {
+    uint32_t key;
+};
+extern const struct cp_htp_r171_word cp_htp_r171_words[CP_HTP_R171_WORD_COUNT];
+int cp_htp_r171_index(uint32_t key); /* -1 when the key is not an r171 word */
 
 struct cp_htp_r134_word {
     uint32_t key;
@@ -1030,6 +1044,8 @@ struct cp_htp {
     uint32_t r169[CP_HTP_R169_WORD_COUNT];
     /* r170: single Thumb BIC RMW word, indexed by cp_htp_r170_words. */
     uint32_t r170[CP_HTP_R170_WORD_COUNT];
+    /* r171: single Thumb ORR RMW word, indexed by cp_htp_r171_words. */
+    uint32_t r171[CP_HTP_R171_WORD_COUNT];
     uint32_t selector[CP_HTP_SELECTOR_COUNT][5]; /* L, L+4, L+8, H, H+4 */
 };
 
