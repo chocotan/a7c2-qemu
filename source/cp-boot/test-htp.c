@@ -3408,7 +3408,7 @@ static void test_r165_thumb_rmw_read_words(void)
     CHECK(CP_HTP_R165_WORD_COUNT == 2u && CP_HTP_R165_BANK_COUNT == 1u && CP_HTP_R165_BANK_SLOTS == 2u);
     CHECK(cp_htp_init(&s) == CP_HTP_OK);
     CHECK(cp_htp_r165_index(0xf3481038u) < 0 && cp_htp_r165_index(0xf348103cu) < 0);
-    CHECK(cp_htp_r165_index(0xf3481048u) < 0 && cp_htp_r165_index(0xf348104cu) < 0);
+    CHECK(cp_htp_r165_index(0xf348104cu) < 0);
     CHECK(cp_htp_r165_index(0xf3481050u) < 0 && cp_htp_r165_index(0xf3481054u) < 0);
     for (unsigned i = 0; i < CP_HTP_R165_WORD_COUNT; i++) {
         uint32_t key = cp_htp_r165_words[i].key;
@@ -3431,6 +3431,36 @@ static void test_r165_thumb_rmw_read_words(void)
     CHECK(cp_htp_init(&s) == CP_HTP_OK);
     for (unsigned i = 0; i < CP_HTP_R165_WORD_COUNT; i++) {
         CHECK(s.r165[i] == 0u);
+    }
+}
+
+static void test_r166_thumb_bfi_rmw_word(void)
+{
+    struct cp_htp s;
+    uint32_t value = 0xfeedfaceu;
+
+    CHECK(CP_HTP_R166_WORD_COUNT == 1u && CP_HTP_R166_BANK_COUNT == 1u && CP_HTP_R166_BANK_SLOTS == 1u);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    CHECK(cp_htp_r166_index(0xf348103cu) < 0 && cp_htp_r166_index(0xf348104cu) < 0);
+    CHECK(cp_htp_r166_index(0xf3481050u) < 0 && cp_htp_r166_index(0xf3481054u) < 0);
+    CHECK(cp_htp_r166_index(0xf3481058u) < 0 && cp_htp_r166_index(0xf348105cu) < 0);
+    for (unsigned i = 0; i < CP_HTP_R166_WORD_COUNT; i++) {
+        uint32_t key = cp_htp_r166_words[i].key;
+        CHECK(key == 0xf3481048u);
+        CHECK(cp_htp_r166_index(key) == (int)i);
+        if (i) {
+            CHECK(cp_htp_r166_words[i - 1u].key < key);
+        }
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0u);
+        CHECK(cp_htp_write(&s, key, 0x500000u + i) == CP_HTP_OK);
+        CHECK(cp_htp_read(&s, key, &value) == CP_HTP_OK && value == 0x500000u + i);
+    }
+    CHECK(cp_htp_read(&s, 0xf348104cu, &value) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, 0xf348104cu, 1u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_write(&s, 0xf3481054u, 1u) == CP_HTP_ERR_ACCESS);
+    CHECK(cp_htp_init(&s) == CP_HTP_OK);
+    for (unsigned i = 0; i < CP_HTP_R166_WORD_COUNT; i++) {
+        CHECK(s.r166[i] == 0u);
     }
 }
 
@@ -3587,6 +3617,7 @@ int main(void)
     test_r163_thumb_config_words();
     test_r164_thumb_config_words();
     test_r165_thumb_rmw_read_words();
+    test_r166_thumb_bfi_rmw_word();
     test_selector_rows();
     if (failures) {
         fprintf(stderr, "HTP core: %u/%u CHECKS FAILED\n", failures, checks);
