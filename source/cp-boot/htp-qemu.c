@@ -46,11 +46,13 @@
 #define CP_HTP_R163_QTEST_LINES 24u
 /* r164: two Thumb configuration words at 0xf3481004/1060, also 18 replay + 4 isolation + 2 final lines. */
 #define CP_HTP_R164_QTEST_LINES 24u
+/* r165: 0xf3481040 RMW and 0xf3481044 static-read word, 18 replay + 4 isolation + 2 final lines. */
+#define CP_HTP_R165_QTEST_LINES 24u
 /* r160: the same four-word descriptor family at 0xf3582000, also 36 replay + 6 isolation + 3 final lines. */
 #define CP_HTP_R160_QTEST_LINES 45u
 /* r158: the same four-word descriptor family at 0xf3580000, also 36 replay + 6 isolation + 3 final lines. */
 #define CP_HTP_R158_QTEST_LINES 45u
-#define CP_HTP_LOG_CAP (1970u + 42u + 33u + 37u + 37u + 37u + CP_HTP_R134_QTEST_LINES + CP_HTP_R136_QTEST_LINES + CP_HTP_R138_QTEST_LINES + CP_HTP_R142_QTEST_LINES + CP_HTP_R144_QTEST_LINES + CP_HTP_R145_QTEST_LINES + CP_HTP_R149_QTEST_LINES + CP_HTP_R151_QTEST_LINES + CP_HTP_R152_QTEST_LINES + CP_HTP_R154_QTEST_LINES + CP_HTP_R156_QTEST_LINES + CP_HTP_R157_QTEST_LINES + CP_HTP_R158_QTEST_LINES + CP_HTP_R160_QTEST_LINES + CP_HTP_R161_QTEST_LINES + CP_HTP_R163_QTEST_LINES + CP_HTP_R164_QTEST_LINES + 2u + 46u * CP_HTP_SELECTOR_COUNT + 11u) /* 5+26+5+2*5 per row, 2*5 old, r130 33, r131 37, r132 37, r133 37, r134/r135 1293, r136 639 + 1 r128 lower-neighbour read */
+#define CP_HTP_LOG_CAP (1970u + 42u + 33u + 37u + 37u + 37u + CP_HTP_R134_QTEST_LINES + CP_HTP_R136_QTEST_LINES + CP_HTP_R138_QTEST_LINES + CP_HTP_R142_QTEST_LINES + CP_HTP_R144_QTEST_LINES + CP_HTP_R145_QTEST_LINES + CP_HTP_R149_QTEST_LINES + CP_HTP_R151_QTEST_LINES + CP_HTP_R152_QTEST_LINES + CP_HTP_R154_QTEST_LINES + CP_HTP_R156_QTEST_LINES + CP_HTP_R157_QTEST_LINES + CP_HTP_R158_QTEST_LINES + CP_HTP_R160_QTEST_LINES + CP_HTP_R161_QTEST_LINES + CP_HTP_R163_QTEST_LINES + CP_HTP_R164_QTEST_LINES + CP_HTP_R165_QTEST_LINES + 2u + 46u * CP_HTP_SELECTOR_COUNT + 11u) /* 5+26+5+2*5 per row, 2*5 old, r130 33, r131 37, r132 37, r133 37, r134/r135 1293, r136 639 + 1 r128 lower-neighbour read */
 OBJECT_DECLARE_SIMPLE_TYPE(CpHtpState, CP_HTP)
 struct CpHtpState {
     SysBusDevice parent_obj;
@@ -1255,6 +1257,7 @@ struct CpHtpExtState {
     int32_t r161_bank; /* -1: none; 0: two Thumb RMW words */
     int32_t r163_bank; /* -1: none; 0: two Thumb configuration words */
     int32_t r164_bank; /* -1: none; 0: two Thumb configuration words */
+    int32_t r165_bank; /* -1: none; 0: two Thumb RMW/read words */
 };
 struct CpHtpExtWindow {
     hwaddr dispatch;
@@ -1383,9 +1386,9 @@ static void htp_ext_realize(DeviceState *dev, Error **errp)
         unsigned modes = (s->r130_words ? 1u : 0u) + (s->r131_words ? 1u : 0u) +
                          (s->r132_words ? 1u : 0u) + (s->r133_words ? 1u : 0u) +
                          (s->r134_bank >= 0 ? 1u : 0u) + (s->r136_bank >= 0 ? 1u : 0u) +
-                         (s->r138_bank >= 0 ? 1u : 0u) + (s->r142_bank >= 0 ? 1u : 0u) + (s->r144_bank >= 0 ? 1u : 0u) + (s->r145_bank >= 0 ? 1u : 0u) + (s->r149_bank >= 0 ? 1u : 0u) + (s->r151_bank >= 0 ? 1u : 0u) + (s->r152_bank >= 0 ? 1u : 0u) + (s->r154_bank >= 0 ? 1u : 0u) + (s->r156_bank >= 0 ? 1u : 0u) + (s->r157_bank >= 0 ? 1u : 0u) + (s->r158_bank >= 0 ? 1u : 0u) + (s->r160_bank >= 0 ? 1u : 0u) + (s->r161_bank >= 0 ? 1u : 0u) + (s->r163_bank >= 0 ? 1u : 0u) + (s->r164_bank >= 0 ? 1u : 0u);
+                         (s->r138_bank >= 0 ? 1u : 0u) + (s->r142_bank >= 0 ? 1u : 0u) + (s->r144_bank >= 0 ? 1u : 0u) + (s->r145_bank >= 0 ? 1u : 0u) + (s->r149_bank >= 0 ? 1u : 0u) + (s->r151_bank >= 0 ? 1u : 0u) + (s->r152_bank >= 0 ? 1u : 0u) + (s->r154_bank >= 0 ? 1u : 0u) + (s->r156_bank >= 0 ? 1u : 0u) + (s->r157_bank >= 0 ? 1u : 0u) + (s->r158_bank >= 0 ? 1u : 0u) + (s->r160_bank >= 0 ? 1u : 0u) + (s->r161_bank >= 0 ? 1u : 0u) + (s->r163_bank >= 0 ? 1u : 0u) + (s->r164_bank >= 0 ? 1u : 0u) + (s->r165_bank >= 0 ? 1u : 0u);
         if (modes > 1u) {
-            error_setg(errp, "%s: r130-words, r131-words, r132-words, r133-words, r134-bank, r136-bank, r138-bank, r142-bank, r144-bank, r145-bank, r149-bank, r151-bank, r152-bank, r154-bank, r156-bank, r157-bank, r158-bank, r160-bank, r161-bank, r163-bank and r164-bank are mutually exclusive",
+            error_setg(errp, "%s: r130-words, r131-words, r132-words, r133-words, r134-bank, r136-bank, r138-bank, r142-bank, r144-bank, r145-bank, r149-bank, r151-bank, r152-bank, r154-bank, r156-bank, r157-bank, r158-bank, r160-bank, r161-bank, r163-bank, r164-bank and r165-bank are mutually exclusive",
                        TYPE_CP_HTP_EXT);
             return;
         }
@@ -1600,6 +1603,20 @@ static void htp_ext_realize(DeviceState *dev, Error **errp)
         }
         return;
     }
+    if (s->r165_bank >= 0) {
+        if (s->r165_bank != 0) {
+            error_setg(errp, "%s: r165-bank %d out of range", TYPE_CP_HTP_EXT, s->r165_bank);
+            return;
+        }
+        for (i = 0; i < CP_HTP_R165_WORD_COUNT; i++) {
+            s->slot[i].ext = s;
+            s->slot[i].dispatch = cp_htp_r165_words[i].key;
+            memory_region_init_io(&s->regs[i], OBJECT(s), &htp_ext_ops, &s->slot[i],
+                                  TYPE_CP_HTP_EXT, 4);
+            sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->regs[i]);
+        }
+        return;
+    }
     if (s->r136_bank >= 0) {
         unsigned base;
         if ((unsigned)s->r136_bank >= CP_HTP_R136_BANK_COUNT) {
@@ -1691,6 +1708,7 @@ static const Property htp_ext_properties[] = {
     DEFINE_PROP_INT32("r161-bank", CpHtpExtState, r161_bank, -1),
     DEFINE_PROP_INT32("r163-bank", CpHtpExtState, r163_bank, -1),
     DEFINE_PROP_INT32("r164-bank", CpHtpExtState, r164_bank, -1),
+    DEFINE_PROP_INT32("r165-bank", CpHtpExtState, r165_bank, -1),
 };
 static void htp_ext_class_init(ObjectClass *klass, const void *data)
 {

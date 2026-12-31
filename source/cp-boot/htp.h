@@ -618,6 +618,21 @@ struct cp_htp_r164_word {
 extern const struct cp_htp_r164_word cp_htp_r164_words[CP_HTP_R164_WORD_COUNT];
 int cp_htp_r164_index(uint32_t key); /* -1 when the key is not an r164 word */
 
+/* r165: the 0x786b34 Thumb load faults at 0xf3481040, then ORs 7 and stores.
+ * 0xf3481044 is only a static read candidate; its later write is branch-dependent.
+ * Independent full-width words are plain read/write storage, reset 0.
+ * Execution and table order are 0xf3481040 then 0xf3481044.
+ * Neighbours and all sub-word/unaligned accesses remain unmapped. */
+#define CP_HTP_R165_WORD_COUNT 2u
+#define CP_HTP_R165_BANK_SLOTS 2u
+#define CP_HTP_R165_BANK_COUNT 1u
+#define CP_HTP_R165_BASE_ADDRESS 0xf3481040u
+struct cp_htp_r165_word {
+    uint32_t key;
+};
+extern const struct cp_htp_r165_word cp_htp_r165_words[CP_HTP_R165_WORD_COUNT];
+int cp_htp_r165_index(uint32_t key); /* -1 when the key is not an r165 word */
+
 struct cp_htp_r134_word {
     uint32_t key;
 };
@@ -948,6 +963,8 @@ struct cp_htp {
     uint32_t r163[CP_HTP_R163_WORD_COUNT];
     /* r164: two Thumb configuration words, indexed by cp_htp_r164_words. */
     uint32_t r164[CP_HTP_R164_WORD_COUNT];
+    /* r165: two Thumb RMW/read words, indexed by cp_htp_r165_words. */
+    uint32_t r165[CP_HTP_R165_WORD_COUNT];
     uint32_t selector[CP_HTP_SELECTOR_COUNT][5]; /* L, L+4, L+8, H, H+4 */
 };
 

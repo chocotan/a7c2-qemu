@@ -455,6 +455,29 @@ int cp_htp_r164_index(uint32_t key)
     return -1;
 }
 
+const struct cp_htp_r165_word cp_htp_r165_words[CP_HTP_R165_WORD_COUNT] = {
+    {0xf3481040u}, {0xf3481044u},
+};
+
+int cp_htp_r165_index(uint32_t key)
+{
+    unsigned lo = 0;
+    unsigned hi = CP_HTP_R165_WORD_COUNT;
+    while (lo < hi) {
+        unsigned mid = lo + (hi - lo) / 2u;
+        uint32_t probe = cp_htp_r165_words[mid].key;
+        if (probe == key) {
+            return (int)mid;
+        }
+        if (probe < key) {
+            lo = mid + 1u;
+        } else {
+            hi = mid;
+        }
+    }
+    return -1;
+}
+
 int cp_htp_r134_index(uint32_t key)
 {
     unsigned lo = 0;
@@ -1159,6 +1182,14 @@ int cp_htp_read(const struct cp_htp *s, uint32_t offset, uint32_t *out)
             return CP_HTP_OK;
         }
     }
+    /* r165: two Thumb RMW/read words (sorted absolute-address key table). */
+    {
+        int index = cp_htp_r165_index(offset);
+        if (index >= 0) {
+            *out = s->r165[index];
+            return CP_HTP_OK;
+        }
+    }
     /* r134: remaining TBH configuration words (sorted key table). */
     {
         int index = cp_htp_r134_index(offset);
@@ -1788,6 +1819,14 @@ int cp_htp_write(struct cp_htp *s, uint32_t offset, uint32_t value)
         int index = cp_htp_r164_index(offset);
         if (index >= 0) {
             s->r164[index] = value;
+            return CP_HTP_OK;
+        }
+    }
+    /* r165: two Thumb RMW/read words (sorted absolute-address key table). */
+    {
+        int index = cp_htp_r165_index(offset);
+        if (index >= 0) {
+            s->r165[index] = value;
             return CP_HTP_OK;
         }
     }

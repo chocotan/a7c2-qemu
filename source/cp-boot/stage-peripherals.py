@@ -688,6 +688,21 @@ HTP_R164_GROUPS=[dict(name='CONFIG_%04X'%(addr&0xffff),group='thumb_config_pair'
                        ready_or_ack=False,physical_reset_known=False)
                   for addr,index in HTP_R164_TABLE]
 
+# r165: exact Thumb RMW/read words used by the 0x786b34 family.
+# The r164 fault is 0xf3481040 (OR 7). 0xf3481044 is only a static read candidate;
+# its later write value is branch-dependent and is not predicted. Holes stay unmapped.
+HTP_EXT_R165_PROPERTY='r165-bank'
+HTP_R165_BANK_COUNT=1
+HTP_R165_BANK_SLOTS=2
+HTP_R165_WORD_COUNT=2
+HTP_R165_BANK_COUNTS=[2]
+HTP_R165_TABLE=[(0xf3481040,0),(0xf3481044,1)]
+HTP_EXT_R165_BANKS=[[[addr,4] for addr,index in HTP_R165_TABLE]]
+HTP_R165_GROUPS=[dict(name='RMW_READ_%04X'%(addr&0xffff),group='thumb_rmw_read_pair',address=addr,key=addr,
+                       bytes=4,kind='thumb_rmw_read_opaque',index=index,fresh_actual=False,mask=None,
+                       ready_or_ack=False,physical_reset_known=False)
+                  for addr,index in HTP_R165_TABLE]
+
 HTP_R69_GROUPS=[
  dict(name='VFC',device=HTP_EXT_DEVICE,control_base=0xf5411400,en_base=0xf5411404,reset_base=0xf5411408,
       control_mask=0x03ff0701,en_mask=0x28d,reset_mask=0x3ff,en_physical_reset_known=False,ready_or_ack=False),
@@ -1517,6 +1532,29 @@ INSERT='''    const char *peripherals = g_getenv("QEMU_CP_BOOT_PERIPHERALS");
             }
             sysbus_mmio_map(htp_ext_r164_bus, j, base);
         }
+        /* r165: two exact Thumb RMW/read words on one a7c2-cp-htp-ext instance. */
+        static const hwaddr htp_ext_r165_bases[2] = {
+            0xf3481040u, 0xf3481044u
+        };
+        DeviceState *htp_ext_r165 = qdev_new("a7c2-cp-htp-ext");
+        qdev_prop_set_int32(htp_ext_r165, "r165-bank", 0);
+        object_property_set_link(OBJECT(htp_ext_r165), "htp", OBJECT(htp), &error_abort);
+        SysBusDevice *htp_ext_r165_bus = SYS_BUS_DEVICE(htp_ext_r165);
+        sysbus_realize_and_unref(htp_ext_r165_bus, &error_fatal);
+        for (unsigned j = 0; j < ARRAY_SIZE(htp_ext_r165_bases); j++) {
+            hwaddr base = htp_ext_r165_bases[j];
+            if (memory_region_size(sysbus_mmio_get_region(htp_ext_r165_bus, j)) != 4) {
+                error_report("Unexpected HTP r165 companion slot %u size", j);
+                exit(1);
+            }
+            for (unsigned b = 0; b < 4; b++) {
+                if (memory_region_present(get_system_memory(), base + b)) {
+                    error_report("HTP r165 slot %u occupied at +%u", j, b);
+                    exit(1);
+                }
+            }
+            sysbus_mmio_map(htp_ext_r165_bus, j, base);
+        }
         /* r105: independent read-only F493 counter windows; the F493 config windows are unchanged. */
         DeviceState *f493_counter = qdev_new("a7c2-cp-f493-counter");
         SysBusDevice *f493_counter_bus = SYS_BUS_DEVICE(f493_counter);
@@ -2280,6 +2318,13 @@ def validate_receipt(proof,inherited):
         proof.get('htp_r164_bank_counts')!=HTP_R164_BANK_COUNTS or
         proof.get('htp_ext_r164_banks')!=HTP_EXT_R164_BANKS or
         proof.get('htp_r164_groups')!=HTP_R164_GROUPS or
+        proof.get('htp_ext_r165_property')!=HTP_EXT_R165_PROPERTY or
+        proof.get('htp_r165_bank_count')!=HTP_R165_BANK_COUNT or
+        proof.get('htp_r165_bank_slots')!=HTP_R165_BANK_SLOTS or
+        proof.get('htp_r165_word_count')!=HTP_R165_WORD_COUNT or
+        proof.get('htp_r165_bank_counts')!=HTP_R165_BANK_COUNTS or
+        proof.get('htp_ext_r165_banks')!=HTP_EXT_R165_BANKS or
+        proof.get('htp_r165_groups')!=HTP_R165_GROUPS or
         proof.get('htp_r67_groups')!=HTP_R67_GROUPS or
         proof.get('htp_vph_pnl_sel_window_base')!=0xf54101b8 or proof.get('htp_vph_pnl_sel_window_bytes')!=0x10 or
         proof.get('htp_vph_pnl_period_window_base')!=0xf54109a0 or proof.get('htp_vph_pnl_period_window_bytes')!=0x10 or
@@ -2804,6 +2849,13 @@ def stage(tree):
         htp_r164_bank_counts=list(HTP_R164_BANK_COUNTS),
         htp_ext_r164_banks=[[[b,s] for b,s in bank] for bank in HTP_EXT_R164_BANKS],
         htp_r164_groups=[dict(g) for g in HTP_R164_GROUPS],
+        htp_ext_r165_property=HTP_EXT_R165_PROPERTY,
+        htp_r165_bank_count=HTP_R165_BANK_COUNT,
+        htp_r165_bank_slots=HTP_R165_BANK_SLOTS,
+        htp_r165_word_count=HTP_R165_WORD_COUNT,
+        htp_r165_bank_counts=list(HTP_R165_BANK_COUNTS),
+        htp_ext_r165_banks=[[[b,s] for b,s in bank] for bank in HTP_EXT_R165_BANKS],
+        htp_r165_groups=[dict(g) for g in HTP_R165_GROUPS],
         htp_r67_groups=[dict(g) for g in HTP_R67_GROUPS],
         htp_vph_pnl_sel_window_base=0xf54101b8,htp_vph_pnl_sel_window_bytes=0x10,
         htp_vph_pnl_period_window_base=0xf54109a0,htp_vph_pnl_period_window_bytes=0x10,
