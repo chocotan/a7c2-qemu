@@ -3363,7 +3363,7 @@ def htp_reg5d4_transactions(cp):
     isolation138_lines=htp_lines(start)
     need(len(isolation138_lines)==4,'r165 isolation line count differs')
     start=logfile.stat().st_size
-    for addr in (0xf3481038,0xf348103c,0xf348104c,0xf3481050,0xf3481054):
+    for addr in (0xf3481038,0xf348103c,0xf348104c):
         cp.read(addr);cp.write(addr,0xdeadbeef)
     for addr in a138:
         for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
@@ -3380,6 +3380,53 @@ def htp_reg5d4_transactions(cp):
                      replay_lines=len(replay138),isolation_lines=len(isolation138_lines),final_lines=len(final138_lines),
                      table_version='thumb-rmw-read-pair',neighbors_unmapped=True,
                      direct_rmw_or=7,static_read=True,branch_dependent_write=True,execution_addresses=['0xf3481040','0xf3481044'],static_values=[7],fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                     ready_or_ack=False,irq=False,clock=False,reset=False,
+                     dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
+    # r168: independent Thumb stores at table offsets 0xf3481050/0xf3481054.
+    # Execute +0x1054 then +0x1050, both with r0=0x3ffe3ffe.
+    stage138=runpy.run_path(str(HERE/'stage-peripherals.py'))
+    table138=stage138['HTP_R168_TABLE']; banks138=stage138['HTP_EXT_R168_BANKS']; counts138=stage138['HTP_R168_BANK_COUNTS']
+    need(len(table138)==stage138['HTP_R168_WORD_COUNT']==2 and len(banks138)==stage138['HTP_R168_BANK_COUNT']==1
+         and counts138==[2] and [len(b) for b in banks138]==counts138,'r168 table shape differs')
+    need([x[0] for x in table138]==[0xf3481050,0xf3481054],'r168 addresses differ')
+    need(banks138==[[[addr,4] for addr,index in table138]],'r168 bank bases differ')
+    start=logfile.stat().st_size
+    expected138=[]
+    for addr,index in table138:
+        need(cp.read(addr)==0,'r168 reset differs at '+hex(addr))
+        expected138.append('op=read offset=%#x value=0x0 result=0'%addr)
+        for v in (0x3ffe3ffe,0xa5a5a5a5,0x500000,0x5a5a5a5a):
+            cp.write(addr,v);need(cp.read(addr)==v,'r168 sequence differs at '+hex(addr))
+            expected138.extend('op=%s offset=%#x value=%#x result=0'%(op,addr,v) for op in ('write','read'))
+    replay138=htp_lines(start)
+    need(replay138==expected138,'r168 replay differs: '+repr(replay138))
+    need(len(replay138)==18,'r168 replay line count differs')
+    start=logfile.stat().st_size
+    a138=[table138[i][0] for i in (0,1)]
+    for addr,v in zip(a138,(0x11111111,0x22222222)):
+        cp.write(addr,v)
+    isolation138=[cp.read(a) for a in a138]
+    need(isolation138==[0x11111111,0x22222222],'r168 isolation differs')
+    isolation138_lines=htp_lines(start)
+    need(len(isolation138_lines)==4,'r168 isolation line count differs')
+    start=logfile.stat().st_size
+    for addr in (0xf3481034,0xf3481038,0xf348103c,0xf348104c,0xf3481058,0xf348105c):
+        cp.read(addr);cp.write(addr,0xdeadbeef)
+    for addr in a138:
+        for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
+            cp.qtest('read%s %#x'%(width,addr+delta))
+            cp.qtest('write%s %#x 0xff'%(width,addr+delta))
+    need('CP_HTP' not in logfile.read_bytes()[start:].decode(errors='replace'),'r168 invalid access reached HTP')
+    start=logfile.stat().st_size
+    final138=[cp.read(a) for a in a138]
+    need(final138==[0x11111111,0x22222222],'r168 rejected write changed sentinels')
+    final138_lines=htp_lines(start)
+    need(len(final138_lines)==2,'r168 final readback differs')
+    r168_result=dict(device='a7c2-cp-htp-ext + core',property='r168-bank',banks=1,bank_slots=2,bank_counts=counts138,
+                     words=2,addresses=[hex(x[0]) for x in table138],bank_bases=[[[hex(b),s] for b,s in bank] for bank in banks138],
+                     replay_lines=len(replay138),isolation_lines=len(isolation138_lines),final_lines=len(final138_lines),
+                     table_version='thumb-two-store-reversed',neighbors_unmapped=True,
+                     direct_write_value=0x3ffe3ffe,static_write_value=0x3ffe3ffe,execution_addresses=['0xf3481054','0xf3481050'],static_values=[0x3ffe3ffe,0x3ffe3ffe],fresh_actual=False,functional_reset=0,physical_reset_known=False,
                      ready_or_ack=False,irq=False,clock=False,reset=False,
                      dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
     # r166: one independent Thumb BFI/RMW word at 0xf3481048.
@@ -3410,7 +3457,7 @@ def htp_reg5d4_transactions(cp):
     isolation138_lines=htp_lines(start)
     need(len(isolation138_lines)==2,'r166 isolation line count differs')
     start=logfile.stat().st_size
-    for addr in (0xf348103c,0xf348104c,0xf3481050,0xf3481054,0xf3481058,0xf348105c):
+    for addr in (0xf348103c,0xf348104c,0xf3481058,0xf348105c):
         cp.read(addr);cp.write(addr,0xdeadbeef)
     for addr in a138:
         for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
@@ -3471,7 +3518,7 @@ def htp_reg5d4_transactions(cp):
     for command in commands:cp.qtest(command)
     need(b'CP_HTP ' not in logfile.read_bytes()[start:],'HTP invalid selector access reached core')
     after_reject=checked_ops(isolation)
-    count=1970+42+33+37+37+37+1293+639+45+45+45+45+45+45+45+45+45+36+45+45+24+24+24+24+12+2+46*len(indices)+11
+    count=1970+42+33+37+37+37+1293+639+45+45+45+45+45+45+45+45+45+36+45+45+24+24+24+24+12+24+2+46*len(indices)+11
     need(before_reject==after_reject and logfile.read_bytes().count(b'CP_HTP ')==count,
          'HTP isolation or log budget differs')
     successor_check=dict(indices=list(indices),reject_only=prefixes,old_lines=len(prefix),
@@ -3876,6 +3923,7 @@ def htp_reg5d4_transactions(cp):
                 r164_thumb_config_words=r164_result,
                 r165_thumb_rmw_read_words=r165_result,
                 r166_thumb_bfi_rmw_word=r166_result,
+                r168_thumb_store_words=r168_result,
                 r67_groups=r67_groups,
                 r68_groups=r68_groups,r68_bad_writes=r68_bad_writes,
                 r68_generic=r68_generic_result,r68_neighbors=r68_neighbors_result,

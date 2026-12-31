@@ -703,6 +703,21 @@ HTP_R165_GROUPS=[dict(name='RMW_READ_%04X'%(addr&0xffff),group='thumb_rmw_read_p
                        ready_or_ack=False,physical_reset_known=False)
                   for addr,index in HTP_R165_TABLE]
 
+# r168: two exact Thumb stores used by the 0x786ba2 family.
+# The r167 fault is 0xf3481054; 0xf3481050 is the static successor, both write 0x3ffe3ffe.
+# Execution order 1054 then 1050 differs from table order. Holes and later RMW stay unmapped.
+HTP_EXT_R168_PROPERTY='r168-bank'
+HTP_R168_BANK_COUNT=1
+HTP_R168_BANK_SLOTS=2
+HTP_R168_WORD_COUNT=2
+HTP_R168_BANK_COUNTS=[2]
+HTP_R168_TABLE=[(0xf3481050,0),(0xf3481054,1)]
+HTP_EXT_R168_BANKS=[[[addr,4] for addr,index in HTP_R168_TABLE]]
+HTP_R168_GROUPS=[dict(name='STORE_%04X'%(addr&0xffff),group='thumb_store_pair',address=addr,key=addr,
+                       bytes=4,kind='thumb_store_opaque',index=index,fresh_actual=False,mask=None,
+                       ready_or_ack=False,physical_reset_known=False)
+                  for addr,index in HTP_R168_TABLE]
+
 # r166: single exact Thumb BFI/RMW word used by the 0x786b6c family.
 # The r165 fault is 0xf3481048. Static successor: add 2, shift old value right 14,
 # BFI bits 14..31 and store. The runtime write value is not predicted; holes stay unmapped.
@@ -1570,6 +1585,29 @@ INSERT='''    const char *peripherals = g_getenv("QEMU_CP_BOOT_PERIPHERALS");
             }
             sysbus_mmio_map(htp_ext_r165_bus, j, base);
         }
+        /* r168: two exact Thumb store words on one a7c2-cp-htp-ext instance. */
+        static const hwaddr htp_ext_r168_bases[2] = {
+            0xf3481050u, 0xf3481054u
+        };
+        DeviceState *htp_ext_r168 = qdev_new("a7c2-cp-htp-ext");
+        qdev_prop_set_int32(htp_ext_r168, "r168-bank", 0);
+        object_property_set_link(OBJECT(htp_ext_r168), "htp", OBJECT(htp), &error_abort);
+        SysBusDevice *htp_ext_r168_bus = SYS_BUS_DEVICE(htp_ext_r168);
+        sysbus_realize_and_unref(htp_ext_r168_bus, &error_fatal);
+        for (unsigned j = 0; j < ARRAY_SIZE(htp_ext_r168_bases); j++) {
+            hwaddr base = htp_ext_r168_bases[j];
+            if (memory_region_size(sysbus_mmio_get_region(htp_ext_r168_bus, j)) != 4) {
+                error_report("Unexpected HTP r168 companion slot %u size", j);
+                exit(1);
+            }
+            for (unsigned b = 0; b < 4; b++) {
+                if (memory_region_present(get_system_memory(), base + b)) {
+                    error_report("HTP r168 slot %u occupied at +%u", j, b);
+                    exit(1);
+                }
+            }
+            sysbus_mmio_map(htp_ext_r168_bus, j, base);
+        }
         /* r166: single exact Thumb BFI RMW word on one a7c2-cp-htp-ext instance. */
         static const hwaddr htp_ext_r166_bases[1] = {
             0xf3481048u
@@ -2363,6 +2401,13 @@ def validate_receipt(proof,inherited):
         proof.get('htp_r165_bank_counts')!=HTP_R165_BANK_COUNTS or
         proof.get('htp_ext_r165_banks')!=HTP_EXT_R165_BANKS or
         proof.get('htp_r165_groups')!=HTP_R165_GROUPS or
+        proof.get('htp_ext_r168_property')!=HTP_EXT_R168_PROPERTY or
+        proof.get('htp_r168_bank_count')!=HTP_R168_BANK_COUNT or
+        proof.get('htp_r168_bank_slots')!=HTP_R168_BANK_SLOTS or
+        proof.get('htp_r168_word_count')!=HTP_R168_WORD_COUNT or
+        proof.get('htp_r168_bank_counts')!=HTP_R168_BANK_COUNTS or
+        proof.get('htp_ext_r168_banks')!=HTP_EXT_R168_BANKS or
+        proof.get('htp_r168_groups')!=HTP_R168_GROUPS or
         proof.get('htp_ext_r166_property')!=HTP_EXT_R166_PROPERTY or
         proof.get('htp_r166_bank_count')!=HTP_R166_BANK_COUNT or
         proof.get('htp_r166_bank_slots')!=HTP_R166_BANK_SLOTS or
@@ -2901,6 +2946,13 @@ def stage(tree):
         htp_r165_bank_counts=list(HTP_R165_BANK_COUNTS),
         htp_ext_r165_banks=[[[b,s] for b,s in bank] for bank in HTP_EXT_R165_BANKS],
         htp_r165_groups=[dict(g) for g in HTP_R165_GROUPS],
+        htp_ext_r168_property=HTP_EXT_R168_PROPERTY,
+        htp_r168_bank_count=HTP_R168_BANK_COUNT,
+        htp_r168_bank_slots=HTP_R168_BANK_SLOTS,
+        htp_r168_word_count=HTP_R168_WORD_COUNT,
+        htp_r168_bank_counts=list(HTP_R168_BANK_COUNTS),
+        htp_ext_r168_banks=[[[b,s] for b,s in bank] for bank in HTP_EXT_R168_BANKS],
+        htp_r168_groups=[dict(g) for g in HTP_R168_GROUPS],
         htp_ext_r166_property=HTP_EXT_R166_PROPERTY,
         htp_r166_bank_count=HTP_R166_BANK_COUNT,
         htp_r166_bank_slots=HTP_R166_BANK_SLOTS,

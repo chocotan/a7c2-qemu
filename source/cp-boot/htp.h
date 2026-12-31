@@ -622,7 +622,7 @@ int cp_htp_r164_index(uint32_t key); /* -1 when the key is not an r164 word */
  * 0xf3481044 is only a static read candidate; its later write is branch-dependent.
  * Independent full-width words are plain read/write storage, reset 0.
  * Execution and table order are 0xf3481040 then 0xf3481044.
- * Neighbours and sub-word/unaligned accesses remain unmapped; r166 separately maps +0x1048. */
+ * Neighbours and sub-word/unaligned accesses remain unmapped; r166 maps +0x1048 and r168 maps +0x1050/+0x1054. */
 #define CP_HTP_R165_WORD_COUNT 2u
 #define CP_HTP_R165_BANK_SLOTS 2u
 #define CP_HTP_R165_BANK_COUNT 1u
@@ -633,10 +633,25 @@ struct cp_htp_r165_word {
 extern const struct cp_htp_r165_word cp_htp_r165_words[CP_HTP_R165_WORD_COUNT];
 int cp_htp_r165_index(uint32_t key); /* -1 when the key is not an r165 word */
 
+/* r168: the 0x786ba2 Thumb store faults at 0xf3481054 (r0=0x3ffe3ffe).
+ * 0xf3481050 is the next static store successor with the same r0.
+ * Independent full-width words are plain read/write storage, reset 0.
+ * Execution order 0xf3481054 then 0xf3481050 is not table order.
+ * Neighbours and all sub-word/unaligned accesses remain unmapped. */
+#define CP_HTP_R168_WORD_COUNT 2u
+#define CP_HTP_R168_BANK_SLOTS 2u
+#define CP_HTP_R168_BANK_COUNT 1u
+#define CP_HTP_R168_BASE_ADDRESS 0xf3481050u
+struct cp_htp_r168_word {
+    uint32_t key;
+};
+extern const struct cp_htp_r168_word cp_htp_r168_words[CP_HTP_R168_WORD_COUNT];
+int cp_htp_r168_index(uint32_t key); /* -1 when the key is not an r168 word */
+
 /* r166: the 0x786b6c Thumb load faults at 0xf3481048.
  * The successor adds 2, shifts the old value right 14, BFIs bits 14..31 and stores.
  * One independent full-width word is plain read/write storage, reset 0; the final
- * runtime value is not predicted. Neighbours and sub-word/unaligned accesses stay unmapped. */
+ * runtime value is not predicted. Neighbours stay unmapped; r168 separately maps +0x1050/+0x1054. */
 #define CP_HTP_R166_WORD_COUNT 1u
 #define CP_HTP_R166_BANK_SLOTS 1u
 #define CP_HTP_R166_BANK_COUNT 1u
@@ -979,6 +994,8 @@ struct cp_htp {
     uint32_t r164[CP_HTP_R164_WORD_COUNT];
     /* r165: two Thumb RMW/read words, indexed by cp_htp_r165_words. */
     uint32_t r165[CP_HTP_R165_WORD_COUNT];
+    /* r168: two Thumb store words, indexed by cp_htp_r168_words. */
+    uint32_t r168[CP_HTP_R168_WORD_COUNT];
     /* r166: single Thumb BFI RMW word, indexed by cp_htp_r166_words. */
     uint32_t r166[CP_HTP_R166_WORD_COUNT];
     uint32_t selector[CP_HTP_SELECTOR_COUNT][5]; /* L, L+4, L+8, H, H+4 */
