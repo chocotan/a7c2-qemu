@@ -622,7 +622,7 @@ int cp_htp_r164_index(uint32_t key); /* -1 when the key is not an r164 word */
  * 0xf3481044 is only a static read candidate; its later write is branch-dependent.
  * Independent full-width words are plain read/write storage, reset 0.
  * Execution and table order are 0xf3481040 then 0xf3481044.
- * Neighbours and sub-word/unaligned accesses remain unmapped; r166 maps +0x1048 and r168 maps +0x1050/+0x1054. */
+ * Neighbours and sub-word/unaligned accesses remain unmapped; r169 maps +0x103c, r166 maps +0x1048 and r168 maps +0x1050/+0x1054. */
 #define CP_HTP_R165_WORD_COUNT 2u
 #define CP_HTP_R165_BANK_SLOTS 2u
 #define CP_HTP_R165_BANK_COUNT 1u
@@ -651,7 +651,7 @@ int cp_htp_r168_index(uint32_t key); /* -1 when the key is not an r168 word */
 /* r166: the 0x786b6c Thumb load faults at 0xf3481048.
  * The successor adds 2, shifts the old value right 14, BFIs bits 14..31 and stores.
  * One independent full-width word is plain read/write storage, reset 0; the final
- * runtime value is not predicted. Neighbours stay unmapped; r168 separately maps +0x1050/+0x1054. */
+ * runtime value is not predicted. Neighbours stay unmapped; r169 maps +0x103c and r168 maps +0x1050/+0x1054. */
 #define CP_HTP_R166_WORD_COUNT 1u
 #define CP_HTP_R166_BANK_SLOTS 1u
 #define CP_HTP_R166_BANK_COUNT 1u
@@ -661,6 +661,20 @@ struct cp_htp_r166_word {
 };
 extern const struct cp_htp_r166_word cp_htp_r166_words[CP_HTP_R166_WORD_COUNT];
 int cp_htp_r166_index(uint32_t key); /* -1 when the key is not an r166 word */
+
+/* r169: the 0x786bae Thumb load faults at 0xf348103c.
+ * The successor clears bits 0x30000 and stores.
+ * One independent full-width word is plain read/write storage, reset 0; the final
+ * runtime value is not predicted. Neighbours and 0xf3481038 stay unmapped; r166 and r168 map +0x1048/+0x1050/+0x1054. */
+#define CP_HTP_R169_WORD_COUNT 1u
+#define CP_HTP_R169_BANK_SLOTS 1u
+#define CP_HTP_R169_BANK_COUNT 1u
+#define CP_HTP_R169_BASE_ADDRESS 0xf348103cu
+struct cp_htp_r169_word {
+    uint32_t key;
+};
+extern const struct cp_htp_r169_word cp_htp_r169_words[CP_HTP_R169_WORD_COUNT];
+int cp_htp_r169_index(uint32_t key); /* -1 when the key is not an r169 word */
 
 struct cp_htp_r134_word {
     uint32_t key;
@@ -998,6 +1012,8 @@ struct cp_htp {
     uint32_t r168[CP_HTP_R168_WORD_COUNT];
     /* r166: single Thumb BFI RMW word, indexed by cp_htp_r166_words. */
     uint32_t r166[CP_HTP_R166_WORD_COUNT];
+    /* r169: single Thumb BIC RMW word, indexed by cp_htp_r169_words. */
+    uint32_t r169[CP_HTP_R169_WORD_COUNT];
     uint32_t selector[CP_HTP_SELECTOR_COUNT][5]; /* L, L+4, L+8, H, H+4 */
 };
 

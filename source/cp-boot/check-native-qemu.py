@@ -3363,7 +3363,7 @@ def htp_reg5d4_transactions(cp):
     isolation138_lines=htp_lines(start)
     need(len(isolation138_lines)==4,'r165 isolation line count differs')
     start=logfile.stat().st_size
-    for addr in (0xf3481038,0xf348103c,0xf348104c):
+    for addr in (0xf3481034,0xf3481038,0xf348104c):
         cp.read(addr);cp.write(addr,0xdeadbeef)
     for addr in a138:
         for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
@@ -3410,7 +3410,7 @@ def htp_reg5d4_transactions(cp):
     isolation138_lines=htp_lines(start)
     need(len(isolation138_lines)==4,'r168 isolation line count differs')
     start=logfile.stat().st_size
-    for addr in (0xf3481034,0xf3481038,0xf348103c,0xf348104c,0xf3481058,0xf348105c):
+    for addr in (0xf3481034,0xf3481038,0xf348104c,0xf3481058,0xf348105c):
         cp.read(addr);cp.write(addr,0xdeadbeef)
     for addr in a138:
         for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
@@ -3457,7 +3457,7 @@ def htp_reg5d4_transactions(cp):
     isolation138_lines=htp_lines(start)
     need(len(isolation138_lines)==2,'r166 isolation line count differs')
     start=logfile.stat().st_size
-    for addr in (0xf348103c,0xf348104c,0xf3481058,0xf348105c):
+    for addr in (0xf3481034,0xf348104c,0xf3481058,0xf348105c):
         cp.read(addr);cp.write(addr,0xdeadbeef)
     for addr in a138:
         for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
@@ -3474,6 +3474,53 @@ def htp_reg5d4_transactions(cp):
                      replay_lines=len(replay138),isolation_lines=len(isolation138_lines),final_lines=len(final138_lines),
                      table_version='thumb-bfi-rmw-single',neighbors_unmapped=True,
                      rmw_add=2,rmw_shift_right=14,rmw_bfi_lsb=14,rmw_bfi_width=18,execution_addresses=['0xf3481048'],static_values=[],fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                     ready_or_ack=False,irq=False,clock=False,reset=False,
+                     dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
+    # r169: one independent Thumb BIC/RMW word at 0xf348103c.
+    # Static successor clears bits 0x30000 and stores; no write-value prediction.
+    stage138=runpy.run_path(str(HERE/'stage-peripherals.py'))
+    table138=stage138['HTP_R169_TABLE']; banks138=stage138['HTP_EXT_R169_BANKS']; counts138=stage138['HTP_R169_BANK_COUNTS']
+    need(len(table138)==stage138['HTP_R169_WORD_COUNT']==1 and len(banks138)==stage138['HTP_R169_BANK_COUNT']==1
+         and counts138==[1] and [len(b) for b in banks138]==counts138,'r169 table shape differs')
+    need([x[0] for x in table138]==[0xf348103c],'r169 addresses differ')
+    need(banks138==[[[addr,4] for addr,index in table138]],'r169 bank bases differ')
+    start=logfile.stat().st_size
+    expected138=[]
+    for addr,index in table138:
+        need(cp.read(addr)==0,'r169 reset differs at '+hex(addr))
+        expected138.append('op=read offset=%#x value=0x0 result=0'%addr)
+        for v in (0x500000,0xa5a5a5a5,0x5a0000,0x5aa5a5a5):
+            cp.write(addr,v);need(cp.read(addr)==v,'r169 sequence differs at '+hex(addr))
+            expected138.extend('op=%s offset=%#x value=%#x result=0'%(op,addr,v) for op in ('write','read'))
+    replay138=htp_lines(start)
+    need(replay138==expected138,'r169 replay differs: '+repr(replay138))
+    need(len(replay138)==9,'r169 replay line count differs')
+    start=logfile.stat().st_size
+    a138=[table138[i][0] for i in (0,)]
+    for addr,v in zip(a138,(0x11111111,)):
+        cp.write(addr,v)
+    isolation138=[cp.read(a) for a in a138]
+    need(isolation138==[0x11111111],'r169 isolation differs')
+    isolation138_lines=htp_lines(start)
+    need(len(isolation138_lines)==2,'r169 isolation line count differs')
+    start=logfile.stat().st_size
+    for addr in (0xf3481034,0xf3481038,0xf348104c,0xf3481058,0xf348105c):
+        cp.read(addr);cp.write(addr,0xdeadbeef)
+    for addr in a138:
+        for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
+            cp.qtest('read%s %#x'%(width,addr+delta))
+            cp.qtest('write%s %#x 0xff'%(width,addr+delta))
+    need('CP_HTP' not in logfile.read_bytes()[start:].decode(errors='replace'),'r169 invalid access reached HTP')
+    start=logfile.stat().st_size
+    final138=[cp.read(a) for a in a138]
+    need(final138==[0x11111111],'r169 rejected write changed sentinels')
+    final138_lines=htp_lines(start)
+    need(len(final138_lines)==1,'r169 final readback differs')
+    r169_result=dict(device='a7c2-cp-htp-ext + core',property='r169-bank',banks=1,bank_slots=1,bank_counts=counts138,
+                     words=1,addresses=[hex(x[0]) for x in table138],bank_bases=[[[hex(b),s] for b,s in bank] for bank in banks138],
+                     replay_lines=len(replay138),isolation_lines=len(isolation138_lines),final_lines=len(final138_lines),
+                     table_version='thumb-bic-rmw-single',neighbors_unmapped=True,
+                     rmw_clear_bits=0x30000,execution_addresses=['0xf348103c'],static_values=[],fresh_actual=False,functional_reset=0,physical_reset_known=False,
                      ready_or_ack=False,irq=False,clock=False,reset=False,
                      dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
     words=[];invalid=[];prefixes=[]
@@ -3518,7 +3565,7 @@ def htp_reg5d4_transactions(cp):
     for command in commands:cp.qtest(command)
     need(b'CP_HTP ' not in logfile.read_bytes()[start:],'HTP invalid selector access reached core')
     after_reject=checked_ops(isolation)
-    count=1970+42+33+37+37+37+1293+639+45+45+45+45+45+45+45+45+45+36+45+45+24+24+24+24+12+24+2+46*len(indices)+11
+    count=1970+42+33+37+37+37+1293+639+45+45+45+45+45+45+45+45+45+36+45+45+24+24+24+24+12+24+12+2+46*len(indices)+11
     need(before_reject==after_reject and logfile.read_bytes().count(b'CP_HTP ')==count,
          'HTP isolation or log budget differs')
     successor_check=dict(indices=list(indices),reject_only=prefixes,old_lines=len(prefix),
@@ -3924,6 +3971,7 @@ def htp_reg5d4_transactions(cp):
                 r165_thumb_rmw_read_words=r165_result,
                 r166_thumb_bfi_rmw_word=r166_result,
                 r168_thumb_store_words=r168_result,
+                r169_thumb_bic_rmw_word=r169_result,
                 r67_groups=r67_groups,
                 r68_groups=r68_groups,r68_bad_writes=r68_bad_writes,
                 r68_generic=r68_generic_result,r68_neighbors=r68_neighbors_result,
