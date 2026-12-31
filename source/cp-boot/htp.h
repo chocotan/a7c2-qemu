@@ -588,6 +588,36 @@ struct cp_htp_r161_word {
 extern const struct cp_htp_r161_word cp_htp_r161_words[CP_HTP_R161_WORD_COUNT];
 int cp_htp_r161_index(uint32_t key); /* -1 when the key is not an r161 word */
 
+/* r163: the 0x786ae2 Thumb store faults at 0xf3480070 (r6=0).
+ * 0xf3480038 is the next static store successor with r0=0x10.
+ * Sorted independent full-width words are plain read/write storage, reset 0.
+ * Execution order 0xf3480070 then 0xf3480038 is not table order.
+ * Neighbours and sub-word/unaligned accesses remain unmapped; r164 separately maps +0x1004/+0x1060. */
+#define CP_HTP_R163_WORD_COUNT 2u
+#define CP_HTP_R163_BANK_SLOTS 2u
+#define CP_HTP_R163_BANK_COUNT 1u
+#define CP_HTP_R163_BASE_ADDRESS 0xf3480038u
+struct cp_htp_r163_word {
+    uint32_t key;
+};
+extern const struct cp_htp_r163_word cp_htp_r163_words[CP_HTP_R163_WORD_COUNT];
+int cp_htp_r163_index(uint32_t key); /* -1 when the key is not an r163 word */
+
+/* r164: the 0x786aea Thumb store faults at 0xf3481004 (r8=1).
+ * 0xf3481060 is the next static store successor with r1=0x80000.
+ * Independent full-width words are plain read/write storage, reset 0.
+ * Execution and table order are 0xf3481004 then 0xf3481060.
+ * Neighbours and all sub-word/unaligned accesses remain unmapped. */
+#define CP_HTP_R164_WORD_COUNT 2u
+#define CP_HTP_R164_BANK_SLOTS 2u
+#define CP_HTP_R164_BANK_COUNT 1u
+#define CP_HTP_R164_BASE_ADDRESS 0xf3481004u
+struct cp_htp_r164_word {
+    uint32_t key;
+};
+extern const struct cp_htp_r164_word cp_htp_r164_words[CP_HTP_R164_WORD_COUNT];
+int cp_htp_r164_index(uint32_t key); /* -1 when the key is not an r164 word */
+
 struct cp_htp_r134_word {
     uint32_t key;
 };
@@ -914,6 +944,10 @@ struct cp_htp {
     uint32_t r157[CP_HTP_R157_WORD_COUNT];
     /* r161: two Thumb RMW words, indexed by cp_htp_r161_words. */
     uint32_t r161[CP_HTP_R161_WORD_COUNT];
+    /* r163: two Thumb configuration words, indexed by cp_htp_r163_words. */
+    uint32_t r163[CP_HTP_R163_WORD_COUNT];
+    /* r164: two Thumb configuration words, indexed by cp_htp_r164_words. */
+    uint32_t r164[CP_HTP_R164_WORD_COUNT];
     uint32_t selector[CP_HTP_SELECTOR_COUNT][5]; /* L, L+4, L+8, H, H+4 */
 };
 

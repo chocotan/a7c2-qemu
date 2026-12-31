@@ -3241,6 +3241,100 @@ def htp_reg5d4_transactions(cp):
                      rmw_or_immediate=1,static_values=[1],fresh_actual=False,functional_reset=0,physical_reset_known=False,
                      ready_or_ack=False,irq=False,clock=False,reset=False,
                      dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
+    # r163: independent Thumb configuration words at 0xf3480038/0xf3480070.
+    # Direct store +0x70 writes 0; static successor +0x38 writes 0x10. r163-local holes stay unmapped.
+    stage138=runpy.run_path(str(HERE/'stage-peripherals.py'))
+    table138=stage138['HTP_R163_TABLE']; banks138=stage138['HTP_EXT_R163_BANKS']; counts138=stage138['HTP_R163_BANK_COUNTS']
+    need(len(table138)==stage138['HTP_R163_WORD_COUNT']==2 and len(banks138)==stage138['HTP_R163_BANK_COUNT']==1
+         and counts138==[2] and [len(b) for b in banks138]==counts138,'r163 table shape differs')
+    need([x[0] for x in table138]==[0xf3480038,0xf3480070],'r163 addresses differ')
+    need(banks138==[[[addr,4] for addr,index in table138]],'r163 bank bases differ')
+    start=logfile.stat().st_size
+    expected138=[]
+    for addr,index in table138:
+        need(cp.read(addr)==0,'r163 reset differs at '+hex(addr))
+        expected138.append('op=read offset=%#x value=0x0 result=0'%addr)
+        for v in (0x0,0x10,0x500000,0xa5a5a5a5):
+            cp.write(addr,v);need(cp.read(addr)==v,'r163 sequence differs at '+hex(addr))
+            expected138.extend('op=%s offset=%#x value=%#x result=0'%(op,addr,v) for op in ('write','read'))
+    replay138=htp_lines(start)
+    need(replay138==expected138,'r163 replay differs: '+repr(replay138))
+    need(len(replay138)==18,'r163 replay line count differs')
+    start=logfile.stat().st_size
+    a138=[table138[i][0] for i in (0,1)]
+    for addr,v in zip(a138,(0x11111111,0x22222222)):
+        cp.write(addr,v)
+    isolation138=[cp.read(a) for a in a138]
+    need(isolation138==[0x11111111,0x22222222],'r163 isolation differs')
+    isolation138_lines=htp_lines(start)
+    need(len(isolation138_lines)==4,'r163 isolation line count differs')
+    start=logfile.stat().st_size
+    for addr in (0xf3480034,0xf348003c,0xf3480040,0xf348006c,0xf3480074,0xf3480078):
+        cp.read(addr);cp.write(addr,0xdeadbeef)
+    for addr in a138:
+        for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
+            cp.qtest('read%s %#x'%(width,addr+delta))
+            cp.qtest('write%s %#x 0xff'%(width,addr+delta))
+    need('CP_HTP' not in logfile.read_bytes()[start:].decode(errors='replace'),'r163 invalid access reached HTP')
+    start=logfile.stat().st_size
+    final138=[cp.read(a) for a in a138]
+    need(final138==[0x11111111,0x22222222],'r163 rejected write changed sentinels')
+    final138_lines=htp_lines(start)
+    need(len(final138_lines)==2,'r163 final readback differs')
+    r163_result=dict(device='a7c2-cp-htp-ext + core',property='r163-bank',banks=1,bank_slots=2,bank_counts=counts138,
+                     words=2,addresses=[hex(x[0]) for x in table138],bank_bases=[[[hex(b),s] for b,s in bank] for bank in banks138],
+                     replay_lines=len(replay138),isolation_lines=len(isolation138_lines),final_lines=len(final138_lines),
+                     table_version='thumb-two-word-config',neighbors_unmapped=True,
+                     direct_write_value=0,static_write_value=0x10,execution_addresses=['0xf3480070','0xf3480038'],static_values=[0,0x10],fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                     ready_or_ack=False,irq=False,clock=False,reset=False,
+                     dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
+    # r164: independent Thumb configuration words at 0xf3481004/0xf3481060.
+    # Direct store +0x1004 writes 1; static successor +0x1060 writes 0x80000.
+    stage138=runpy.run_path(str(HERE/'stage-peripherals.py'))
+    table138=stage138['HTP_R164_TABLE']; banks138=stage138['HTP_EXT_R164_BANKS']; counts138=stage138['HTP_R164_BANK_COUNTS']
+    need(len(table138)==stage138['HTP_R164_WORD_COUNT']==2 and len(banks138)==stage138['HTP_R164_BANK_COUNT']==1
+         and counts138==[2] and [len(b) for b in banks138]==counts138,'r164 table shape differs')
+    need([x[0] for x in table138]==[0xf3481004,0xf3481060],'r164 addresses differ')
+    need(banks138==[[[addr,4] for addr,index in table138]],'r164 bank bases differ')
+    start=logfile.stat().st_size
+    expected138=[]
+    for addr,index in table138:
+        need(cp.read(addr)==0,'r164 reset differs at '+hex(addr))
+        expected138.append('op=read offset=%#x value=0x0 result=0'%addr)
+        for v in (0x1,0x80000,0x500000,0xa5a5a5a5):
+            cp.write(addr,v);need(cp.read(addr)==v,'r164 sequence differs at '+hex(addr))
+            expected138.extend('op=%s offset=%#x value=%#x result=0'%(op,addr,v) for op in ('write','read'))
+    replay138=htp_lines(start)
+    need(replay138==expected138,'r164 replay differs: '+repr(replay138))
+    need(len(replay138)==18,'r164 replay line count differs')
+    start=logfile.stat().st_size
+    a138=[table138[i][0] for i in (0,1)]
+    for addr,v in zip(a138,(0x11111111,0x22222222)):
+        cp.write(addr,v)
+    isolation138=[cp.read(a) for a in a138]
+    need(isolation138==[0x11111111,0x22222222],'r164 isolation differs')
+    isolation138_lines=htp_lines(start)
+    need(len(isolation138_lines)==4,'r164 isolation line count differs')
+    start=logfile.stat().st_size
+    for addr in (0xf3481000,0xf3481008,0xf3481010,0xf348105c,0xf3481064,0xf3481068):
+        cp.read(addr);cp.write(addr,0xdeadbeef)
+    for addr in a138:
+        for width,delta in (('b',0),('w',0),('w',3),('l',1),('l',2),('l',3)):
+            cp.qtest('read%s %#x'%(width,addr+delta))
+            cp.qtest('write%s %#x 0xff'%(width,addr+delta))
+    need('CP_HTP' not in logfile.read_bytes()[start:].decode(errors='replace'),'r164 invalid access reached HTP')
+    start=logfile.stat().st_size
+    final138=[cp.read(a) for a in a138]
+    need(final138==[0x11111111,0x22222222],'r164 rejected write changed sentinels')
+    final138_lines=htp_lines(start)
+    need(len(final138_lines)==2,'r164 final readback differs')
+    r164_result=dict(device='a7c2-cp-htp-ext + core',property='r164-bank',banks=1,bank_slots=2,bank_counts=counts138,
+                     words=2,addresses=[hex(x[0]) for x in table138],bank_bases=[[[hex(b),s] for b,s in bank] for bank in banks138],
+                     replay_lines=len(replay138),isolation_lines=len(isolation138_lines),final_lines=len(final138_lines),
+                     table_version='thumb-two-word-config-far',neighbors_unmapped=True,
+                     direct_write_value=1,static_write_value=0x80000,execution_addresses=['0xf3481004','0xf3481060'],static_values=[1,0x80000],fresh_actual=False,functional_reset=0,physical_reset_known=False,
+                     ready_or_ack=False,irq=False,clock=False,reset=False,
+                     dmmcfg_side_effect=False,side_effects=False,physical_compatible=False)
     words=[];invalid=[];prefixes=[]
     for i in range(1,6):
         lo=0xf54004f0+16*i;hi=lo+0x800
@@ -3283,7 +3377,7 @@ def htp_reg5d4_transactions(cp):
     for command in commands:cp.qtest(command)
     need(b'CP_HTP ' not in logfile.read_bytes()[start:],'HTP invalid selector access reached core')
     after_reject=checked_ops(isolation)
-    count=1970+42+33+37+37+37+1293+639+45+45+45+45+45+45+45+45+45+36+45+45+24+2+46*len(indices)+11
+    count=1970+42+33+37+37+37+1293+639+45+45+45+45+45+45+45+45+45+36+45+45+24+24+24+2+46*len(indices)+11
     need(before_reject==after_reject and logfile.read_bytes().count(b'CP_HTP ')==count,
          'HTP isolation or log budget differs')
     successor_check=dict(indices=list(indices),reject_only=prefixes,old_lines=len(prefix),
@@ -3684,6 +3778,8 @@ def htp_reg5d4_transactions(cp):
                 r158_descriptor_words=r158_result,
                 r157_packed_words=r157_result,
                 r161_thumb_rmw_words=r161_result,
+                r163_thumb_config_words=r163_result,
+                r164_thumb_config_words=r164_result,
                 r67_groups=r67_groups,
                 r68_groups=r68_groups,r68_bad_writes=r68_bad_writes,
                 r68_generic=r68_generic_result,r68_neighbors=r68_neighbors_result,

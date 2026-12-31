@@ -409,6 +409,52 @@ int cp_htp_r161_index(uint32_t key)
     return -1;
 }
 
+const struct cp_htp_r163_word cp_htp_r163_words[CP_HTP_R163_WORD_COUNT] = {
+    {0xf3480038u}, {0xf3480070u},
+};
+
+int cp_htp_r163_index(uint32_t key)
+{
+    unsigned lo = 0;
+    unsigned hi = CP_HTP_R163_WORD_COUNT;
+    while (lo < hi) {
+        unsigned mid = lo + (hi - lo) / 2u;
+        uint32_t probe = cp_htp_r163_words[mid].key;
+        if (probe == key) {
+            return (int)mid;
+        }
+        if (probe < key) {
+            lo = mid + 1u;
+        } else {
+            hi = mid;
+        }
+    }
+    return -1;
+}
+
+const struct cp_htp_r164_word cp_htp_r164_words[CP_HTP_R164_WORD_COUNT] = {
+    {0xf3481004u}, {0xf3481060u},
+};
+
+int cp_htp_r164_index(uint32_t key)
+{
+    unsigned lo = 0;
+    unsigned hi = CP_HTP_R164_WORD_COUNT;
+    while (lo < hi) {
+        unsigned mid = lo + (hi - lo) / 2u;
+        uint32_t probe = cp_htp_r164_words[mid].key;
+        if (probe == key) {
+            return (int)mid;
+        }
+        if (probe < key) {
+            lo = mid + 1u;
+        } else {
+            hi = mid;
+        }
+    }
+    return -1;
+}
+
 int cp_htp_r134_index(uint32_t key)
 {
     unsigned lo = 0;
@@ -1097,6 +1143,22 @@ int cp_htp_read(const struct cp_htp *s, uint32_t offset, uint32_t *out)
             return CP_HTP_OK;
         }
     }
+    /* r163: two Thumb configuration words (sorted absolute-address key table). */
+    {
+        int index = cp_htp_r163_index(offset);
+        if (index >= 0) {
+            *out = s->r163[index];
+            return CP_HTP_OK;
+        }
+    }
+    /* r164: two Thumb configuration words (sorted absolute-address key table). */
+    {
+        int index = cp_htp_r164_index(offset);
+        if (index >= 0) {
+            *out = s->r164[index];
+            return CP_HTP_OK;
+        }
+    }
     /* r134: remaining TBH configuration words (sorted key table). */
     {
         int index = cp_htp_r134_index(offset);
@@ -1710,6 +1772,22 @@ int cp_htp_write(struct cp_htp *s, uint32_t offset, uint32_t value)
         int index = cp_htp_r161_index(offset);
         if (index >= 0) {
             s->r161[index] = value;
+            return CP_HTP_OK;
+        }
+    }
+    /* r163: two Thumb configuration words (sorted absolute-address key table). */
+    {
+        int index = cp_htp_r163_index(offset);
+        if (index >= 0) {
+            s->r163[index] = value;
+            return CP_HTP_OK;
+        }
+    }
+    /* r164: two Thumb configuration words (sorted absolute-address key table). */
+    {
+        int index = cp_htp_r164_index(offset);
+        if (index >= 0) {
+            s->r164[index] = value;
             return CP_HTP_OK;
         }
     }
